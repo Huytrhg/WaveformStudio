@@ -1,0 +1,116 @@
+#ifndef WFSPROJECTRULES_H
+#define WFSPROJECTRULES_H
+
+#include "timelinecliprules.h"
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <set>
+#include <string>
+#include <vector>
+
+// Storage-neutral project data. No QWidget, player, decoder, or filesystem access.
+namespace WfsProject {
+using Time = TimelineClipRules::Time;
+constexpr Time MaxTime = TimelineClipRules::MaxTimeMs;
+constexpr std::size_t MaxTracks = 256, MaxClips = 10000, MaxMedia = 10000;
+constexpr int SchemaVersion = 1;
+struct Clip {
+    std::uint64_t id = 0;
+    std::string name, path, color;
+    TimelineClipRules::Range timing;
+};
+struct Track {
+    std::string name, color;
+    bool locked = false, visible = true, enabled = true;
+    std::vector<Clip> clips;
+};
+struct Timeline {
+    std::vector<Track> tracks;
+    Time duration = 60000, playhead = 0;
+    double zoom = 48;
+    std::uint64_t selectedId = 0;
+    int scrollX = 0, scrollY = 0;
+};
+struct Media { std::string name, path, kind = "Video"; Time duration = 0; };
+struct Document {
+    Timeline timeline;
+    std::vector<Media> media;
+    std::string previewPath;
+    Time previewPosition = 0;
+};
+inline bool validText(const std::string &s, bool empty = false)
+{
+    return (empty || !s.empty()) && s.size() <= 32768 && s.find('\0') == std::string::npos;
+}
+inline bool validColor(const std::string &s)
+{
+    return (s.size() == 7 || s.size() == 9) && s[0] == '#' &&
+        std::all_of(s.begin()+1, s.end(), [](unsigned char c) {
+            return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+        });
+}
+inline bool validate(const Document &doc, std::string *error = nullptr)
+{
+    const auto fail = [error](const char *text) { if (error) *error = text; return false; };
+    if (error) error->clear();
+    const auto &t = doc.timeline;
+    if (t.tracks.empty() || t.tracks.size() > MaxTracks || doc.media.size() > MaxMedia)
+        return fail("Invalid project size (1-256 tracks, up to 10000 media assets).");
+    if (t.duration < 0 || t.duration > MaxTime || t.playhead < 0 || t.playhead > t.duration ||
+        !std::isfinite(t.zoom) || t.zoom < 12 || t.zoom > 240 ||
+        t.scrollX < 0 || t.scrollX > 16777215 || t.scrollY < 0 || t.scrollY > 16777215)
+        return fail("Invalid Timeline duration, Playhead, zoom or scroll position.");
+    if (!validText(doc.previewPath, true) || doc.previewPosition < 0 || doc.previewPosition > MaxTime)
+        return fail("Invalid Preview source or position.");
+    std::set<std::uint64_t> ids;
+    std::size_t count = 0;
+    for (const auto &track : t.tracks) {
+        if (!validText(track.name) || !validColor(track.color)) return fail("Invalid track name or color.");
+        if (track.clips.size() > MaxClips - count) return fail("Project exceeds 10000 clips.");
+        count += track.clips.size();
+        std::vector<TimelineClipRules::Range> sorted;
+        sorted.reserve(track.clips.size());
+        for (const auto &clip : track.clips) {
+            if (!clip.id || clip.id > std::uint64_t((std::numeric_limits<std::int64_t>::max)()) || !ids.insert(clip.id).second)
+                return fail("Clip IDs must be unique, nonzero, and leave room for a new ID.");
+            if (!validText(clip.name) || !validText(clip.path, true) || !validColor(clip.color))
+                return fail("Invalid clip name, path or color.");
+            const auto result = TimelineClipRules::validate(clip.timing);
+            if (result != TimelineClipRules::Error::None) return fail(TimelineClipRules::errorText(result));
+            if (clip.timing.sourceIn > MaxTime || clip.timing.sourceDuration > MaxTime ||
+                (clip.timing.sourceDuration == 0 && clip.timing.sourceIn != 0))
+                return fail("Invalid or unsupported source timing metadata.");
+            if (clip.timing.start + clip.timing.duration > t.duration)
+                return fail("A clip ends beyond the saved Timeline duration.");
+            sorted.push_back(clip.timing);
+        }
+        // O(n log n), not quadratic, even for an untrusted file with many clips.
+        std::sort(sorted.begin(), sorted.end(), [](const auto &a, const auto &b) { return a.start < b.start; });
+        for (std::size_t i = 1; i < sorted.size(); ++i)
+            if (sorted[i].start < sorted[i-1].start + sorted[i-1].duration)
+                return fail("Saved clips overlap on the same track.");
+    }
+    if (t.selectedId && ids.count(t.selectedId) == 0) return fail("Selected clip ID does not exist.");
+    std::set<std::string> mediaPaths;
+    for (const auto &media : doc.media) {
+        if (!validText(media.name) || !validText(media.path) ||
+            (media.kind != "Video" && media.kind != "Audio") || media.duration < 0 || media.duration > MaxTime)
+            return fail("Invalid Media asset or duration.");
+        if (!mediaPaths.insert(media.path).second) return fail("Duplicate Media source path.");
+    }
+    // Clips intentionally retain their sources after Remove from Project Media.
+    return true;
+}
+inline Document emptyDocument()
+{
+    Document doc;
+    const char *names[] = {"Video 1", "Audio 1", "Spectrum 1", "Overlay 1"};
+    const char *colors[] = {"#ff345b78", "#ff386b55", "#ff59478a", "#ff805a35"};
+    for (int i = 0; i < 4; ++i) {
+        Track t; t.name = names[i]; t.color = colors[i]; doc.timeline.tracks.push_back(t);
+    }
+    return doc;
+}
+} // namespace WfsProject
+#endif

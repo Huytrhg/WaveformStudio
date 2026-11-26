@@ -1,0 +1,299 @@
+#include "projectcontroller.h"
+#include "mainwindow.h"
+#include "timelinewidget.h"
+#include "spectrumanalyzer.h"
+#include <QAction>
+#include <QAbstractItemModel>
+#include <QCloseEvent>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QKeySequence>
+#include <QLabel>
+#include <QListWidget>
+#include <QMenu>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QProcess>
+#include <QPushButton>
+#include <QScopedValueRollback>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QSlider>
+#include <QStatusBar>
+#include <QUrl>
+#include <QDebug>
+
+namespace {
+QString qtext(const std::string &s) { return QString::fromUtf8(s.data(), int(s.size())); }
+std::string text(const QString &s) { return s.toUtf8().toStdString(); }
+QString menuText(QString s) { return s.remove('&'); }
+}
+ProjectController::ProjectController(MainWindow *window) : QObject(window), window_(window)
+{
+    setObjectName(QStringLiteral("projectController"));
+    media_ = window_->findChild<QListWidget *>(QStringLiteral("projectMediaList"));
+    QMenu *file = nullptr; QPushButton *saveButton = nullptr;
+    for (QAction *a : window_->menuBar()->actions())
+        if (a->menu() && menuText(a->text()) == QStringLiteral("File")) file = a->menu();
+    for (QPushButton *b : window_->findChildren<QPushButton *>())
+        if (b->text() == QStringLiteral("Save Project")) { if (saveButton) return; saveButton = b; }
+    if (file) for (QAction *a : file->actions())
+        if (menuText(a->text()) == QStringLiteral("New Project")) originalNew_ = a;
+    if (!file || !originalNew_ || !saveButton || !media_ || !window_->timelineWidget) {
+        qWarning() << "Project Save/Load integration unavailable: expected UI controls not found."; return;
+    }
+    // Replace only the known metadata slot; preserve all video, audio and rendering connections.
+    if (!QObject::disconnect(window_->player, &QMediaPlayer::durationChanged,
+                             window_, &MainWindow::updateDuration)) {
+        qWarning() << "Project Save/Load integration stopped: duration connection changed."; return;
+    }
+    connect(window_->player, &QMediaPlayer::durationChanged, this, [this](qint64 duration) {
+        if (applying_) return;
+        if (restoredPreview_ && window_->pendingTimelineVideoPath.isEmpty()) {
+            // Loading a project must not re-import its preview source or change saved clip metadata.
+            window_->positionSlider->setRange(0, int(qBound<qint64>(0, duration, 2147483647)));
+            window_->positionSlider->setEnabled(duration > 0);
+            window_->updateTimeLabel(window_->player->position(), duration);
+            restorePreviewPosition();
+        } else {
+            restoredPreview_ = false;
+            window_->updateDuration(duration); // Original Import Video behavior.
+            queueDirtyCheck();
+        }
+    });
+    connect(window_->player, &QMediaPlayer::sourceChanged, this, [this](const QUrl &source) {
+        if (applying_) return;
+        ++generation_; restoreTimeout_.stop(); positionPending_ = restoredPreview_ = false;
+        previewReference_ = source.toLocalFile(); savedPreviewPosition_ = 0;
+    });
+    connect(window_->player, &QMediaPlayer::mediaStatusChanged, this, [this](QMediaPlayer::MediaStatus status) {
+        if (status == QMediaPlayer::LoadedMedia || status == QMediaPlayer::BufferedMedia) restorePreviewPosition();
+        else if (status == QMediaPlayer::InvalidMedia) { positionPending_ = false; restoreTimeout_.stop(); }
+    });
+    connect(window_->player, &QMediaPlayer::seekableChanged, this, [this](bool) { restorePreviewPosition(); });
+    restoreTimeout_.setSingleShot(true); restoreTimeout_.setInterval(15000);
+    connect(&restoreTimeout_, &QTimer::timeout, this, [this] {
+        if (positionPending_) window_->statusBar()->showMessage("Project loaded; Preview seek was not available.", 8000);
+        positionPending_ = false;
+    });
+
+    // Keep the original reset action alive for its existing Preview/analyzer cleanup.
+    auto *newAction = new QAction(tr("New Project"), this);
+    newAction->setObjectName("newProjectAction"); newAction->setShortcut(QKeySequence::New);
+    file->insertAction(originalNew_, newAction); file->removeAction(originalNew_);
+    auto *open = new QAction(tr("Open Project..."), this);
+    open->setObjectName("openProjectAction"); open->setShortcut(QKeySequence::Open);
+    auto *save = new QAction(tr("Save Project"), this);
+    save->setObjectName("saveProjectAction"); save->setShortcut(QKeySequence::Save);
+    auto *saveAs = new QAction(tr("Save Project As..."), this);
+    saveAs->setObjectName("saveProjectAsAction"); saveAs->setShortcut(QKeySequence::SaveAs);
+    QAction *before = file->actions().size() > 1 ? file->actions().at(1) : nullptr;
+    file->insertAction(before, open); file->insertAction(before, save); file->insertAction(before, saveAs);
+    file->insertSeparator(before);
+    // Remove just the placeholder Save Project handler, not unrelated control connections.
+    QObject::disconnect(saveButton, nullptr, window_, nullptr);
+    saveButton->setToolTip(tr("Save Media and Timeline to .wfsproject (Effects are session-only)."));
+    connect(saveButton, &QPushButton::clicked, this, [this] { saveProject(); });
+    connect(save, &QAction::triggered, this, [this] { saveProject(); });
+    connect(saveAs, &QAction::triggered, this, [this] { saveProject(true); });
+    connect(open, &QAction::triggered, this, [this] { openProject(); });
+    connect(newAction, &QAction::triggered, this, [this] { newProject(); });
+    connect(window_->timelineWidget, &TimelineWidget::historyChanged, this, [this] { queueDirtyCheck(); });
+    connect(media_->model(), &QAbstractItemModel::rowsInserted, this, [this] { queueDirtyCheck(); });
+    connect(media_->model(), &QAbstractItemModel::rowsRemoved, this, [this] { queueDirtyCheck(); });
+    connect(media_->model(), &QAbstractItemModel::modelReset, this, [this] { queueDirtyCheck(); });
+    connect(media_->model(), &QAbstractItemModel::dataChanged, this, [this] { queueDirtyCheck(); });
+    savedFingerprint_ = WfsProject::contentFingerprint(snapshot());
+    window_->installEventFilter(this); updateTitle();
+}
+
+WfsProject::Document ProjectController::snapshot() const
+{
+    WfsProject::Document doc;
+    doc.timeline = window_->timelineWidget->projectTimeline();
+    if (window_->timelineScrollArea) {
+        doc.timeline.scrollX = window_->timelineScrollArea->horizontalScrollBar()->value();
+        doc.timeline.scrollY = window_->timelineScrollArea->verticalScrollBar()->value();
+    }
+    if (media_) for (int i = 0; i < media_->count(); ++i) {
+        const auto *item = media_->item(i);
+        if (!item->data(Qt::UserRole).isValid()) continue;
+        WfsProject::Media m; m.path = text(item->data(Qt::UserRole).toString()); m.name = text(item->text());
+        m.duration = item->data(Qt::UserRole+1).toLongLong();
+        const QString kind = item->data(Qt::UserRole+2).toString();
+        m.kind = text(kind.isEmpty() ? QStringLiteral("Video") : kind);
+        doc.media.push_back(std::move(m));
+    }
+    const QString source = window_->player->source().toLocalFile();
+    doc.previewPath = text(source.isEmpty() ? previewReference_ : source);
+    doc.previewPosition = (source.isEmpty() || positionPending_) ? savedPreviewPosition_ : window_->player->position();
+    return doc;
+}
+void ProjectController::queueDirtyCheck()
+{
+    if (applying_ || dirtyQueued_) return;
+    dirtyQueued_ = true;
+    QTimer::singleShot(0, this, [this] { dirtyQueued_ = false; if (!applying_) updateTitle(); });
+}
+void ProjectController::updateTitle()
+{
+    const QString name = projectPath_.isEmpty() ? tr("Untitled Timeline") : QFileInfo(projectPath_).fileName();
+    window_->setWindowTitle(QStringLiteral("WaveformStudio - %1[*]").arg(name));
+    window_->setWindowModified(WfsProject::contentFingerprint(snapshot()) != savedFingerprint_);
+}
+void ProjectController::report(const QString &title, const QString &message)
+{
+    QMessageBox box(QMessageBox::Warning, title, message, QMessageBox::Ok, window_);
+    box.setTextFormat(Qt::PlainText); box.exec();
+}
+bool ProjectController::canReplaceProject()
+{
+    if (applying_ || prompting_) return false;
+    if (window_->timelineWidget->hasActiveGesture()) {
+        report(tr("Timeline busy"), tr("Finish dragging the Playhead or clip before changing projects.")); return false;
+    }
+    for (QProcess *process : window_->findChildren<QProcess *>(QString(), Qt::FindDirectChildrenOnly))
+        if (process->state() != QProcess::NotRunning) {
+            report(tr("Export in progress"), tr("Finish or cancel the export before changing or closing projects.")); return false;
+        }
+    return true;
+}
+bool ProjectController::maybeSave()
+{
+    updateTitle();
+    if (!window_->isWindowModified()) return true;
+    QScopedValueRollback<bool> guard(prompting_, true);
+    QMessageBox box(QMessageBox::Question, tr("Unsaved Timeline project"),
+        tr("Save Media and Timeline changes before continuing?\nEffect settings are not included in this project format."),
+        QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, window_);
+    box.setDefaultButton(QMessageBox::Save);
+    const int choice = box.exec();
+    if (choice == QMessageBox::Save) return saveProject();
+    return choice == QMessageBox::Discard;
+}
+bool ProjectController::saveProject(bool saveAs)
+{
+    if (applying_ || window_->timelineWidget->hasActiveGesture()) return false;
+    if (!window_->pendingTimelineVideoPath.isEmpty()) {
+        const auto status = window_->player->mediaStatus();
+        if (status != QMediaPlayer::LoadingMedia && status != QMediaPlayer::InvalidMedia &&
+            window_->player->duration() > 0 &&
+            window_->player->source().toLocalFile() == window_->pendingTimelineVideoPath)
+            window_->updateDuration(window_->player->duration());
+        if (!window_->pendingTimelineVideoPath.isEmpty()) {
+            report(tr("Media still loading"), tr("Wait until the imported video's duration is available, then save again.")); return false;
+        }
+    }
+    QString path = projectPath_;
+    if (saveAs || path.isEmpty()) {
+        path = QFileDialog::getSaveFileName(window_, tr("Save Timeline Project (Media + Timeline)"),
+            path.isEmpty() ? QStringLiteral("Untitled.wfsproject") : path, tr("WaveformStudio Project (*.wfsproject)"));
+        if (path.isEmpty()) return false;
+        if (!path.endsWith(QStringLiteral(".wfsproject"), Qt::CaseInsensitive)) {
+            path += QStringLiteral(".wfsproject");
+            if (QFileInfo::exists(path) && QMessageBox::question(window_, tr("Replace Project"),
+                    tr("The resulting .wfsproject file already exists. Replace it?"),
+                    QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return false;
+        }
+    }
+    const auto doc = snapshot(); QString error;
+    if (!WfsProject::write(path, doc, &error)) { report(tr("Project not saved"), error); return false; }
+    projectPath_ = QFileInfo(path).absoluteFilePath();
+    savedFingerprint_ = WfsProject::contentFingerprint(doc); updateTitle();
+    window_->statusBar()->showMessage(tr("Saved Media and Timeline: %1").arg(projectPath_), 6000);
+    return true;
+}
+void ProjectController::openProject()
+{
+    if (!canReplaceProject()) return;
+    const QString path = QFileDialog::getOpenFileName(window_, tr("Open Timeline Project"), projectPath_,
+                                                     tr("WaveformStudio Project (*.wfsproject)"));
+    if (path.isEmpty()) return;
+    WfsProject::Document doc; QString error;
+    if (!WfsProject::read(path, &doc, &error)) { report(tr("Project not opened"), error); return; }
+    if (!maybeSave()) return;
+    // Save in maybeSave can overwrite this same path. Re-read rather than load a stale snapshot.
+    if (!WfsProject::read(path, &doc, &error)) { report(tr("Project not opened"), error); return; }
+    const QStringList missing = WfsProject::missingSources(doc);
+    if (!missing.isEmpty()) {
+        QMessageBox box(QMessageBox::Warning, tr("Missing source media"),
+            tr("%1 source file(s) were not found. Open with references intact?\n\n%2\n\n"
+               "No clips or disk files will be deleted. Preview of a missing source is unavailable.")
+                .arg(missing.size()).arg(missing.mid(0,8).join('\n')),
+            QMessageBox::Open | QMessageBox::Cancel, window_);
+        box.setTextFormat(Qt::PlainText); box.setDefaultButton(QMessageBox::Cancel);
+        if (box.exec() != QMessageBox::Open) return;
+    }
+    applyDocument(doc, QFileInfo(path).absoluteFilePath());
+}
+void ProjectController::newProject()
+{
+    if (canReplaceProject() && maybeSave()) applyDocument(WfsProject::emptyDocument(), QString());
+}
+void ProjectController::applyDocument(const WfsProject::Document &doc, const QString &path)
+{
+    QScopedValueRollback<bool> guard(applying_, true);
+    ++generation_; restoreTimeout_.stop(); positionPending_ = false;
+    window_->pendingTimelineVideoPath.clear(); window_->spectrumTimer->stop();
+    originalNew_->trigger(); // The exact, existing renderer/analyzer reset code remains unchanged.
+    window_->isSeeking = false;
+    QString error;
+    // decode() has already validated this state and no event loop runs before this commit.
+    if (!window_->timelineWidget->restoreProjectTimeline(doc.timeline, &error)) {
+        report(tr("Project not restored"), error); return;
+    }
+    media_->clear();
+    for (const auto &m : doc.media) {
+        auto *item = new QListWidgetItem(qtext(m.name), media_);
+        item->setData(Qt::UserRole, qtext(m.path)); item->setData(Qt::UserRole+1, qlonglong(m.duration));
+        item->setData(Qt::UserRole+2, qtext(m.kind)); item->setToolTip(qtext(m.path));
+    }
+    if (media_->count() == 0) {
+        auto *placeholder = new QListWidgetItem("No media imported yet", media_); placeholder->setFlags(Qt::NoItemFlags);
+    } else media_->setCurrentRow(0);
+    previewReference_ = qtext(doc.previewPath); savedPreviewPosition_ = doc.previewPosition;
+    restoredPreview_ = true;
+    if (!previewReference_.isEmpty() && QFileInfo(previewReference_).isFile()) {
+        positionPending_ = true;
+        window_->videoInfoLabel->setText(QFileInfo(previewReference_).fileName());
+        window_->player->setSource(QUrl::fromLocalFile(previewReference_));
+        window_->spectrumAnalyzer->analyzeFile(previewReference_);
+        restoreTimeout_.start();
+    } else if (!previewReference_.isEmpty()) {
+        window_->videoInfoLabel->setText(tr("Missing: %1").arg(QFileInfo(previewReference_).fileName()));
+    }
+    projectPath_ = path;
+    savedFingerprint_ = WfsProject::contentFingerprint(snapshot()); updateTitle();
+    const quint64 generation = generation_; const int x = doc.timeline.scrollX, y = doc.timeline.scrollY;
+    QTimer::singleShot(0, this, [this, generation, x, y] {
+        if (generation != generation_) return;
+        if (window_->timelineScrollArea) {
+            window_->timelineScrollArea->horizontalScrollBar()->setValue(x);
+            window_->timelineScrollArea->verticalScrollBar()->setValue(y);
+        }
+        restorePreviewPosition();
+    });
+    window_->statusBar()->showMessage(path.isEmpty() ? tr("New Timeline project") :
+        tr("Project opened; Effects remain session-only."), 7000);
+}
+void ProjectController::restorePreviewPosition()
+{
+    if (applying_ || !positionPending_ || window_->player->source().toLocalFile() != previewReference_) return;
+    if (window_->player->duration() <= 0 || (!window_->player->isSeekable() && savedPreviewPosition_ > 0)) return;
+    window_->positionSlider->setRange(0, int(qMin<qint64>(window_->player->duration(), 2147483647)));
+    window_->positionSlider->setEnabled(true);
+    const qint64 target = qMin(savedPreviewPosition_, window_->player->duration());
+    positionPending_ = false; restoreTimeout_.stop();
+    window_->player->setPosition(target); // Do not auto-play an opened project.
+    window_->player->pause();
+    window_->updatePosition(target);
+}
+bool ProjectController::eventFilter(QObject *object, QEvent *event)
+{
+    if (object == window_ && event->type() == QEvent::Close) {
+        if (!canReplaceProject() || !maybeSave()) {
+            static_cast<QCloseEvent *>(event)->ignore(); return true;
+        }
+    }
+    return QObject::eventFilter(object, event);
+}

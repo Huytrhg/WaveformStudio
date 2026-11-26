@@ -6,6 +6,7 @@
 #include <QVector>
 #include <QString>
 #include <QPoint>
+#include "projectrules.h"
 
 class QMouseEvent;
 class QKeyEvent;
@@ -39,6 +40,10 @@ public:
     void setPlayhead(qint64 position);
     void setTimelineDuration(qint64 duration);
     void zoomBy(qreal factor);
+
+    WfsProject::Timeline projectTimeline() const;
+    bool restoreProjectTimeline(const WfsProject::Timeline &state, QString *error = nullptr);
+    bool hasActiveGesture() const;
 
     ClipProperties selectedClipProperties() const;
     ClipProperties clipProperties(int track, int clip) const;

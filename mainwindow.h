@@ -32,6 +32,7 @@ public:
     ~MainWindow();
 
 private:
+    friend class ProjectController;
     Ui::MainWindow *ui;
 
     QMediaPlayer *player;

@@ -17,6 +17,12 @@ qt_add_executable(WaveformStudio
     main.cpp
     mainwindow.cpp
     mainwindow.h
+    projectcontroller.cpp
+    projectcontroller.h
+    projectdocument.cpp
+    projectdocument.h
+    projectrules.h
+    timelineproject.cpp
     timelinewidget.cpp
     timelinewidget.h
     timelinecliprules.h
