@@ -28,10 +28,40 @@ save dialog and unsaved-change prompt identify this scope.
 
 No media bytes are embedded/copied/deleted. Relative paths are resolved beside the
 project first, then the original absolute path if it still exists. Missing sources
-produce an Open/Cancel warning; opening keeps unresolved clip references. There is
-no relink UI yet. Media moved to an unrelated directory must be restored or handled
-in a future relink step. This does not implement multi-clip playback, audio mixing,
+can be relinked while opening a project (see below). Unresolved references may be
+kept offline. This does not implement multi-clip playback, audio mixing,
 Timeline Export, or persistence of the pending Clip Properties text/Undo history.
+
+## Media Relink (on Open Project)
+
+When a source is offline, choose Locate to select the original file at its new
+location, Skip this source to continue with other missing sources, Open remaining
+offline to retain all remaining unresolved references, or Cancel to abort Open.
+Cancelling the file picker returns to the same missing-source prompt. The last
+chosen directory is reused for subsequent searches during this Open.
+
+Relink updates every exact matching source reference in Media, Timeline (including
+clips removed from Media and locked tracks), and Preview. It does not add clips,
+change names, IDs, positions, source in-points, durations, track states, or copy
+or delete any files. It rejects nonexistent/unreadable files, project files, and
+targets already referenced as another source (including canonical-path aliases).
+Select the same original media: the file content and actual duration are not
+verified. It is not a replace-media or automatic folder-search function.
+
+All relinks are staged in the candidate document; Cancel leaves the active
+project unchanged (apart from any Save explicitly chosen before opening).
+After a successful Open with relinks, the project is marked modified, even for a
+Preview-only relink. Save Project persists the new paths. The on-disk project is
+never rewritten automatically. Undo history starts at the opened state as before.
+Schema v1 is unchanged; no relink command for an already open project is added.
+
+Added Qt tests for relinking all references, round-trip, unchanged clip timing,
+locked tracks, rejected targets, clip-only and Preview-only references. These
+tests require the Qt SDK and are not claimed as executed in the development
+environment. Windows acceptance: save a project with repeated instances of one
+video, move the original outside the project folder, reopen and Locate it. Verify
+all instances and Preview use the new source, then Save and reopen without a
+missing-source prompt. Repeat with Skip and Cancel.
 
 ## Integration and safeguards
 

@@ -85,6 +85,71 @@ private slots:
         QVERIFY(decode(json,b.filePath("p.wfsproject"),&decoded,&error));QCOMPARE(missingSources(decoded).size(),1);
         QVERIFY(!decoded.timeline.tracks[0].clips[0].path.empty());
     }
+    void relinkUpdatesEveryReferenceAndRoundTrips() {
+        QTemporaryDir dir;QVERIFY(dir.isValid());auto doc=sample(dir.path());QString error;
+        const QString old=QString::fromStdString(doc.previewPath);
+        const QString moved=dir.filePath("relocated.mp4");
+        QVERIFY(QFile::rename(old,moved));
+        auto second=doc.timeline.tracks[0].clips[0];second.id=2;second.timing.start=30000;
+        doc.timeline.tracks[0].clips.push_back(second);
+        doc.timeline.tracks[0].locked=true;
+        const auto oldTiming=doc.timeline.tracks[0].clips[0].timing;
+        QCOMPARE(missingSources(doc).size(),1);
+        QVERIFY2(relinkMissingSource(doc,old,moved,&error),qPrintable(error));
+        QVERIFY(missingSources(doc).isEmpty());
+        QCOMPARE(QString::fromStdString(doc.media[0].path),moved);
+        QCOMPARE(QString::fromStdString(doc.previewPath),moved);
+        QCOMPARE(QString::fromStdString(doc.timeline.tracks[0].clips[0].path),moved);
+        QCOMPARE(QString::fromStdString(doc.timeline.tracks[0].clips[1].path),moved);
+        QCOMPARE(doc.timeline.tracks[0].clips[0].timing.start,oldTiming.start);
+        QCOMPARE(doc.timeline.tracks[0].clips[0].timing.duration,oldTiming.duration);
+        QCOMPARE(doc.timeline.tracks[0].clips[0].timing.sourceIn,oldTiming.sourceIn);
+        QCOMPARE(doc.timeline.tracks[0].clips[0].timing.sourceDuration,oldTiming.sourceDuration);
+        QCOMPARE(doc.timeline.tracks[0].clips[1].id,std::uint64_t(2));
+        QVERIFY(doc.timeline.tracks[0].locked);
+        QCOMPARE(doc.timeline.selectedId,std::uint64_t(1));
+        QCOMPARE(doc.previewPosition,Time(10000));
+        const QString project=dir.filePath("p.wfsproject");
+        Document loaded;
+        QVERIFY2(write(project,doc,&error),qPrintable(error));
+        QVERIFY2(read(project,&loaded,&error),qPrintable(error));
+        QCOMPARE(contentFingerprint(doc),contentFingerprint(loaded));
+        QCOMPARE(QString::fromStdString(loaded.previewPath),moved);
+    }
+    void relinkRejectsInvalidTargetsWithoutMutation() {
+        QTemporaryDir dir;QVERIFY(dir.isValid());auto doc=sample(dir.path());QString error;
+        const QString old=QString::fromStdString(doc.previewPath);
+        const QString used=dir.filePath("used.mp4");put(used);
+        doc.media.push_back({"Other",used.toStdString(),"Video",30000});
+        const QString free=dir.filePath("free.mp4");put(free);
+        QVERIFY(!relinkMissingSource(doc,old,free,&error)); // Still online.
+        QVERIFY(QFile::remove(old));
+        const QString project=dir.filePath("p.wfsproject");put(project);
+        const auto before=encode(doc,project);
+        for(const QString &target : QStringList{QString(),dir.path(),old,used,project}) {
+            QVERIFY(!relinkMissingSource(doc,old,target,&error));
+            QVERIFY(!error.isEmpty());
+            QCOMPARE(encode(doc,project),before);
+        }
+        QVERIFY(!relinkMissingSource(doc,dir.filePath("unreferenced.mp4"),free,&error));
+        QCOMPARE(encode(doc,project),before);
+        QVERIFY(relinkMissingSource(doc,old,free,&error));
+        QCOMPARE(QString::fromStdString(doc.media[1].path),used);
+    }
+    void relinkSupportsRemovedMediaAndPreviewOnly() {
+        QTemporaryDir dir;QVERIFY(dir.isValid());auto doc=sample(dir.path());QString error;
+        const QString old=QString::fromStdString(doc.previewPath);
+        const QString moved=dir.filePath("relocated.mp4");
+        QVERIFY(QFile::rename(old,moved));
+        doc.media.clear();doc.previewPath.clear();doc.previewPosition=0;
+        QVERIFY(relinkMissingSource(doc,old,moved,&error)); // Timeline-only source.
+        QVERIFY(doc.media.empty());
+        QCOMPARE(QString::fromStdString(doc.timeline.tracks[0].clips[0].path),moved);
+        auto preview=emptyDocument();preview.previewPath=old.toStdString();
+        QVERIFY(relinkMissingSource(preview,old,moved,&error));
+        QVERIFY(preview.media.empty());
+        QCOMPARE(QString::fromStdString(preview.previewPath),moved);
+    }
     void idsAndNavigationFingerprint() {
         QTemporaryDir dir;auto doc=sample(dir.path());doc.timeline.tracks[0].clips[0].id=9007199254740993ULL;
         doc.timeline.selectedId=9007199254740993ULL;Document loaded;QString error;

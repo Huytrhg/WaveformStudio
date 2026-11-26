@@ -210,6 +210,50 @@ QStringList missingSources(const Document &doc)
     add(doc.previewPath);
     QStringList result=paths.values(); result.sort(); return result;
 }
+bool relinkMissingSource(Document &doc, const QString &oldPath, const QString &newPath, QString *error)
+{
+    if (error) error->clear();
+    if (oldPath.isEmpty() || QFileInfo(oldPath).isFile())
+        return fail(error,"Only a missing source can be relinked.");
+    if (newPath.isEmpty() || !QDir::isAbsolutePath(newPath) || !QFileInfo(newPath).isFile())
+        return fail(error,"Select an existing local media file.");
+    const QString replacement = absolute(newPath);
+    if (replacement.endsWith(QStringLiteral(".wfsproject"), Qt::CaseInsensitive))
+        return fail(error,"A project file cannot be used as a media source.");
+    QFile source(replacement);
+    if (!source.open(QIODevice::ReadOnly))
+        return fail(error,"Cannot read the selected source: " + source.errorString());
+    source.close();
+
+    const std::string oldValue = s(oldPath), newValue = s(replacement);
+    const QString target = identity(replacement);
+    QSet<QString> otherPaths;
+    bool found = false;
+    const auto inspect = [&](const std::string &p) {
+        if (p == oldValue) found = true;
+        else if (!p.empty()) otherPaths.insert(q(p));
+    };
+    for (const auto &m : doc.media) inspect(m.path);
+    for (const auto &t : doc.timeline.tracks)
+        for (const auto &c : t.clips) inspect(c.path);
+    inspect(doc.previewPath);
+    if (!found) return fail(error,"The missing source is no longer referenced by this project.");
+    for (const QString &p : otherPaths)
+        if (identity(p) == target)
+            return fail(error,"That file is already referenced as a different source in this project.");
+
+    Document candidate = doc;
+    const auto replacePath = [&](std::string &p) { if (p == oldValue) p = newValue; };
+    for (auto &m : candidate.media) replacePath(m.path);
+    for (auto &t : candidate.timeline.tracks)
+        for (auto &c : t.clips) replacePath(c.path);
+    replacePath(candidate.previewPath);
+    std::string reason;
+    if (!validate(candidate,&reason)) return fail(error,q(reason));
+    doc = std::move(candidate);
+    return true;
+}
+
 QByteArray contentFingerprint(Document doc)
 {
     doc.timeline.playhead=0; doc.timeline.selectedId=0; doc.timeline.zoom=48;

@@ -216,17 +216,54 @@ void ProjectController::openProject()
     if (!maybeSave()) return;
     // Save in maybeSave can overwrite this same path. Re-read rather than load a stale snapshot.
     if (!WfsProject::read(path, &doc, &error)) { report(tr("Project not opened"), error); return; }
+    // Resolve paths on the temporary document, before touching the active project.
     const QStringList missing = WfsProject::missingSources(doc);
-    if (!missing.isEmpty()) {
-        QMessageBox box(QMessageBox::Warning, tr("Missing source media"),
-            tr("%1 source file(s) were not found. Open with references intact?\n\n%2\n\n"
-               "No clips or disk files will be deleted. Preview of a missing source is unavailable.")
-                .arg(missing.size()).arg(missing.mid(0,8).join('\n')),
-            QMessageBox::Open | QMessageBox::Cancel, window_);
-        box.setTextFormat(Qt::PlainText); box.setDefaultButton(QMessageBox::Cancel);
-        if (box.exec() != QMessageBox::Open) return;
+    QString browseDirectory = QFileInfo(path).absolutePath();
+    int relinked = 0;
+    for (const QString &oldPath : missing) {
+        if (QFileInfo(oldPath).isFile()) continue; // Source may have reappeared.
+        bool resolved = false;
+        bool skipRemaining = false;
+        while (!resolved) {
+            QMessageBox box(QMessageBox::Warning, tr("Missing source media"),
+                tr("Source not found:\n%1\n\n"
+                   "Locate the same original media file at its new location. "
+                   "Clip timing and source duration will be preserved; the file's content "
+                   "and duration are not verified.").arg(oldPath),
+                QMessageBox::Cancel, window_);
+            box.setTextFormat(Qt::PlainText);
+            auto *locate = box.addButton(tr("Locate..."), QMessageBox::ActionRole);
+            auto *skip = box.addButton(tr("Skip this source"), QMessageBox::ActionRole);
+            auto *offline = box.addButton(tr("Open remaining offline"), QMessageBox::AcceptRole);
+            box.setDefaultButton(QMessageBox::Cancel);
+            box.setEscapeButton(QMessageBox::Cancel);
+            box.exec();
+            if (box.clickedButton() == skip) break;
+            if (box.clickedButton() == offline) { skipRemaining = true; break; }
+            if (box.clickedButton() != locate) return; // Cancel the entire Open.
+            const QString replacement = QFileDialog::getOpenFileName(window_,
+                tr("Locate original media"), browseDirectory,
+                tr("Media files (*.mp4 *.m4v *.mov *.mkv *.avi *.wmv *.webm *.mp3 *.wav *.flac *.aac *.m4a *.ogg);;All files (*.*)"));
+            if (replacement.isEmpty()) continue; // Back to the missing-source choices.
+            browseDirectory = QFileInfo(replacement).absolutePath();
+            if (!WfsProject::relinkMissingSource(doc, oldPath, replacement, &error)) {
+                report(tr("Source not relinked"), error);
+                continue;
+            }
+            ++relinked;
+            resolved = true;
+        }
+        if (skipRemaining) break;
     }
-    applyDocument(doc, QFileInfo(path).absoluteFilePath());
+    const QString projectFile = QFileInfo(path).absoluteFilePath();
+    applyDocument(doc, projectFile);
+    if (relinked > 0) {
+        // Even Preview-only relinks must be saved. Navigation fingerprints exclude Preview.
+        savedFingerprint_.clear();
+        updateTitle();
+        window_->statusBar()->showMessage(
+            tr("Relinked %1 source(s). Save Project to keep the new paths.").arg(relinked), 10000);
+    }
 }
 void ProjectController::newProject()
 {
