@@ -51,7 +51,9 @@ ProjectController::ProjectController(MainWindow *window) : QObject(window), wind
         if (applying_) return;
         if (restoredPreview_ && window_->pendingTimelineVideoPath.isEmpty()) {
             // Loading a project must not re-import its preview source or change saved clip metadata.
-            window_->positionSlider->setRange(0, int(qBound<qint64>(0, duration, 2147483647)));
+            // Match all qBound argument types to avoid ambiguous mixed-type overloads.
+            const qint64 sliderDuration = qBound<qint64>(qint64(0), duration, qint64(2147483647));
+            window_->positionSlider->setRange(0, static_cast<int>(sliderDuration));
             window_->positionSlider->setEnabled(duration > 0);
             window_->updateTimeLabel(window_->player->position(), duration);
             restorePreviewPosition();
