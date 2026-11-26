@@ -19,6 +19,8 @@ qt_add_executable(WaveformStudio
     mainwindow.h
     timelinewidget.cpp
     timelinewidget.h
+    timelinecliprules.h
+    clippropertiespanel.h
     mainwindow.ui
     spectrumanalyzer.cpp
     spectrumanalyzer.h

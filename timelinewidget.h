@@ -1,16 +1,126 @@
 #ifndef TIMELINEWIDGET_H
 #define TIMELINEWIDGET_H
+
 #include <QWidget>
 #include <QColor>
 #include <QVector>
-class TimelineWidget:public QWidget{
- Q_OBJECT
-public: explicit TimelineWidget(QWidget* p=nullptr); bool canUndo()const; bool canRedo()const; void undo(); void redo(); void addTrack(const QString& name=QString()); void addClip(const QString& track,const QString& name,qint64 duration); void addImportedVideoClip(const QString& sourcePath,const QString& name,qint64 duration); bool addMediaClip(const QString& track,const QString& sourcePath,const QString& name,qint64 duration); void setPlayhead(qint64); void setTimelineDuration(qint64); void zoomBy(qreal);
-signals: void seekRequested(qint64); void historyChanged(bool canUndo,bool canRedo);
-protected: void paintEvent(QPaintEvent*)override; void mousePressEvent(QMouseEvent*)override; void mouseMoveEvent(QMouseEvent*)override; void mouseReleaseEvent(QMouseEvent*)override; void keyPressEvent(QKeyEvent*)override; void contextMenuEvent(QContextMenuEvent*)override;
+#include <QString>
+#include <QPoint>
+
+class QMouseEvent;
+class QKeyEvent;
+class QContextMenuEvent;
+class QPaintEvent;
+class QHideEvent;
+
+class TimelineWidget : public QWidget
+{
+    Q_OBJECT
+public:
+    struct ClipProperties {
+        bool valid = false;
+        quint64 id = 0;
+        QString name, sourcePath, trackName;
+        qint64 start = 0, duration = 0, end = 0;
+        qint64 sourceIn = 0, sourceDuration = 0;
+        bool locked = false;
+    };
+
+    explicit TimelineWidget(QWidget *parent = nullptr);
+    bool canUndo() const;
+    bool canRedo() const;
+    void undo();
+    void redo();
+    void addTrack(const QString &name = QString());
+    void addClip(const QString &track, const QString &name, qint64 duration);
+    void addImportedVideoClip(const QString &sourcePath, const QString &name, qint64 duration);
+    bool addMediaClip(const QString &track, const QString &sourcePath,
+                      const QString &name, qint64 duration);
+    void setPlayhead(qint64 position);
+    void setTimelineDuration(qint64 duration);
+    void zoomBy(qreal factor);
+
+    ClipProperties selectedClipProperties() const;
+    ClipProperties clipProperties(int track, int clip) const;
+    int trackCount() const;
+    int clipCount(int track) const;
+    void selectClip(int track, int clip);
+    bool validateSelectedClipTiming(qint64 start, qint64 duration, QString *error = nullptr) const;
+    bool setSelectedClipTiming(qint64 start, qint64 duration, QString *error = nullptr);
+
+signals:
+    void seekRequested(qint64 position);
+    void historyChanged(bool canUndo, bool canRedo);
+    void selectedClipChanged();
+    void editRejected(const QString &reason);
+
+protected:
+    void paintEvent(QPaintEvent *) override;
+    void mousePressEvent(QMouseEvent *) override;
+    void mouseMoveEvent(QMouseEvent *) override;
+    void mouseReleaseEvent(QMouseEvent *) override;
+    void keyPressEvent(QKeyEvent *) override;
+    void contextMenuEvent(QContextMenuEvent *) override;
+    void hideEvent(QHideEvent *) override;
+    bool event(QEvent *) override;
+
 private:
- struct Clip{QString name,sourcePath;qint64 start=0,duration=10000;QColor color;};struct Track{QString name;QColor color;QVector<Clip> clips;bool locked=false;bool visible=true;bool enabled=true;};struct State{QVector<Track> tracks;qint64 duration=60000;};
- int trackAt(int)const;int clipAt(int,int)const;qreal timeToX(qint64)const;qint64 xToTime(qreal)const;void resizeContent();void deleteSelectedClip();void recordHistory();void restoreHistoryState();
- QVector<Track> tracks;QVector<State> history;int historyIndex=-1;qint64 duration=60000,playhead=0;qreal scale=48;int labelW=116,rulerH=28,rowH=42,selectedTrack=-1,selectedClip=-1,dragTargetTrack=-1,mode=0;QPoint origin;qint64 oldStart=0,oldDuration=0;
+    struct Clip {
+        quint64 id = 0;
+        QString name, sourcePath;
+        qint64 start = 0, duration = 10000;
+        qint64 sourceIn = 0, sourceDuration = 0;
+        QColor color;
+    };
+    struct Track {
+        QString name;
+        QColor color;
+        QVector<Clip> clips;
+        bool locked = false, visible = true, enabled = true;
+    };
+    struct State {
+        QVector<Track> tracks;
+        qint64 duration = 60000;
+        quint64 selectedId = 0;
+    };
+    enum DragMode { Idle, MoveClip, TrimStart, TrimEnd, Scrub };
+
+    int trackAt(int y) const;
+    int clipAt(int x, int y) const;
+    qreal timeToX(qint64 time) const;
+    qint64 xToTime(qreal x) const;
+    void resizeContent();
+    void attachPropertiesPanel();
+    int appendTrack(const QString &name);
+    bool insertMedia(int track, const QString &path, const QString &name, qint64 duration,
+                     bool sourceKnown);
+    bool selectionValid() const;
+    quint64 selectionId() const;
+    bool selectId(quint64 id);
+    ClipProperties propertiesFor(const Clip &clip, int track) const;
+    bool validPlacement(const Clip &clip, int track, quint64 excludeId, QString *error) const;
+    void updateDrag(const QPointF &position);
+    void endDrag(bool commit);
+    void resetDrag();
+    void deleteSelectedClip();
+    void recordHistory();
+    void restoreHistoryState();
+    bool modelMatches(const State &state) const;
+    void notifySelection();
+
+    QVector<Track> tracks;
+    QVector<State> history;
+    int historyIndex = -1;
+    quint64 nextClipId = 1;
+    qint64 duration = 60000, playhead = 0;
+    qreal scale = 48;
+    int labelW = 116, rulerH = 28, rowH = 42;
+    int selectedTrack = -1, selectedClip = -1, dragTargetTrack = -1;
+    DragMode mode = Idle;
+    QPointF origin;
+    Clip dragOriginal, dragPreview;
+    bool dragValid = false;
+    QString dragError;
+    bool propertiesPanelQueued = false;
 };
 #endif
