@@ -7,6 +7,7 @@
 #include "gpurenderer.h"
 #include "nativegpupresenter.h"
 #include "timelinewidget.h"
+#include "timelineplayback.h"
 #include "effectprojectstate.h"
 
 #include <QPainter>
@@ -596,6 +597,20 @@ public:
     }
 
     QVideoSink *getVideoSink() const { return videoSink; }
+    // A Timeline discontinuity must not display a cached frame from the
+    // previous clip or leave the native swap-chain child covering a gap.
+    void setTimelineBlank(bool blank, const QString &reason, bool resetFrame)
+    {
+        timelineBlank=blank;timelineBlankReason=reason;
+        if(blank && resetFrame){
+            videoImage=QImage();cachedGpuBackground=QImage();gpuBackgroundDirty=true;
+            lastVideoPtsUs=lastPresentedVideoPtsUs=-1;frameClock.invalidate();
+#ifdef Q_OS_WIN
+            hideNativePreviewSurfaces();
+#endif
+        }
+        update();
+    }
     ~SpectrumDisplay() override
     {
 #ifdef Q_OS_WIN
@@ -1408,6 +1423,15 @@ protected:
         p.setRenderHint(QPainter::Antialiasing, true);
         p.setCompositionMode(QPainter::CompositionMode_SourceOver);
         p.fillRect(rect(), QColor("#101114"));
+        if (timelineBlank) {
+#ifdef Q_OS_WIN
+            hideNativePreviewSurfaces();
+#endif
+            p.fillRect(rect(),Qt::black);
+            p.setPen(QColor(220,224,230));
+            p.drawText(rect().adjusted(12,12,-12,-12),Qt::AlignCenter|Qt::TextWordWrap,timelineBlankReason);
+            return;
+        }
         // Paint the video frame and the audio visualization in the SAME widget.
         // This avoids QVideoWidget's native surface covering the overlay.
         paintVideoBackground(p, QRectF(rect()), !((visualMode == 0 || visualMode == 4) && !forceCpuFallback));
@@ -2049,6 +2073,8 @@ private:
     bool nativeGpuAttempted = false;
     bool nativeGpuReady = false;
 #endif
+    bool timelineBlank=false;
+    QString timelineBlankReason;
     QImage videoImage;
     QImage cachedGpuBackground;
     bool gpuBackgroundDirty = true;
@@ -3744,12 +3770,14 @@ MainWindow::MainWindow(QWidget *parent)
     QLabel *timelineTitle=new QLabel("TIMELINE");timelineTitle->setObjectName("sectionTitle");
     QPushButton *addTrackButton=new QPushButton("+ Add Track"),*addClipButton=new QPushButton("+ Add Clip");
     QPushButton *undoTimelineButton=new QPushButton("Undo"),*redoTimelineButton=new QPushButton("Redo");
+    QPushButton *timelinePreviewButton=new QPushButton("Timeline Preview");timelinePreviewButton->setCheckable(true);
+    timelinePreviewButton->setToolTip("Switch between Timeline playback and the original single-source Preview.");
     QPushButton *snapTimelineButton=new QPushButton("Snap");snapTimelineButton->setCheckable(true);
     snapTimelineButton->setToolTip("Snap clip edges to the Playhead or other clip edges; hold Shift to bypass.");
     QPushButton *zoomOutButton=new QPushButton("−"),*zoomInButton=new QPushButton("+");
     timelineHeader->addWidget(timelineTitle);timelineHeader->addStretch();
     timelineHeader->addWidget(undoTimelineButton);timelineHeader->addWidget(redoTimelineButton);timelineHeader->addWidget(addClipButton);timelineHeader->addWidget(addTrackButton);
-    timelineHeader->addWidget(snapTimelineButton);timelineHeader->addWidget(zoomOutButton);timelineHeader->addWidget(zoomInButton);
+    timelineHeader->addWidget(timelinePreviewButton);timelineHeader->addWidget(snapTimelineButton);timelineHeader->addWidget(zoomOutButton);timelineHeader->addWidget(zoomInButton);
     timelineLayout->addLayout(timelineHeader);
     timelineWidget=new TimelineWidget;timelineScrollArea=new QScrollArea;
     timelineScrollArea->setWidget(timelineWidget);timelineScrollArea->setWidgetResizable(false);
@@ -3773,7 +3801,18 @@ MainWindow::MainWindow(QWidget *parent)
     connect(timelineWidget,&TimelineWidget::historyChanged,this,[undoTimelineButton,redoTimelineButton](bool canUndo,bool canRedo){undoTimelineButton->setEnabled(canUndo);redoTimelineButton->setEnabled(canRedo);});
     connect(zoomInButton,&QPushButton::clicked,this,[this](){timelineWidget->zoomBy(1.25);});
     connect(zoomOutButton,&QPushButton::clicked,this,[this](){timelineWidget->zoomBy(0.8);});
-    connect(timelineWidget,&TimelineWidget::seekRequested,player,&QMediaPlayer::setPosition);
+    timelinePlayback=new TimelinePlayback(this);
+    connect(timelinePreviewButton,&QPushButton::toggled,this,[this,timelinePreviewButton](bool enabled){
+        if(enabled)timelinePlayback->enter();else timelinePlayback->leave();
+        const QSignalBlocker block(timelinePreviewButton);
+        timelinePreviewButton->setChecked(timelinePlayback->active());
+    });
+    connect(timelinePlayback,&TimelinePlayback::modeChanged,this,[timelinePreviewButton](bool active){
+        const QSignalBlocker block(timelinePreviewButton);timelinePreviewButton->setChecked(active);
+    });
+    connect(timelineWidget,&TimelineWidget::seekRequested,this,[this](qint64 position){
+        timelinePlayback->seek(position);
+    });
 
     // CONNECT VIDEO CONTROLS
     // =========================================================
@@ -3811,7 +3850,8 @@ MainWindow::MainWindow(QWidget *parent)
         &QPushButton::clicked,
         this,
         [this]() {
-            player->setPosition(0);
+            if(timelinePlayback->active())timelinePlayback->seek(0);
+            else player->setPosition(0);
         }
         );
 
@@ -3820,7 +3860,8 @@ MainWindow::MainWindow(QWidget *parent)
         &QPushButton::clicked,
         this,
         [this]() {
-            player->setPosition(
+            if(timelinePlayback->active())timelinePlayback->jump(-5000);
+            else player->setPosition(
                 qMax(qint64(0), player->position() - 5000)
                 );
         }
@@ -3831,6 +3872,7 @@ MainWindow::MainWindow(QWidget *parent)
         &QPushButton::clicked,
         this,
         [this]() {
+            if(timelinePlayback->active()){timelinePlayback->jump(5000);return;}
             const qint64 duration = player->duration();
 
             if (duration > 0) {
@@ -3855,8 +3897,9 @@ MainWindow::MainWindow(QWidget *parent)
         &QSlider::sliderReleased,
         this,
         [this]() {
-            player->setPosition(positionSlider->value());
             isSeeking = false;
+            if(timelinePlayback->active())timelinePlayback->seek(positionSlider->value());
+            else player->setPosition(positionSlider->value());
         }
         );
 
@@ -3983,6 +4026,11 @@ MainWindow::MainWindow(QWidget *parent)
         &QPushButton::clicked,
         this,
         [this]() {
+            if(timelinePlayback->active()){
+                QMessageBox::information(this,"Source Export",
+                    "Timeline Export is not implemented yet. Turn off Timeline Preview to export the current source video.");
+                return;
+            }
             const QString inputPath = player->source().toLocalFile();
             if (inputPath.isEmpty() || !QFileInfo::exists(inputPath)) {
                 QMessageBox::warning(
@@ -4839,6 +4887,7 @@ MainWindow::MainWindow(QWidget *parent)
         &QAction::triggered,
         this,
         [this]() {
+            if(timelinePlayback)timelinePlayback->leave();
             player->stop();
             player->setSource(QUrl());
             spectrumAnalyzer->stop();
@@ -4918,6 +4967,7 @@ MainWindow::MainWindow(QWidget *parent)
 
 MainWindow::~MainWindow()
 {
+    if(timelinePlayback)timelinePlayback->leave();
     spectrumTimer->stop();
     spectrumAnalyzer->stop();
     player->stop();
@@ -4942,7 +4992,9 @@ void MainWindow::openVideo()
         return;
     }
 
+    if(timelinePlayback)timelinePlayback->leave();
     player->stop();
+    setTimelinePreviewBlank(false,QString());
 
     videoInfoLabel->setText(
         QFileInfo(fileName).fileName()
@@ -4998,6 +5050,7 @@ void MainWindow::openVideo()
 
 void MainWindow::togglePlayback()
 {
+    if(timelinePlayback && timelinePlayback->active()){timelinePlayback->toggle();return;}
     if (player->source().isEmpty()) {
         openVideo();
         return;
@@ -5017,6 +5070,7 @@ void MainWindow::togglePlayback()
 
 void MainWindow::updatePosition(qint64 position)
 {
+    if(timelinePlayback && timelinePlayback->active())return;
     if (!isSeeking) {
         QSignalBlocker blocker(positionSlider);
 
@@ -5034,6 +5088,7 @@ void MainWindow::updatePosition(qint64 position)
 
 void MainWindow::updateDuration(qint64 duration)
 {
+    if(timelinePlayback && timelinePlayback->active())return;
     positionSlider->setRange(
         0,
         static_cast<int>(
@@ -5079,11 +5134,31 @@ void MainWindow::updateDuration(qint64 duration)
 void MainWindow::updatePlaybackState(
     QMediaPlayer::PlaybackState state)
 {
+    if(timelinePlayback && timelinePlayback->active())return;
     if (state == QMediaPlayer::PlayingState) {
         playButton->setText("⏸ Pause");
     } else {
         playButton->setText("▶ Play");
     }
+}
+
+void MainWindow::setTimelinePreviewBlank(bool blank,const QString &reason,bool resetFrame)
+{
+    spectrumOverlay->setTimelineBlank(blank,reason,resetFrame);
+}
+void MainWindow::clearTimelineAudio()
+{
+    spectrumTimer->stop();spectrumAnalyzer->stop();
+    spectrumDisplay->setBands(QVector<float>());
+    spectrumOverlay->setBands(QVector<float>());
+    analyzerStatusLabel->setText("Timeline | No active video audio");
+}
+void MainWindow::analyzeTimelineSource(const QString &path)
+{
+    spectrumTimer->stop();
+    spectrumDisplay->setBands(QVector<float>());
+    spectrumOverlay->setBands(QVector<float>());
+    spectrumAnalyzer->analyzeFile(path);
 }
 
 // =============================================================

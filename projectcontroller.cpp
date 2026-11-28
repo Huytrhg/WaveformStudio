@@ -1,6 +1,7 @@
 #include "projectcontroller.h"
 #include "mainwindow.h"
 #include "timelinewidget.h"
+#include "timelineplayback.h"
 #include "spectrumanalyzer.h"
 #include <QAction>
 #include <QAbstractItemModel>
@@ -49,7 +50,7 @@ ProjectController::ProjectController(MainWindow *window) : QObject(window), wind
         qWarning() << "Project Save/Load integration stopped: duration connection changed."; return;
     }
     connect(window_->player, &QMediaPlayer::durationChanged, this, [this](qint64 duration) {
-        if (applying_) return;
+        if (applying_ || (window_->timelinePlayback && window_->timelinePlayback->active())) return;
         if (restoredPreview_ && window_->pendingTimelineVideoPath.isEmpty()) {
             // Loading a project must not re-import its preview source or change saved clip metadata.
             // Match all qBound argument types to avoid ambiguous mixed-type overloads.
@@ -65,7 +66,7 @@ ProjectController::ProjectController(MainWindow *window) : QObject(window), wind
         }
     });
     connect(window_->player, &QMediaPlayer::sourceChanged, this, [this](const QUrl &source) {
-        if (applying_) return;
+        if (applying_ || (window_->timelinePlayback && window_->timelinePlayback->active())) return;
         ++generation_; restoreTimeout_.stop(); positionPending_ = restoredPreview_ = false;
         previewReference_ = source.toLocalFile(); savedPreviewPosition_ = 0;
     });
@@ -78,6 +79,14 @@ ProjectController::ProjectController(MainWindow *window) : QObject(window), wind
     connect(&restoreTimeout_, &QTimer::timeout, this, [this] {
         if (positionPending_) window_->statusBar()->showMessage("Project loaded; Preview seek was not available.", 8000);
         positionPending_ = false;
+    });
+
+    if(window_->timelinePlayback)connect(window_->timelinePlayback,&TimelinePlayback::modeChanged,this,[this](bool active){
+        if(applying_)return;
+        ++generation_;restoreTimeout_.stop();positionPending_=false;
+        restoredPreview_=!active;
+        previewReference_=window_->player->source().toLocalFile();
+        savedPreviewPosition_=window_->player->position();
     });
 
     // Keep the original reset action alive for its existing Preview/analyzer cleanup.
@@ -131,6 +140,10 @@ WfsProject::Document ProjectController::snapshot() const
     const QString source = window_->player->source().toLocalFile();
     doc.previewPath = text(source.isEmpty() ? previewReference_ : source);
     doc.previewPosition = (source.isEmpty() || positionPending_) ? savedPreviewPosition_ : window_->player->position();
+    if(window_->timelinePlayback && window_->timelinePlayback->active()){
+        doc.previewPath=text(source);
+        doc.previewPosition=source.isEmpty()?qint64(0):window_->timelinePlayback->sourcePosition();
+    }
     if (window_->captureEffectProperties)
         doc.effectsJson=QJsonDocument(window_->captureEffectProperties()).toJson(QJsonDocument::Compact).toStdString();
     return doc;
@@ -277,6 +290,7 @@ void ProjectController::applyDocument(const WfsProject::Document &doc, const QSt
 {
     QScopedValueRollback<bool> guard(applying_, true);
     ++generation_; restoreTimeout_.stop(); positionPending_ = false;
+    if(window_->timelinePlayback)window_->timelinePlayback->leave();
     window_->pendingTimelineVideoPath.clear(); window_->spectrumTimer->stop();
     originalNew_->trigger(); // The exact, existing renderer/analyzer reset code remains unchanged.
     window_->isSeeking = false;
@@ -325,7 +339,8 @@ void ProjectController::applyDocument(const WfsProject::Document &doc, const QSt
 }
 void ProjectController::restorePreviewPosition()
 {
-    if (applying_ || !positionPending_ || window_->player->source().toLocalFile() != previewReference_) return;
+    if (applying_ || (window_->timelinePlayback && window_->timelinePlayback->active()) ||
+        !positionPending_ || window_->player->source().toLocalFile() != previewReference_) return;
     if (window_->player->duration() <= 0 || (!window_->player->isSeekable() && savedPreviewPosition_ > 0)) return;
     window_->positionSlider->setRange(0, int(qMin<qint64>(window_->player->duration(), 2147483647)));
     window_->positionSlider->setEnabled(true);

@@ -16,6 +16,7 @@ class QCloseEvent;
 class QTimer;
 class SpectrumAnalyzer;
 class TimelineWidget;
+class TimelinePlayback;
 class QScrollArea;
 class SpectrumDisplay;
 
@@ -38,6 +39,11 @@ signals:
 
 private:
     friend class ProjectController;
+    friend class TimelinePlayback;
+    TimelinePlayback *timelinePlayback = nullptr;
+    void setTimelinePreviewBlank(bool blank, const QString &reason, bool resetFrame = true);
+    void clearTimelineAudio();
+    void analyzeTimelineSource(const QString &path);
     std::function<QJsonObject()> captureEffectProperties;
     std::function<void(const QJsonObject&)> restoreEffectProperties;
     Ui::MainWindow *ui;

@@ -1,0 +1,50 @@
+#ifndef WFSTIMELINEPLAYBACK_H
+#define WFSTIMELINEPLAYBACK_H
+
+#include "timelinevideoplan.h"
+#include <QObject>
+#include <QTimer>
+#include <QElapsedTimer>
+#include <QString>
+
+class MainWindow;
+
+// Timeline transport owns the existing single QMediaPlayer only in Timeline
+// mode. Source mode retains the old import/preview/export behavior.
+class TimelinePlayback final : public QObject
+{
+    Q_OBJECT
+public:
+    explicit TimelinePlayback(MainWindow *window);
+    bool active() const { return active_; }
+    void enter();
+    void leave();
+    void seek(qint64 position);
+    void toggle();
+    void jump(qint64 delta);
+    qint64 sourcePosition() const;
+signals:
+    void modeChanged(bool timelineMode);
+private:
+    enum class Phase { End, Waiting, Media, Gap };
+    bool activate();
+    void refreshPlan();
+    void beginAt(qint64 position);
+    void beginGap(const QString &reason);
+    void tick();
+    void updateUi();
+    void failSegment(const QString &reason);
+    void advance();
+    void pause();
+    MainWindow *window_;
+    QTimer tickTimer_, seekTimer_;
+    QElapsedTimer waitClock_, gapClock_;
+    WfsVideoPlan::Plan plan_;
+    WfsVideoPlan::Segment segment_;
+    Phase phase_=Phase::End;
+    qint64 position_=0, targetSource_=0, gapStart_=0;
+    QString analyzedPath_;
+    bool active_=false, running_=false, seekIssued_=false;
+    bool refreshQueued_=false;
+};
+#endif

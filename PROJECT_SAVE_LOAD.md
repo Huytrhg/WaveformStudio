@@ -76,6 +76,43 @@ Tests are added for typed track management, split, duplicate, clipboard, ripple,
 locks, snapping and v3 round-trip/legacy migration. Run the existing
 tests/clipproperties and tests/project CMake targets with Qt for widget tests.
 
+## Video Track Playback (Package 2)
+
+- Import Video retains the original source-preview behavior. Click Timeline
+  Preview or click/scrub the ruler to enter Timeline mode. The existing Play,
+  Pause, start, previous/next and position slider then use project time.
+- The transport uses one QMediaPlayer and a precomputed half-open interval
+  schedule. Visible/enabled Video tracks are opaque layers, top row first.
+  Source time = Source In + (project time - clip Start). The scheduler switches
+  at each winning-layer boundary and pauses project time during media loading.
+- Gaps, source-less legacy clips and unavailable/short sources show black and
+  advance for the remaining interval while playing. Missing foreground sources
+  do not reveal lower layers. Playback stops at the last Video clip end,
+  including hidden Video clips; unused canvas and non-Video tracks do not
+  extend playback. Lock is editing-only.
+- Scrubbing pauses and coalesces source seeks. Track edits/Undo/Redo rebuild
+  the schedule. No project schema change. Save retains the project Playhead;
+  Open restores the original paused Source Preview, and Timeline mode can
+  then resume from the saved Playhead.
+- Turn Timeline Preview off to return to single-source controls for the current
+  loaded file. Import Video also leaves Timeline mode. Source Export is
+  explicitly disabled in Timeline mode to avoid exporting the wrong timeline.
+- Source audio and existing Spectrum analysis follow the selected video source;
+  no independent Audio Track playback/mixing yet. Source switches may incur
+  decoder/seek/analysis latency. This is not frame-accurate or gapless editing,
+  simultaneous multi-video alpha compositing, transitions, or Timeline Export.
+  The old Add Clip command creates source-less placeholders; use Import Video
+  or Project Media Add to Timeline for actual playable video clips.
+
+Tests: tests/project/test_video_plan.cpp exercises scheduling, boundaries,
+source offsets, gaps, overlap priority, visibility, reorder and non-Video
+tracks without Qt. Windows acceptance: Import two distinct videos; trim the
+second, insert a gap, enable Timeline Preview and play across boundaries.
+Seek into each clip/gap; overlap a foreground clip in a higher Video track and
+toggle visibility/reorder. Verify the lower clip resumes at its mapped source
+offset, the gap is black (including native GPU preview), and Save/Open keeps
+the Timeline Playhead. Verify Source Preview and single-source Export separately.
+
 ## Media Relink (on Open Project)
 
 When a source is offline, choose Locate to select the original file at its new

@@ -1,0 +1,248 @@
+#include "timelineplayback.h"
+#include "mainwindow.h"
+#include "timelinewidget.h"
+#include <QFileInfo>
+#include <QMediaPlayer>
+#include <QLabel>
+#include <QPushButton>
+#include <QSignalBlocker>
+#include <QSlider>
+#include <QStatusBar>
+#include <QUrl>
+
+namespace {
+constexpr qint64 loadTimeoutMs=15000;
+constexpr qint64 seekToleranceMs=100;
+}
+
+TimelinePlayback::TimelinePlayback(MainWindow *window) : QObject(window),window_(window)
+{
+    tickTimer_.setInterval(20);tickTimer_.setTimerType(Qt::PreciseTimer);
+    seekTimer_.setSingleShot(true);seekTimer_.setInterval(45);
+    connect(&tickTimer_,&QTimer::timeout,this,[this]{tick();});
+    connect(&seekTimer_,&QTimer::timeout,this,[this]{if(active_)beginAt(position_);});
+    connect(window_->timelineWidget,&TimelineWidget::historyChanged,this,[this]{
+        if(!active_ || refreshQueued_)return;
+        refreshQueued_=true;
+        QTimer::singleShot(0,this,[this]{refreshQueued_=false;refreshPlan();});
+    });
+}
+
+bool TimelinePlayback::activate()
+{
+    if(active_)return true;
+    if(!window_->pendingTimelineVideoPath.isEmpty()) {
+        window_->statusBar()->showMessage(tr("Wait for Import Video to finish before using Timeline Preview."),5000);
+        return false;
+    }
+    plan_=WfsVideoPlan::build(window_->timelineWidget->projectTimeline());
+    if(plan_.end<=0) {
+        window_->statusBar()->showMessage(tr("Add a Video clip to the Timeline first."),5000);
+        return false;
+    }
+    // Set mode before pausing/changing player: source metadata slots must not
+    // treat Timeline switches as imports or reset the project playhead.
+    active_=true;running_=false;phase_=Phase::End;
+    analyzedPath_=window_->player->source().toLocalFile();
+    window_->player->pause();
+    emit modeChanged(true);
+    tickTimer_.start();
+    return true;
+}
+
+void TimelinePlayback::enter()
+{
+    if(active_)return;
+    if(activate())beginAt(window_->timelineWidget->playheadPosition());
+}
+
+void TimelinePlayback::leave()
+{
+    if(!active_)return;
+    running_=false;tickTimer_.stop();seekTimer_.stop();
+    window_->player->pause();
+    active_=false;phase_=Phase::End;analyzedPath_.clear();
+    window_->setTimelinePreviewBlank(false,QString());
+    const auto source=window_->player->source().toLocalFile();
+    window_->videoInfoLabel->setText(source.isEmpty()?tr("No video loaded"):QFileInfo(source).fileName());
+    const qint64 duration=qBound<qint64>(qint64(0),window_->player->duration(),qint64(2147483647));
+    window_->positionSlider->setRange(0,int(duration));
+    window_->positionSlider->setEnabled(duration>0);
+    window_->updatePosition(window_->player->position());
+    window_->updatePlaybackState(window_->player->playbackState());
+    emit modeChanged(false);
+}
+
+void TimelinePlayback::refreshPlan()
+{
+    if(!active_ || window_->timelineWidget->hasActiveGesture())return;
+    auto next=WfsVideoPlan::build(window_->timelineWidget->projectTimeline());
+    if(next==plan_)return;
+    plan_=std::move(next);seekTimer_.stop();
+    beginAt(qMin(position_,qint64(plan_.end)));
+}
+
+void TimelinePlayback::seek(qint64 position)
+{
+    if(!activate())return;
+    // Scrubbing coalesces rapid mouse moves and always pauses. Exact target
+    // time is maintained while Qt loads/seeks the chosen media.
+    running_=false;window_->player->pause();
+    position_=qBound<qint64>(qint64(0),position,qint64(plan_.end));
+    seekTimer_.start();updateUi();
+}
+
+void TimelinePlayback::jump(qint64 delta)
+{
+    if(active_)seek(qBound<qint64>(qint64(0),position_+delta,qint64(plan_.end)));
+}
+
+void TimelinePlayback::toggle()
+{
+    if(!active_)return;
+    if(running_){pause();return;}
+    if(plan_.end<=0)return;
+    running_=true;
+    if(seekTimer_.isActive()){seekTimer_.stop();beginAt(position_);}
+    else if(position_>=plan_.end || phase_==Phase::End)beginAt(0);
+    else if(phase_==Phase::Gap){gapStart_=position_;gapClock_.restart();}
+    else if(phase_==Phase::Media)window_->player->play();
+    updateUi();
+}
+
+void TimelinePlayback::pause()
+{
+    running_=false;window_->player->pause();
+    gapStart_=position_;updateUi();
+}
+
+qint64 TimelinePlayback::sourcePosition() const
+{
+    if(seekTimer_.isActive())return window_->player->position();
+    if(phase_==Phase::Waiting || phase_==Phase::Media)
+        return qMax<qint64>(qint64(0),qint64(segment_.sourceAt(position_)));
+    return 0;
+}
+
+void TimelinePlayback::beginAt(qint64 position)
+{
+    if(!active_)return;
+    position_=qBound<qint64>(qint64(0),position,qint64(plan_.end));
+    const auto *chosen=plan_.at(position_);
+    if(!chosen){
+        phase_=Phase::End;running_=false;
+        window_->player->stop();window_->player->setSource(QUrl());
+        analyzedPath_.clear();window_->clearTimelineAudio();
+        window_->setTimelinePreviewBlank(true,tr("End of Timeline"));
+        window_->videoInfoLabel->setText(tr("Timeline | End"));
+        updateUi();return;
+    }
+    segment_=*chosen;
+    if(segment_.path.empty()) {
+        beginGap(segment_.clipId?tr("Clip has no source"):tr("Timeline gap"));return;
+    }
+    const QString path=QString::fromUtf8(segment_.path.data(),int(segment_.path.size()));
+    if(!QFileInfo(path).isFile()){beginGap(tr("Missing video source: %1").arg(QFileInfo(path).fileName()));return;}
+    phase_=Phase::Waiting;seekIssued_=false;targetSource_=qint64(segment_.sourceAt(position_));
+    waitClock_.restart();
+    window_->player->pause();
+    const QUrl source=QUrl::fromLocalFile(path);
+    const bool differentSource=window_->player->source()!=source;
+    // When already paused at this exact frame Qt may not emit a new frame.
+    // Keep that valid image rather than clearing it and waiting indefinitely.
+    const bool resetFrame=differentSource || window_->player->position()!=targetSource_;
+    window_->setTimelinePreviewBlank(true,tr("Loading Timeline clip"),resetFrame);
+    if(differentSource){
+        window_->player->stop();window_->player->setSource(source);
+    }
+    if(analyzedPath_!=path){
+        analyzedPath_=path;window_->analyzeTimelineSource(path);
+    }
+    window_->videoInfoLabel->setText(tr("Timeline | %1").arg(QFileInfo(path).fileName()));
+    updateUi();
+}
+
+void TimelinePlayback::beginGap(const QString &reason)
+{
+    phase_=Phase::Gap;gapStart_=position_;gapClock_.restart();
+    window_->player->stop();window_->player->setSource(QUrl());
+    analyzedPath_.clear();window_->clearTimelineAudio();
+    window_->setTimelinePreviewBlank(true,reason);
+    window_->videoInfoLabel->setText(tr("Timeline | %1").arg(reason));
+    updateUi();
+}
+
+void TimelinePlayback::failSegment(const QString &reason)
+{
+    window_->statusBar()->showMessage(reason,6000);
+    beginGap(reason);
+}
+
+void TimelinePlayback::advance()
+{
+    // Advance by the scheduled boundary, never by source duration or the
+    // wall-clock time spent loading. The next interval may be a higher layer.
+    beginAt(qint64(segment_.end));
+}
+
+void TimelinePlayback::tick()
+{
+    if(!active_ || seekTimer_.isActive())return;
+    auto *player=window_->player;
+    if(phase_==Phase::Waiting){
+        const auto status=player->mediaStatus();
+        if(status==QMediaPlayer::InvalidMedia || waitClock_.elapsed()>loadTimeoutMs){
+            failSegment(tr("Video unavailable or seek timed out"));return;
+        }
+        const bool ready=status==QMediaPlayer::LoadedMedia || status==QMediaPlayer::BufferedMedia ||
+            status==QMediaPlayer::BufferingMedia || status==QMediaPlayer::EndOfMedia;
+        if(!ready || player->duration()<=0)return;
+        if(!player->hasVideo() || targetSource_>=player->duration()){
+            failSegment(tr("Video missing or source shorter than clip"));return;
+        }
+        if(!seekIssued_){
+            if(!player->isSeekable() && targetSource_!=0)return;
+            seekIssued_=true;
+            if(player->position()!=targetSource_)player->setPosition(targetSource_);
+        }
+        if(qAbs(player->position()-targetSource_)>seekToleranceMs)return;
+        phase_=Phase::Media;
+        window_->setTimelinePreviewBlank(false,QString());
+        if(running_)player->play();
+        updateUi();return;
+    }
+    if(phase_==Phase::Gap){
+        if(!running_)return;
+        position_=qMin(qint64(segment_.end),gapStart_+gapClock_.elapsed());
+        if(position_>=segment_.end){advance();return;}
+        updateUi();return;
+    }
+    if(phase_!=Phase::Media || !running_)return;
+    if(player->mediaStatus()==QMediaPlayer::InvalidMedia){failSegment(tr("Video playback failed"));return;}
+    const qint64 mapped=qint64(segment_.start)+player->position()-qint64(segment_.sourceIn);
+    position_=qBound<qint64>(qint64(segment_.start),mapped,qint64(segment_.end));
+    if(position_>=segment_.end){advance();return;}
+    if(player->mediaStatus()==QMediaPlayer::EndOfMedia){
+        // Some backends report EndOfMedia before the last position callback.
+        if(player->duration()>=segment_.sourceAt(segment_.end)){advance();return;}
+        // A replaced/truncated source may end before the stored clip boundary.
+        position_=qBound<qint64>(qint64(segment_.start),
+            qint64(segment_.start)+player->duration()-qint64(segment_.sourceIn),qint64(segment_.end));
+        failSegment(tr("Source ended before the clip boundary"));return;
+    }
+    updateUi();
+}
+
+void TimelinePlayback::updateUi()
+{
+    if(!active_)return;
+    window_->timelineWidget->setPlayhead(position_);
+    if(!window_->isSeeking){
+        const QSignalBlocker block(window_->positionSlider);
+        window_->positionSlider->setRange(0,int(plan_.end));
+        window_->positionSlider->setEnabled(plan_.end>0);
+        window_->positionSlider->setValue(int(position_));
+    }
+    window_->updateTimeLabel(position_,qint64(plan_.end));
+    window_->playButton->setText(running_?tr("Pause Timeline"):tr("Play Timeline"));
+}

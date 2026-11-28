@@ -52,6 +52,7 @@ public:
     bool addMediaClip(const QString &track, const QString &sourcePath,
                       const QString &name, qint64 duration);
     void setPlayhead(qint64 position);
+    qint64 playheadPosition() const { return playhead; }
     void setTimelineDuration(qint64 duration);
     void zoomBy(qreal factor);
 
