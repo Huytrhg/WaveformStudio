@@ -1,4 +1,5 @@
 #include "projectdocument.h"
+#include "effectprojectstate.h"
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
@@ -101,10 +102,14 @@ QByteArray encode(const Document &doc, const QString &projectPath)
     const QJsonObject timeline{{"tracks",tracks}, {"duration",double(t.duration)},
         {"playhead",double(t.playhead)}, {"zoom",t.zoom}, {"selectedId",QString::number(qulonglong(t.selectedId))},
         {"scrollX",t.scrollX}, {"scrollY",t.scrollY}};
-    return QJsonDocument(QJsonObject{{"format","WaveformStudio.Project"}, {"version",SchemaVersion},
-        {"scope","timeline-media"}, {"media",media}, {"timeline",timeline},
+    const bool hasEffects = !doc.effectsJson.empty();
+    QJsonObject root{{"format","WaveformStudio.Project"}, {"version",hasEffects?EffectSchemaVersion:SchemaVersion},
+        {"scope",hasEffects?"timeline-media-effects":"timeline-media"}, {"media",media}, {"timeline",timeline},
         {"preview",QJsonObject{{"source",pathJson(doc.previewPath,projectPath)},
-                               {"position",double(doc.previewPosition)}}}}).toJson(QJsonDocument::Indented);
+                               {"position",double(doc.previewPosition)}}}};
+    if (hasEffects)
+        root.insert("effects",QJsonDocument::fromJson(QByteArray::fromStdString(doc.effectsJson)).object());
+    return QJsonDocument(root).toJson(QJsonDocument::Indented);
 }
 
 bool decode(const QByteArray &json, const QString &path, Document *out, QString *error)
@@ -116,14 +121,21 @@ bool decode(const QByteArray &json, const QString &path, Document *out, QString 
     if (parse.error != QJsonParseError::NoError || !parsed.isObject())
         return fail(error,"Invalid project JSON: " + parse.errorString());
     const QJsonObject root = parsed.object();
-    if (root.value("format") != QJsonValue("WaveformStudio.Project") ||
-        root.value("scope") != QJsonValue("timeline-media") ||
-        root.value("version") != QJsonValue(SchemaVersion))
+    const bool legacy = root.value("version")==QJsonValue(SchemaVersion) &&
+        root.value("scope")==QJsonValue("timeline-media") && !root.contains("effects");
+    const bool withEffects = root.value("version")==QJsonValue(EffectSchemaVersion) &&
+        root.value("scope")==QJsonValue("timeline-media-effects");
+    if (root.value("format") != QJsonValue("WaveformStudio.Project") || (!legacy && !withEffects))
         return fail(error,"Unsupported project format, scope or version. No data was changed.");
+    if (withEffects && !root.value("effects").isObject())
+        return fail(error,"Missing effect configuration.");
+    if (withEffects && !WfsEffects::validate(root.value("effects").toObject(),error)) return false;
     if (!root.value("timeline").isObject() || !root.value("media").isArray() || !root.value("preview").isObject())
         return fail(error,"Missing project sections.");
     Reader r; r.projectPath = path;
-    Document doc; const auto t = root.value("timeline").toObject();
+    Document doc;
+    if (withEffects) doc.effectsJson=QJsonDocument(root.value("effects").toObject()).toJson(QJsonDocument::Compact).toStdString();
+    const auto t = root.value("timeline").toObject();
     Time x=0, y=0;
     if (!r.number(t.value("duration"),doc.timeline.duration) || !r.number(t.value("playhead"),doc.timeline.playhead) ||
         !r.id(t.value("selectedId"),doc.timeline.selectedId) || !r.number(t.value("scrollX"),x,16777215) ||
@@ -186,6 +198,13 @@ bool write(const QString &path, const Document &doc, QString *error)
     if (error) error->clear();
     std::string reason;
     if (!validate(doc,&reason)) return fail(error,q(reason));
+    if (!doc.effectsJson.empty()) {
+        QJsonParseError parse;
+        const auto effects=QJsonDocument::fromJson(QByteArray::fromStdString(doc.effectsJson),&parse);
+        if (parse.error!=QJsonParseError::NoError || !effects.isObject())
+            return fail(error,"Invalid effect configuration.");
+        if (!WfsEffects::validate(effects.object(),error)) return false;
+    }
     const QString target=identity(path);
     const auto collision=[&](const std::string &p){ return !p.empty() && identity(q(p))==target; };
     if (collision(doc.previewPath)) return fail(error,"A project cannot overwrite its media source.");

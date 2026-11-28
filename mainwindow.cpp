@@ -7,6 +7,7 @@
 #include "gpurenderer.h"
 #include "nativegpupresenter.h"
 #include "timelinewidget.h"
+#include "effectprojectstate.h"
 
 #include <QPainter>
 #include <QPainterPath>
@@ -975,6 +976,8 @@ public:
     void setBokehAudioSmoothing(int value) { bokehAudioSmoothing = qBound(0, value, 100); gpuBackgroundDirty = true; update(); }
     void setBokehDirection(int value) { bokehDirection = qBound(0, value, 3); gpuBackgroundDirty = true; update(); }
     void setBokehGradientEnabled(bool enabled) { bokehGradientEnabled = enabled; bokehSprite = QImage(); gpuBackgroundDirty = true; update(); }
+    QColor getBokehColor() const { return bokehColor; }
+    QColor getBokehSecondaryColor() const { return bokehSecondaryColor; }
     void setBokehSecondaryColor(const QColor &color) {
         if (color.isValid()) { bokehSecondaryColor = color; bokehSprite = QImage(); gpuBackgroundDirty = true; update(); }
     }
@@ -2921,6 +2924,13 @@ MainWindow::MainWindow(QWidget *parent)
     propertiesLayout->addLayout(gradientButtons);
     propertiesLayout->addWidget(changeStopColorButton);
 
+    // Explicit persistent keys, not translated labels or widget traversal order.
+    auto effectBindings = std::make_shared<WfsEffects::Bindings>();
+    const auto bindSlider = [this,effectBindings](const QString &key, QSlider *slider) {
+        effectBindings->add(key,[slider] { return QJsonValue(slider->value()); },
+            [slider](const QJsonValue &v) { slider->setValue(v.toInt()); });
+        connect(slider,&QSlider::valueChanged,this,[this] { emit effectPropertiesChanged(); });
+    };
     auto addPercentSlider = [propertiesLayout](const QString &title, int value,
                                                 QLabel **valueLabelOut = nullptr) {
         QHBoxLayout *row = new QHBoxLayout;
@@ -2958,7 +2968,7 @@ MainWindow::MainWindow(QWidget *parent)
     waveTitle->setObjectName("sectionTitle");
     propertiesLayout->addWidget(waveTitle);
 
-    auto addWaveSlider = [&propertiesLayout](const QString &name, int min, int max,
+    auto addWaveSlider = [&propertiesLayout,bindSlider](const QString &key, const QString &name, int min, int max,
                                             int initial, const QString &suffix,
                                             auto callback) {
         QHBoxLayout *row = new QHBoxLayout;
@@ -2973,6 +2983,7 @@ MainWindow::MainWindow(QWidget *parent)
         QSlider *slider = new QSlider(Qt::Horizontal);
         slider->setRange(min, max);
         slider->setValue(initial);
+        bindSlider(key,slider);
         propertiesLayout->addWidget(slider);
         QObject::connect(slider, &QSlider::valueChanged, slider,
                          [value, suffix, callback](int v) {
@@ -2982,31 +2993,31 @@ MainWindow::MainWindow(QWidget *parent)
         return slider;
     };
 
-    addWaveSlider("Number of Bars", 8, 128, 64, "", [this](int v) {
+    addWaveSlider("ColumnCount", "Number of Bars", 8, 128, 64, "", [this](int v) {
         spectrumOverlay->setColumnCount(v);
         spectrumDisplay->setColumnCount(v);
     });
-    addWaveSlider("Bar Height", 10, 200, 100, "%", [this](int v) {
+    addWaveSlider("HeightPercent", "Bar Height", 10, 200, 100, "%", [this](int v) {
         spectrumOverlay->setHeightPercent(v);
         spectrumDisplay->setHeightPercent(v);
     });
-    addWaveSlider("Bar Thickness", 10, 100, 75, "%", [this](int v) {
+    addWaveSlider("ThicknessPercent", "Bar Thickness", 10, 100, 75, "%", [this](int v) {
         spectrumOverlay->setThicknessPercent(v);
         spectrumDisplay->setThicknessPercent(v);
     });
-    addWaveSlider("Dancing Particle Size", 1, 100, 35, "%", [this](int v) {
+    addWaveSlider("SpectrumParticleSize", "Dancing Particle Size", 1, 100, 35, "%", [this](int v) {
         spectrumOverlay->setSpectrumParticleSize(v);
         spectrumDisplay->setSpectrumParticleSize(v);
     });
-    addWaveSlider("Glow", 0, 100, 0, "%", [this](int v) {
+    addWaveSlider("GlowPercent", "Glow", 0, 100, 0, "%", [this](int v) {
         spectrumOverlay->setGlowPercent(v);
         spectrumDisplay->setGlowPercent(v);
     });
-    addWaveSlider("Glow Radius", 0, 100, 50, "%", [this](int v) {
+    addWaveSlider("GlowRadius", "Glow Radius", 0, 100, 50, "%", [this](int v) {
         spectrumOverlay->setGlowRadius(v);
         spectrumDisplay->setGlowRadius(v);
     });
-    addWaveSlider("Glow Intensity", 0, 100, 100, "%", [this](int v) {
+    addWaveSlider("GlowIntensity", "Glow Intensity", 0, 100, 100, "%", [this](int v) {
         spectrumOverlay->setGlowIntensity(v);
         spectrumDisplay->setGlowIntensity(v);
     });
@@ -3017,15 +3028,15 @@ MainWindow::MainWindow(QWidget *parent)
         spectrumDisplay->setPeakHoldEnabled(enabled);
         spectrumOverlay->setPeakHoldEnabled(enabled);
     });
-    addWaveSlider("Gradient Speed", 0, 100, 0, "%", [this](int v) {
+    addWaveSlider("GradientSpeed", "Gradient Speed", 0, 100, 0, "%", [this](int v) {
         spectrumOverlay->setGradientSpeed(v);
         spectrumDisplay->setGradientSpeed(v);
     });
-    addWaveSlider("Waveform Curve Travel Speed", 0, 100, 35, "%", [this](int v) {
+    addWaveSlider("CurveTravelSpeed", "Waveform Curve Travel Speed", 0, 100, 35, "%", [this](int v) {
         spectrumOverlay->setCurveTravelSpeed(v);
         spectrumDisplay->setCurveTravelSpeed(v);
     });
-    addWaveSlider("Waveform Straighten Speed", 0, 100, 80, "%", [this](int v) {
+    addWaveSlider("CurveReleaseSpeed", "Waveform Straighten Speed", 0, 100, 80, "%", [this](int v) {
         spectrumOverlay->setCurveReleaseSpeed(v);
         spectrumDisplay->setCurveReleaseSpeed(v);
     });
@@ -3078,7 +3089,7 @@ MainWindow::MainWindow(QWidget *parent)
     });
 
     // Populate the Photoshop-like editable gradient-stop list.
-    auto refreshGradientList = [overlay, gradientStopsList, gradientEditor, stopPosition]() {
+    auto refreshGradientList = [this, overlay, gradientStopsList, gradientEditor, stopPosition]() {
         gradientStopsList->clear();
         const auto stops = overlay->getGradientStops();
         for (int i = 0; i < stops.size(); ++i) {
@@ -3097,6 +3108,7 @@ MainWindow::MainWindow(QWidget *parent)
         gradientEditor->refresh();
         QSignalBlocker block(stopPosition);
         if(!stops.isEmpty()) stopPosition->setValue(qRound(stops[selected].first*100));
+        emit effectPropertiesChanged();
     };
     refreshGradientList();
 
@@ -3119,7 +3131,7 @@ MainWindow::MainWindow(QWidget *parent)
     updateColorControls();
 
     // Live gradient editor: synchronize drag, selection and color edits.
-    gradientEditor->changed = [overlay, gradientEditor, gradientStopsList, stopPosition]() {
+    gradientEditor->changed = [this, overlay, gradientEditor, gradientStopsList, stopPosition]() {
         overlay->setGradientStops(gradientEditor->stops);
         overlay->selectedStopIndex=gradientEditor->selected;
         QSignalBlocker block1(gradientStopsList);
@@ -3127,6 +3139,7 @@ MainWindow::MainWindow(QWidget *parent)
         gradientStopsList->setCurrentRow(gradientEditor->selected);
         if(gradientEditor->selected>=0 && gradientEditor->selected<gradientEditor->stops.size())
             stopPosition->setValue(qRound(gradientEditor->stops[gradientEditor->selected].first*100));
+        emit effectPropertiesChanged();
     };
     gradientEditor->selectionChanged = [overlay, gradientStopsList, stopPosition, gradientEditor](int index) {
         overlay->selectedStopIndex=index;
@@ -3196,7 +3209,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(colorButton, &QPushButton::clicked, this, [this, overlay]() {
         const QColor color = QColorDialog::getColor(overlay->getSolidColor(), this,
                                                       "Choose Spectrum Color");
-        if (color.isValid()) overlay->setSolidColor(color);
+        if (color.isValid()) { overlay->setSolidColor(color); emit effectPropertiesChanged(); }
     });
     connect(addStopButton, &QPushButton::clicked, this,
             [overlay, refreshGradientList]() {
@@ -3255,16 +3268,16 @@ MainWindow::MainWindow(QWidget *parent)
     connect(bokehToggle, &QCheckBox::toggled, this, [this](bool v) {
         spectrumOverlay->setBokehEnabled(v); spectrumDisplay->setBokehEnabled(v);
     });
-    addWaveSlider("Bokeh Density", 4, 100, 28, "", [this](int v) {
+    addWaveSlider("BokehCount", "Bokeh Density", 4, 100, 28, "", [this](int v) {
         spectrumOverlay->setBokehCount(v); spectrumDisplay->setBokehCount(v);
     });
-    addWaveSlider("Bokeh Size", 1, 100, 35, "%", [this](int v) {
+    addWaveSlider("BokehSize", "Bokeh Size", 1, 100, 35, "%", [this](int v) {
         spectrumOverlay->setBokehSize(v); spectrumDisplay->setBokehSize(v);
     });
-    addWaveSlider("Bokeh Speed", 0, 100, 35, "%", [this](int v) {
+    addWaveSlider("BokehSpeed", "Bokeh Speed", 0, 100, 35, "%", [this](int v) {
         spectrumOverlay->setBokehSpeed(v); spectrumDisplay->setBokehSpeed(v);
     });
-    addWaveSlider("Bokeh Opacity", 0, 100, 55, "%", [this](int v) {
+    addWaveSlider("BokehOpacity", "Bokeh Opacity", 0, 100, 55, "%", [this](int v) {
         spectrumOverlay->setBokehOpacity(v); spectrumDisplay->setBokehOpacity(v);
     });
     QComboBox *bokehShapeBox = new QComboBox;
@@ -3275,19 +3288,19 @@ MainWindow::MainWindow(QWidget *parent)
             this, [this](int v) {
         spectrumOverlay->setBokehShape(v); spectrumDisplay->setBokehShape(v);
     });
-    addWaveSlider("Bokeh Blur", 0, 100, 70, "%", [this](int v) {
+    addWaveSlider("BokehBlur", "Bokeh Blur", 0, 100, 70, "%", [this](int v) {
         spectrumOverlay->setBokehBlur(v); spectrumDisplay->setBokehBlur(v);
     });
-    addWaveSlider("Bokeh Glow", 0, 100, 60, "%", [this](int v) {
+    addWaveSlider("BokehGlow", "Bokeh Glow", 0, 100, 60, "%", [this](int v) {
         spectrumOverlay->setBokehGlow(v); spectrumDisplay->setBokehGlow(v);
     });
-    addWaveSlider("Bokeh Depth", 0, 100, 45, "%", [this](int v) {
+    addWaveSlider("BokehDepth", "Bokeh Depth", 0, 100, 45, "%", [this](int v) {
         spectrumOverlay->setBokehDepth(v); spectrumDisplay->setBokehDepth(v);
     });
-    addWaveSlider("Bokeh Twinkle", 0, 100, 22, "%", [this](int v) {
+    addWaveSlider("BokehTwinkle", "Bokeh Twinkle", 0, 100, 22, "%", [this](int v) {
         spectrumOverlay->setBokehTwinkle(v); spectrumDisplay->setBokehTwinkle(v);
     });
-    addWaveSlider("Bokeh Audio Smoothing", 0, 100, 65, "%", [this](int v) {
+    addWaveSlider("BokehAudioSmoothing", "Bokeh Audio Smoothing", 0, 100, 65, "%", [this](int v) {
         spectrumOverlay->setBokehAudioSmoothing(v); spectrumDisplay->setBokehAudioSmoothing(v);
     });
     QComboBox *bokehDirectionBox = new QComboBox;
@@ -3311,6 +3324,7 @@ MainWindow::MainWindow(QWidget *parent)
         if (!chosen.isValid()) return;
         spectrumOverlay->setBokehSecondaryColor(chosen);
         spectrumDisplay->setBokehSecondaryColor(chosen);
+        emit effectPropertiesChanged();
     });
     QCheckBox *bokehReactive = new QCheckBox("Bokeh Audio Reactive");
     propertiesLayout->addWidget(bokehReactive);
@@ -3318,7 +3332,7 @@ MainWindow::MainWindow(QWidget *parent)
         spectrumOverlay->setBokehAudioReactive(v);
         spectrumDisplay->setBokehAudioReactive(v);
     });
-    addWaveSlider("Bokeh Audio Sensitivity", 0, 100, 60, "%", [this](int v) {
+    addWaveSlider("BokehSensitivity", "Bokeh Audio Sensitivity", 0, 100, 60, "%", [this](int v) {
         spectrumOverlay->setBokehSensitivity(v); spectrumDisplay->setBokehSensitivity(v);
     });
     QPushButton *bokehColorButton = new QPushButton("Bokeh Color");
@@ -3328,6 +3342,7 @@ MainWindow::MainWindow(QWidget *parent)
         if (!chosen.isValid()) return;
         spectrumOverlay->setBokehColor(chosen);
         spectrumDisplay->setBokehColor(chosen);
+        emit effectPropertiesChanged();
     });
 
     // Whole-frame effects have a dedicated properties page.
@@ -3346,13 +3361,13 @@ MainWindow::MainWindow(QWidget *parent)
     QCheckBox *audioZoomToggle = new QCheckBox("1 · Audio Zoom");
     audioZoomToggle->setToolTip("Zoom the entire video frame with audio energy.");
     propertiesLayout->addWidget(audioZoomToggle);
-    addWaveSlider("Zoom Amount", 0, 100, 30, "%", [this](int v) {
+    addWaveSlider("AudioZoomAmount", "Zoom Amount", 0, 100, 30, "%", [this](int v) {
         spectrumOverlay->setAudioZoomAmount(v); spectrumDisplay->setAudioZoomAmount(v);
     });
-    addWaveSlider("Zoom Sensitivity", 0, 100, 60, "%", [this](int v) {
+    addWaveSlider("AudioZoomSensitivity", "Zoom Sensitivity", 0, 100, 60, "%", [this](int v) {
         spectrumOverlay->setAudioZoomSensitivity(v); spectrumDisplay->setAudioZoomSensitivity(v);
     });
-    addWaveSlider("Zoom Smoothing", 0, 100, 65, "%", [this](int v) {
+    addWaveSlider("AudioZoomSmoothing", "Zoom Smoothing", 0, 100, 65, "%", [this](int v) {
         spectrumOverlay->setAudioZoomSmoothing(v); spectrumDisplay->setAudioZoomSmoothing(v);
     });
 
@@ -3370,22 +3385,22 @@ MainWindow::MainWindow(QWidget *parent)
     QCheckBox *audioShakeToggle = new QCheckBox("Audio Shake");
     audioShakeToggle->setToolTip("Shake the entire video frame in response to audio.");
     propertiesLayout->addWidget(audioShakeToggle);
-    addWaveSlider("Shake Amount", 0, 100, 20, "%", [this](int v) {
+    addWaveSlider("AudioShakeAmount", "Shake Amount", 0, 100, 20, "%", [this](int v) {
         spectrumOverlay->setAudioShakeAmount(v); spectrumDisplay->setAudioShakeAmount(v);
     });
-    addWaveSlider("Shake Speed", 0, 100, 50, "%", [this](int v) {
+    addWaveSlider("AudioShakeSpeed", "Shake Speed", 0, 100, 50, "%", [this](int v) {
         spectrumOverlay->setAudioShakeSpeed(v); spectrumDisplay->setAudioShakeSpeed(v);
     });
-    addWaveSlider("Horizontal Shake", 0, 100, 50, "%", [this](int v) {
+    addWaveSlider("AudioShakeHorizontal", "Horizontal Shake", 0, 100, 50, "%", [this](int v) {
         spectrumOverlay->setAudioShakeHorizontal(v); spectrumDisplay->setAudioShakeHorizontal(v);
     });
-    addWaveSlider("Vertical Shake", 0, 100, 50, "%", [this](int v) {
+    addWaveSlider("AudioShakeVertical", "Vertical Shake", 0, 100, 50, "%", [this](int v) {
         spectrumOverlay->setAudioShakeVertical(v); spectrumDisplay->setAudioShakeVertical(v);
     });
-    addWaveSlider("Shake Sensitivity", 0, 100, 60, "%", [this](int v) {
+    addWaveSlider("AudioShakeSensitivity", "Shake Sensitivity", 0, 100, 60, "%", [this](int v) {
         spectrumOverlay->setAudioShakeSensitivity(v); spectrumDisplay->setAudioShakeSensitivity(v);
     });
-    addWaveSlider("Shake Smoothing", 0, 100, 70, "%", [this](int v) {
+    addWaveSlider("AudioShakeSmoothing", "Shake Smoothing", 0, 100, 70, "%", [this](int v) {
         spectrumOverlay->setAudioShakeSmoothing(v); spectrumDisplay->setAudioShakeSmoothing(v);
     });
 
@@ -3403,16 +3418,16 @@ MainWindow::MainWindow(QWidget *parent)
     QCheckBox *exposurePulseToggle = new QCheckBox("Zoom + Exposure Pulse");
     exposurePulseToggle->setToolTip("Combine audio zoom with a soft brightness flash.");
     propertiesLayout->addWidget(exposurePulseToggle);
-    addWaveSlider("Pulse Zoom", 0, 100, 20, "%", [this](int v) {
+    addWaveSlider("ExposureZoomAmount", "Pulse Zoom", 0, 100, 20, "%", [this](int v) {
         spectrumOverlay->setExposureZoomAmount(v); spectrumDisplay->setExposureZoomAmount(v);
     });
-    addWaveSlider("Brightness Pulse", 0, 100, 25, "%", [this](int v) {
+    addWaveSlider("ExposureBrightnessAmount", "Brightness Pulse", 0, 100, 25, "%", [this](int v) {
         spectrumOverlay->setExposureBrightnessAmount(v); spectrumDisplay->setExposureBrightnessAmount(v);
     });
-    addWaveSlider("Pulse Sensitivity", 0, 100, 60, "%", [this](int v) {
+    addWaveSlider("ExposureSensitivity", "Pulse Sensitivity", 0, 100, 60, "%", [this](int v) {
         spectrumOverlay->setExposureSensitivity(v); spectrumDisplay->setExposureSensitivity(v);
     });
-    addWaveSlider("Pulse Smoothing", 0, 100, 70, "%", [this](int v) {
+    addWaveSlider("ExposureSmoothing", "Pulse Smoothing", 0, 100, 70, "%", [this](int v) {
         spectrumOverlay->setExposureSmoothing(v); spectrumDisplay->setExposureSmoothing(v);
     });
 
@@ -3430,20 +3445,20 @@ MainWindow::MainWindow(QWidget *parent)
     QCheckBox *edgeGlowToggle = new QCheckBox("Rounded Frame Edge Glow");
     edgeGlowToggle->setToolTip("Soft rounded-rectangle glow around the video edges, fading inward with Spectrum-style Gradient colors.");
     propertiesLayout->addWidget(edgeGlowToggle);
-    addWaveSlider("Edge Opacity", 0, 100, 35, "%", [this](int v) {
+    addWaveSlider("EdgeGlowOpacity", "Edge Opacity", 0, 100, 35, "%", [this](int v) {
         spectrumOverlay->setEdgeGlowOpacity(v); spectrumDisplay->setEdgeGlowOpacity(v);
     });
-    addWaveSlider("Glow Radius", 5, 20, 12, "%", [this](int v) {
+    addWaveSlider("EdgeGlowSpread", "Glow Radius", 5, 20, 12, "%", [this](int v) {
         spectrumOverlay->setEdgeGlowSpread(v); spectrumDisplay->setEdgeGlowSpread(v);
     });
-    addWaveSlider("Gradient Speed", 0, 100, 25, "%", [this](int v) {
+    addWaveSlider("EdgeGlowGradientSpeed", "Gradient Speed", 0, 100, 25, "%", [this](int v) {
         spectrumOverlay->setEdgeGlowGradientSpeed(v);
         spectrumDisplay->setEdgeGlowGradientSpeed(v);
     });
-    addWaveSlider("Edge Sensitivity", 0, 100, 60, "%", [this](int v) {
+    addWaveSlider("EdgeGlowSensitivity", "Edge Sensitivity", 0, 100, 60, "%", [this](int v) {
         spectrumOverlay->setEdgeGlowSensitivity(v); spectrumDisplay->setEdgeGlowSensitivity(v);
     });
-    addWaveSlider("Edge Smoothing", 0, 100, 75, "%", [this](int v) {
+    addWaveSlider("EdgeGlowSmoothing", "Edge Smoothing", 0, 100, 75, "%", [this](int v) {
         spectrumOverlay->setEdgeGlowSmoothing(v); spectrumDisplay->setEdgeGlowSmoothing(v);
     });
 
@@ -3457,6 +3472,7 @@ MainWindow::MainWindow(QWidget *parent)
     glowGradientEditor->changed = [this, glowGradientEditor]() {
         spectrumOverlay->setEdgeGlowGradientStops(glowGradientEditor->stops);
         spectrumDisplay->setEdgeGlowGradientStops(glowGradientEditor->stops);
+        emit effectPropertiesChanged();
     };
     glowGradientEditor->editColor = [this, glowGradientEditor](int index) {
         if (index < 0 || index >= glowGradientEditor->stops.size()) return;
@@ -3498,19 +3514,19 @@ MainWindow::MainWindow(QWidget *parent)
     connect(rainGlassToggle, &QCheckBox::toggled, this, [this](bool v) {
         spectrumOverlay->setRainGlassEnabled(v); spectrumDisplay->setRainGlassEnabled(v);
     });
-    addWaveSlider("Droplet Density", 1, 180, 70, "", [this](int v) {
+    addWaveSlider("RainGlassCount", "Droplet Density", 1, 180, 70, "", [this](int v) {
         spectrumOverlay->setRainGlassCount(v); spectrumDisplay->setRainGlassCount(v);
     });
-    addWaveSlider("Droplet Size", 1, 100, 45, "%", [this](int v) {
+    addWaveSlider("RainGlassSize", "Droplet Size", 1, 100, 45, "%", [this](int v) {
         spectrumOverlay->setRainGlassSize(v); spectrumDisplay->setRainGlassSize(v);
     });
-    addWaveSlider("Fall Speed", 0, 100, 55, "%", [this](int v) {
+    addWaveSlider("RainGlassSpeed", "Fall Speed", 0, 100, 55, "%", [this](int v) {
         spectrumOverlay->setRainGlassSpeed(v); spectrumDisplay->setRainGlassSpeed(v);
     });
-    addWaveSlider("Opacity", 0, 100, 55, "%", [this](int v) {
+    addWaveSlider("RainGlassOpacity", "Opacity", 0, 100, 55, "%", [this](int v) {
         spectrumOverlay->setRainGlassOpacity(v); spectrumDisplay->setRainGlassOpacity(v);
     });
-    addWaveSlider("Streak Length", 0, 100, 35, "%", [this](int v) {
+    addWaveSlider("RainGlassStreakLength", "Streak Length", 0, 100, 35, "%", [this](int v) {
         spectrumOverlay->setRainGlassStreakLength(v); spectrumDisplay->setRainGlassStreakLength(v);
     });
     QCheckBox *rainAudioReactiveToggle = new QCheckBox("Audio Reactive");
@@ -3518,7 +3534,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(rainAudioReactiveToggle, &QCheckBox::toggled, this, [this](bool v) {
         spectrumOverlay->setRainGlassAudioReactive(v); spectrumDisplay->setRainGlassAudioReactive(v);
     });
-    addWaveSlider("Audio Sensitivity", 0, 100, 55, "%", [this](int v) {
+    addWaveSlider("RainGlassSensitivity", "Audio Sensitivity", 0, 100, 55, "%", [this](int v) {
         spectrumOverlay->setRainGlassSensitivity(v); spectrumDisplay->setRainGlassSensitivity(v);
     });
 
@@ -3537,22 +3553,22 @@ MainWindow::MainWindow(QWidget *parent)
     connect(particlesToggle, &QCheckBox::toggled, this, [this](bool v) {
         spectrumOverlay->setParticlesEnabled(v); spectrumDisplay->setParticlesEnabled(v);
     });
-    addWaveSlider("Particle Count", 1, 180, 45, "", [this](int v) {
+    addWaveSlider("ParticleCount", "Particle Count", 1, 180, 45, "", [this](int v) {
         spectrumOverlay->setParticleCount(v); spectrumDisplay->setParticleCount(v);
     });
-    addWaveSlider("Particle Size", 1, 100, 35, "%", [this](int v) {
+    addWaveSlider("ParticleSize", "Particle Size", 1, 100, 35, "%", [this](int v) {
         spectrumOverlay->setParticleSize(v); spectrumDisplay->setParticleSize(v);
     });
-    addWaveSlider("Movement Speed", 0, 100, 35, "%", [this](int v) {
+    addWaveSlider("ParticleSpeed", "Movement Speed", 0, 100, 35, "%", [this](int v) {
         spectrumOverlay->setParticleSpeed(v); spectrumDisplay->setParticleSpeed(v);
     });
-    addWaveSlider("Opacity", 0, 100, 65, "%", [this](int v) {
+    addWaveSlider("ParticleOpacity", "Opacity", 0, 100, 65, "%", [this](int v) {
         spectrumOverlay->setParticleOpacity(v); spectrumDisplay->setParticleOpacity(v);
     });
-    addWaveSlider("Glow", 0, 100, 60, "%", [this](int v) {
+    addWaveSlider("ParticleGlow", "Glow", 0, 100, 60, "%", [this](int v) {
         spectrumOverlay->setParticleGlow(v); spectrumDisplay->setParticleGlow(v);
     });
-    addWaveSlider("Twinkle", 0, 100, 25, "%", [this](int v) {
+    addWaveSlider("ParticleTwinkle", "Twinkle", 0, 100, 25, "%", [this](int v) {
         spectrumOverlay->setParticleTwinkle(v); spectrumDisplay->setParticleTwinkle(v);
     });
     QCheckBox *particlesRandomMotionToggle = new QCheckBox("Random Motion");
@@ -3566,7 +3582,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(particlesAudioReactiveToggle, &QCheckBox::toggled, this, [this](bool v) {
         spectrumOverlay->setParticlesAudioReactive(v); spectrumDisplay->setParticlesAudioReactive(v);
     });
-    addWaveSlider("Audio Sensitivity", 0, 100, 55, "%", [this](int v) {
+    addWaveSlider("ParticleSensitivity", "Audio Sensitivity", 0, 100, 55, "%", [this](int v) {
         spectrumOverlay->setParticleSensitivity(v); spectrumDisplay->setParticleSensitivity(v);
     });
 
@@ -3615,6 +3631,89 @@ MainWindow::MainWindow(QWidget *parent)
     effectsList->setCurrentRow(0);
     selectedEffectLabel->setText("Audio Waveform");
     visualModeCombo->setCurrentIndex(1);
+
+    // Capture/restoration happens only on Save/Open/New or a queued dirty check.
+    // Preserve existing Preview and Export rendering code and control callbacks.
+    const auto bindCombo = [this,effectBindings](const QString &key,QComboBox *combo) {
+        effectBindings->add(key,[combo] { return QJsonValue(combo->currentIndex()); },
+            [combo](const QJsonValue &v) { combo->setCurrentIndex(v.toInt()); });
+        connect(combo,qOverload<int>(&QComboBox::currentIndexChanged),this,
+            [this] { emit effectPropertiesChanged(); });
+    };
+    const auto bindCheck = [this,effectBindings](const QString &key,QCheckBox *check) {
+        effectBindings->add(key,[check] { return QJsonValue(check->isChecked()?1:0); },
+            [check](const QJsonValue &v) { check->setChecked(v.toInt()!=0); });
+        connect(check,&QCheckBox::toggled,this,[this] { emit effectPropertiesChanged(); });
+    };
+    bindSlider("PositionX",xPositionSlider);
+    bindSlider("PositionY",yPositionSlider);
+    bindSlider("ScalePercent",scaleSlider);
+    bindSlider("OpacityPercent",opacitySlider);
+    bindCombo("VisualMode",visualModeCombo);
+    bindCombo("ColorMode",colorModeCombo);
+    bindCombo("Interpolation",interpolationCombo);
+    bindCombo("BokehShape",bokehShapeBox);
+    bindCombo("BokehDirection",bokehDirectionBox);
+    bindCheck("PeakHoldEnabled",peakHoldToggle);
+    bindCheck("BokehEnabled",bokehToggle);
+    bindCheck("BokehGradientEnabled",bokehGradientToggle);
+    bindCheck("BokehAudioReactive",bokehReactive);
+    bindCheck("AudioZoomEnabled",audioZoomToggle);
+    bindCheck("AudioShakeEnabled",audioShakeToggle);
+    bindCheck("ExposurePulseEnabled",exposurePulseToggle);
+    bindCheck("EdgeGlowEnabled",edgeGlowToggle);
+    bindCheck("RainGlassEnabled",rainGlassToggle);
+    bindCheck("RainGlassAudioReactive",rainAudioReactiveToggle);
+    bindCheck("ParticlesEnabled",particlesToggle);
+    bindCheck("ParticleRandomMotion",particlesRandomMotionToggle);
+    bindCheck("ParticlesAudioReactive",particlesAudioReactiveToggle);
+    effectBindings->add("SolidColor",[overlay] {
+        return QJsonValue(overlay->getSolidColor().name(QColor::HexArgb));
+    },[overlay](const QJsonValue &v) { overlay->setSolidColor(QColor(v.toString())); });
+    effectBindings->add("BokehColor",[overlay] {
+        return QJsonValue(overlay->getBokehColor().name(QColor::HexArgb));
+    },[this,overlay](const QJsonValue &v) {
+        const QColor c(v.toString()); overlay->setBokehColor(c); spectrumDisplay->setBokehColor(c);
+    });
+    effectBindings->add("BokehSecondaryColor",[overlay] {
+        return QJsonValue(overlay->getBokehSecondaryColor().name(QColor::HexArgb));
+    },[this,overlay](const QJsonValue &v) {
+        const QColor c(v.toString()); overlay->setBokehSecondaryColor(c); spectrumDisplay->setBokehSecondaryColor(c);
+    });
+    const auto gradientToJson = [](const GradientEditor::Stops &stops) {
+        QJsonArray a;
+        for (const auto &stop : stops)
+            a.append(QJsonObject{{"position",double(stop.first)},{"color",stop.second.name(QColor::HexArgb)}});
+        return QJsonValue(a);
+    };
+    const auto gradientFromJson = [](const QJsonValue &v) {
+        GradientEditor::Stops stops;
+        for (const auto entry : v.toArray()) {
+            const auto stop=entry.toObject();
+            stops.append({qreal(stop.value("position").toDouble()),QColor(stop.value("color").toString())});
+        }
+        return stops;
+    };
+    effectBindings->add("SpectrumGradient",[overlay,gradientToJson] {
+        return gradientToJson(overlay->getGradientStops());
+    },[overlay,refreshGradientList,presetCombo,gradientFromJson](const QJsonValue &v) {
+        overlay->selectedStopIndex=0;
+        overlay->setGradientStops(gradientFromJson(v));
+        refreshGradientList();
+        // Actual saved stops, not a machine-local preset name, are authoritative.
+        const QSignalBlocker block(presetCombo);
+        presetCombo->setCurrentIndex(-1);
+    });
+    effectBindings->add("EdgeGlowGradient",[glowGradientEditor,gradientToJson] {
+        return gradientToJson(glowGradientEditor->stops);
+    },[glowGradientEditor,gradientFromJson](const QJsonValue &v) {
+        glowGradientEditor->setStops(gradientFromJson(v));
+    });
+    const QJsonObject effectDefaults = effectBindings->capture();
+    captureEffectProperties = [effectBindings] { return effectBindings->capture(); };
+    restoreEffectProperties = [effectBindings,effectDefaults](const QJsonObject &state) {
+        effectBindings->restore(state.isEmpty()?effectDefaults:state);
+    };
 
     QScrollArea *propertiesScroll = new QScrollArea;
     propertiesScroll->setWidgetResizable(true);

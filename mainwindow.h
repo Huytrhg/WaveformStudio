@@ -4,6 +4,8 @@
 #include <QMainWindow>
 #include <QMediaPlayer>
 #include <QVector>
+#include <QJsonObject>
+#include <functional>
 
 class QAudioOutput;
 class QVideoWidget;
@@ -31,8 +33,13 @@ public:
     explicit MainWindow(QWidget *parent = nullptr);
     ~MainWindow();
 
+signals:
+    void effectPropertiesChanged();
+
 private:
     friend class ProjectController;
+    std::function<QJsonObject()> captureEffectProperties;
+    std::function<void(const QJsonObject&)> restoreEffectProperties;
     Ui::MainWindow *ui;
 
     QMediaPlayer *player;

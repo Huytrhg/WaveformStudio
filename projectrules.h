@@ -14,7 +14,8 @@ namespace WfsProject {
 using Time = TimelineClipRules::Time;
 constexpr Time MaxTime = TimelineClipRules::MaxTimeMs;
 constexpr std::size_t MaxTracks = 256, MaxClips = 10000, MaxMedia = 10000;
-constexpr int SchemaVersion = 1;
+constexpr int SchemaVersion = 1; // Legacy Timeline + Media format.
+constexpr int EffectSchemaVersion = 2;
 struct Clip {
     std::uint64_t id = 0;
     std::string name, path, color;
@@ -38,6 +39,8 @@ struct Document {
     std::vector<Media> media;
     std::string previewPath;
     Time previewPosition = 0;
+    // Compact validated JSON object; empty means a legacy v1 document.
+    std::string effectsJson;
 };
 inline bool validText(const std::string &s, bool empty = false)
 {

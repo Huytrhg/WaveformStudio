@@ -1,4 +1,4 @@
-# Project Save/Load (Timeline + Media, schema v1)
+# Project Save/Load (Timeline + Media + Effects, schema v2)
 
 Based on confirmed Clip Properties commit `63e686ef7aef0688bc681e82ea6c5b4e6635c07b`.
 
@@ -7,7 +7,7 @@ Based on confirmed Clip Properties commit `63e686ef7aef0688bc681e82ea6c5b4e6635c
 - File > Save Project / toolbar Save Project / Ctrl+S writes `.wfsproject`.
 - File > Save Project As / Ctrl+Shift+S writes another project file.
 - File > Open Project / Ctrl+O restores a saved project without merging it into the current Timeline.
-- New Project / Ctrl+N and normal window close offer Save / Discard / Cancel for applied Media/Timeline changes.
+- New Project / Ctrl+N and normal window close offer Save / Discard / Cancel for applied Media/Timeline/Effect changes.
 - Apply Clip Properties drafts before saving. Pending text is not a committed edit.
 
 The JSON file stores the Media list, source references (also for clips removed from
@@ -21,10 +21,23 @@ not mark content dirty, but its latest state is captured on explicit Save.
 
 ## Scope
 
-This is a **Timeline + Media project**, not yet a complete scene preset.
-Effect/Spectrum settings remain session-only and are neither saved nor reset by
-Open. Their controls, renderer and Export implementation are unchanged. The File
-save dialog and unsaved-change prompt identify this scope.
+Schema v2 saves project-wide Effect Properties for Spectrum (all five modes,
+position, size, opacity, bar/particle geometry, glow, peak hold, gradient speed,
+curve controls, color mode, solid color, interpolation and gradient stops),
+Bokeh, Audio Zoom, Audio Shake, Exposure Pulse, Glow Overlay, Rain Glass and
+Particles. All effect enable switches and the existing sliders/combos are
+included. Bokeh colors and both editable gradients are saved as ARGB colors
+(8 bits per channel) with their actual stop positions, not local preset names.
+
+Open restores both the controls and existing effect setters. New Project and
+opening legacy schema v1 reset effects to startup defaults. Old files remain
+readable; saving in the updated app writes schema v2, which old app versions
+cannot open. Changes to Effect Properties count as unsaved edits. Timeline
+Undo/Redo still covers Timeline edits only, not Effect Properties changes.
+
+Renderer selection (CPU/GPU), transient audio/animation phases, user preset
+library, selected Effects page and export settings are not project properties.
+No effect Track scheduling or per-clip effects are introduced here.
 
 No media bytes are embedded/copied/deleted. Relative paths are resolved beside the
 project first, then the original absolute path if it still exists. Missing sources
@@ -53,7 +66,7 @@ project unchanged (apart from any Save explicitly chosen before opening).
 After a successful Open with relinks, the project is marked modified, even for a
 Preview-only relink. Save Project persists the new paths. The on-disk project is
 never rewritten automatically. Undo history starts at the opened state as before.
-Schema v1 is unchanged; no relink command for an already open project is added.
+Relink continues to support both schema versions; no relink command for an already open project is added.
 
 Added Qt tests for relinking all references, round-trip, unchanged clip timing,
 locked tracks, rejected targets, clip-only and Preview-only references. These
@@ -66,8 +79,9 @@ missing-source prompt. Repeat with Skip and Cancel.
 ## Integration and safeguards
 
 `main.cpp` constructs the ProjectController after MainWindow. `mainwindow.h` only
-adds its friend declaration; **mainwindow.cpp is byte-for-byte unchanged**. The
-adapter replaces the Save placeholder and visible New action, reuses the existing
+previously added its friend declaration. Effect persistence now also adds explicit
+UI bindings in mainwindow.cpp and two callback members plus a change signal in
+mainwindow.h. The renderer algorithms are unchanged. The adapter replaces the Save placeholder and visible New action, reuses the existing
 New action for Preview/analyzer cleanup, and wraps only durationChanged handling
 to separate normal Import Video from restoring project metadata. No renderer file
 or existing Timeline interaction implementation is replaced.
@@ -85,7 +99,7 @@ also clear pending automatic imports and old Undo state. Export must finish or b
 cancelled before replacing/closing a project. Playback metadata restoration is
 source-guarded, cancels on a new source, and has a finite seek timeout.
 
-## Validation performed for this change
+## Validation performed for the original Save/Load implementation
 
 - Native C++17 project rules: **931 checks passed** with GCC, strict warnings,
   AddressSanitizer and UndefinedBehaviorSanitizer.
@@ -114,6 +128,16 @@ ctest --test-dir build-project-qt -C Debug --output-on-failure
 Qt cases cover round-trip data and selection, Source In, locks, undo baseline,
 malformed schema/types/IDs, failed write preservation, media overwrite protection,
 relative relocation/fallback, retained missing files and navigation-only changes.
+
+## Effect persistence validation
+
+The Qt project suite includes v2 round-trip, custom gradients, dirty fingerprint,
+legacy v1 decoding, malformed types/ranges/colors/gradients and atomic save failure.
+The tests are included, not executed here without the Qt SDK. Windows acceptance:
+change all eight Properties pages, enable several effects, edit both gradients and
+Bokeh colors, save, New, reopen and compare controls and Preview. Change only an
+effect and verify Save/Discard/Cancel. Open a legacy project and verify defaults.
+Confirm a short export still uses the restored settings.
 
 ## Windows acceptance
 

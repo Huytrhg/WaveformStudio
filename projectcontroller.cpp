@@ -7,6 +7,7 @@
 #include <QCloseEvent>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QJsonDocument>
 #include <QKeySequence>
 #include <QLabel>
 #include <QListWidget>
@@ -94,7 +95,7 @@ ProjectController::ProjectController(MainWindow *window) : QObject(window), wind
     file->insertSeparator(before);
     // Remove just the placeholder Save Project handler, not unrelated control connections.
     QObject::disconnect(saveButton, nullptr, window_, nullptr);
-    saveButton->setToolTip(tr("Save Media and Timeline to .wfsproject (Effects are session-only)."));
+    saveButton->setToolTip(tr("Save Media, Timeline and Effects to .wfsproject."));
     connect(saveButton, &QPushButton::clicked, this, [this] { saveProject(); });
     connect(save, &QAction::triggered, this, [this] { saveProject(); });
     connect(saveAs, &QAction::triggered, this, [this] { saveProject(true); });
@@ -105,6 +106,7 @@ ProjectController::ProjectController(MainWindow *window) : QObject(window), wind
     connect(media_->model(), &QAbstractItemModel::rowsRemoved, this, [this] { queueDirtyCheck(); });
     connect(media_->model(), &QAbstractItemModel::modelReset, this, [this] { queueDirtyCheck(); });
     connect(media_->model(), &QAbstractItemModel::dataChanged, this, [this] { queueDirtyCheck(); });
+    connect(window_, &MainWindow::effectPropertiesChanged, this, [this] { queueDirtyCheck(); });
     savedFingerprint_ = WfsProject::contentFingerprint(snapshot());
     window_->installEventFilter(this); updateTitle();
 }
@@ -129,6 +131,8 @@ WfsProject::Document ProjectController::snapshot() const
     const QString source = window_->player->source().toLocalFile();
     doc.previewPath = text(source.isEmpty() ? previewReference_ : source);
     doc.previewPosition = (source.isEmpty() || positionPending_) ? savedPreviewPosition_ : window_->player->position();
+    if (window_->captureEffectProperties)
+        doc.effectsJson=QJsonDocument(window_->captureEffectProperties()).toJson(QJsonDocument::Compact).toStdString();
     return doc;
 }
 void ProjectController::queueDirtyCheck()
@@ -165,8 +169,8 @@ bool ProjectController::maybeSave()
     updateTitle();
     if (!window_->isWindowModified()) return true;
     QScopedValueRollback<bool> guard(prompting_, true);
-    QMessageBox box(QMessageBox::Question, tr("Unsaved Timeline project"),
-        tr("Save Media and Timeline changes before continuing?\nEffect settings are not included in this project format."),
+    QMessageBox box(QMessageBox::Question, tr("Unsaved project"),
+        tr("Save Media, Timeline and Effect changes before continuing?"),
         QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, window_);
     box.setDefaultButton(QMessageBox::Save);
     const int choice = box.exec();
@@ -188,7 +192,7 @@ bool ProjectController::saveProject(bool saveAs)
     }
     QString path = projectPath_;
     if (saveAs || path.isEmpty()) {
-        path = QFileDialog::getSaveFileName(window_, tr("Save Timeline Project (Media + Timeline)"),
+        path = QFileDialog::getSaveFileName(window_, tr("Save WaveformStudio Project"),
             path.isEmpty() ? QStringLiteral("Untitled.wfsproject") : path, tr("WaveformStudio Project (*.wfsproject)"));
         if (path.isEmpty()) return false;
         if (!path.endsWith(QStringLiteral(".wfsproject"), Qt::CaseInsensitive)) {
@@ -202,13 +206,13 @@ bool ProjectController::saveProject(bool saveAs)
     if (!WfsProject::write(path, doc, &error)) { report(tr("Project not saved"), error); return false; }
     projectPath_ = QFileInfo(path).absoluteFilePath();
     savedFingerprint_ = WfsProject::contentFingerprint(doc); updateTitle();
-    window_->statusBar()->showMessage(tr("Saved Media and Timeline: %1").arg(projectPath_), 6000);
+    window_->statusBar()->showMessage(tr("Saved Media, Timeline and Effects: %1").arg(projectPath_), 6000);
     return true;
 }
 void ProjectController::openProject()
 {
     if (!canReplaceProject()) return;
-    const QString path = QFileDialog::getOpenFileName(window_, tr("Open Timeline Project"), projectPath_,
+    const QString path = QFileDialog::getOpenFileName(window_, tr("Open WaveformStudio Project"), projectPath_,
                                                      tr("WaveformStudio Project (*.wfsproject)"));
     if (path.isEmpty()) return;
     WfsProject::Document doc; QString error;
@@ -290,6 +294,10 @@ void ProjectController::applyDocument(const WfsProject::Document &doc, const QSt
     if (media_->count() == 0) {
         auto *placeholder = new QListWidgetItem("No media imported yet", media_); placeholder->setFlags(Qt::NoItemFlags);
     } else media_->setCurrentRow(0);
+    // A v1 project has no effect state: reset to startup defaults rather than
+    // inheriting another project's effect settings. v2 was validated before Open.
+    if (window_->restoreEffectProperties)
+        window_->restoreEffectProperties(QJsonDocument::fromJson(QByteArray::fromStdString(doc.effectsJson)).object());
     previewReference_ = qtext(doc.previewPath); savedPreviewPosition_ = doc.previewPosition;
     restoredPreview_ = true;
     if (!previewReference_.isEmpty() && QFileInfo(previewReference_).isFile()) {
@@ -312,8 +320,8 @@ void ProjectController::applyDocument(const WfsProject::Document &doc, const QSt
         }
         restorePreviewPosition();
     });
-    window_->statusBar()->showMessage(path.isEmpty() ? tr("New Timeline project") :
-        tr("Project opened; Effects remain session-only."), 7000);
+    window_->statusBar()->showMessage(path.isEmpty() ? tr("New project") :
+        tr("Project opened; Effect Properties restored."), 7000);
 }
 void ProjectController::restorePreviewPosition()
 {

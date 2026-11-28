@@ -1,4 +1,5 @@
 #include "projectdocument.h"
+#include "effectprojectstate.h"
 #include "timelinewidget.h"
 #include <QFile>
 #include <QJsonDocument>
@@ -149,6 +150,52 @@ private slots:
         QVERIFY(relinkMissingSource(preview,old,moved,&error));
         QVERIFY(preview.media.empty());
         QCOMPARE(QString::fromStdString(preview.previewPath),moved);
+    }
+    void effectsRoundTripAndFingerprint() {
+        QTemporaryDir dir;QVERIFY(dir.isValid());auto doc=sample(dir.path());QString error;
+        const QString path=dir.filePath("effects.wfsproject");
+        auto state=WfsEffects::defaultProperties();
+        state["VisualMode"]=4;state["GlowRadius"]=73;state["BokehEnabled"]=1;
+        state["BokehColor"]="#ff123456";state["ParticlesEnabled"]=1;state["AudioShakeEnabled"]=1;
+        state["SpectrumGradient"]=QJsonArray{
+            QJsonObject{{"position",0.0},{"color","#ff123456"}},
+            QJsonObject{{"position",0.375},{"color","#ffeeddcc"}},
+            QJsonObject{{"position",1.0},{"color","#ff445566"}}};
+        QVERIFY2(WfsEffects::validate(state,&error),qPrintable(error));
+        auto old=doc;
+        doc.effectsJson=QJsonDocument(state).toJson(QJsonDocument::Compact).toStdString();
+        QVERIFY(contentFingerprint(old)!=contentFingerprint(doc));
+        QVERIFY2(write(path,doc,&error),qPrintable(error));
+        Document loaded;QVERIFY2(read(path,&loaded,&error),qPrintable(error));
+        QCOMPARE(root(loaded,path).value("version").toInt(),EffectSchemaVersion);
+        QVERIFY(QJsonDocument::fromJson(QByteArray::fromStdString(loaded.effectsJson)).object()==state);
+        QCOMPARE(contentFingerprint(loaded),contentFingerprint(doc));
+        QVERIFY(decode(encode(old,path),path,&loaded,&error));QVERIFY(loaded.effectsJson.empty());
+    }
+    void invalidEffectsDoNotReplaceProject() {
+        QTemporaryDir dir;QVERIFY(dir.isValid());auto doc=sample(dir.path());QString error;
+        const auto state=WfsEffects::defaultProperties();
+        doc.effectsJson=QJsonDocument(state).toJson(QJsonDocument::Compact).toStdString();
+        const auto path=dir.filePath("p.wfsproject");
+        QVERIFY(write(path,doc,&error));const auto original=bytes(path);
+        auto saved=root(doc,path);Document unchanged=doc;
+        const auto rejects=[&](const QJsonObject &bad){
+            auto r=saved;r["effects"]=bad;
+            return !decode(QJsonDocument(r).toJson(),path,&unchanged,&error)
+                && encode(unchanged,path)==encode(doc,path);
+        };
+        auto bad=state;bad["VisualMode"]=5;QVERIFY(rejects(bad));
+        bad=state;bad["BokehEnabled"]=true;QVERIFY(rejects(bad));
+        bad=state;bad["GlowRadius"]=10.5;QVERIFY(rejects(bad));
+        bad=state;bad["SolidColor"]="not a color";QVERIFY(rejects(bad));
+        bad=state;bad["SpectrumGradient"]=QJsonArray{};QVERIFY(rejects(bad));
+        bad=state;bad.remove("OpacityPercent");QVERIFY(rejects(bad));
+        bad=state;bad["Unknown"]=1;QVERIFY(rejects(bad));
+        bad=state;bad["EdgeGlowGradient"]=QJsonArray{
+            QJsonObject{{"position",0.8},{"color","#ffabcdef"}},
+            QJsonObject{{"position",0.2},{"color","#ffabcdef"}}};QVERIFY(rejects(bad));
+        auto invalid=doc;invalid.effectsJson=QJsonDocument(bad).toJson(QJsonDocument::Compact).toStdString();
+        QVERIFY(!write(path,invalid,&error));QCOMPARE(bytes(path),original);
     }
     void idsAndNavigationFingerprint() {
         QTemporaryDir dir;auto doc=sample(dir.path());doc.timeline.tracks[0].clips[0].id=9007199254740993ULL;
