@@ -1,6 +1,8 @@
 #include "timelineplayback.h"
 #include "mainwindow.h"
 #include "timelinewidget.h"
+#include "timelineaudio.h"
+#include <QAudioOutput>
 #include <QFileInfo>
 #include <QMediaPlayer>
 #include <QLabel>
@@ -21,6 +23,9 @@ TimelinePlayback::TimelinePlayback(MainWindow *window) : QObject(window),window_
     seekTimer_.setSingleShot(true);seekTimer_.setInterval(45);
     connect(&tickTimer_,&QTimer::timeout,this,[this]{tick();});
     connect(&seekTimer_,&QTimer::timeout,this,[this]{if(active_)beginAt(position_);});
+    connect(window_->timelineAudio,&TimelineAudio::waveformReady,this,[this]{
+        if(active_ && !running_){spectrumClock_.invalidate();updateUi();}
+    });
     connect(window_->timelineWidget,&TimelineWidget::historyChanged,this,[this]{
         if(!active_ || refreshQueued_)return;
         refreshQueued_=true;
@@ -37,13 +42,16 @@ bool TimelinePlayback::activate()
     }
     plan_=WfsVideoPlan::build(window_->timelineWidget->projectTimeline());
     if(plan_.end<=0) {
-        window_->statusBar()->showMessage(tr("Add a Video clip to the Timeline first."),5000);
+        window_->statusBar()->showMessage(tr("Add a Video or Audio clip to the Timeline first."),5000);
         return false;
     }
     // Set mode before pausing/changing player: source metadata slots must not
     // treat Timeline switches as imports or reset the project playhead.
     active_=true;running_=false;phase_=Phase::End;
-    analyzedPath_=window_->player->source().toLocalFile();
+    sourceMuted_=window_->audioOutput->isMuted();window_->audioOutput->setMuted(true);
+    window_->clearTimelineAudio();
+    window_->timelineAudio->setTimeline(window_->timelineWidget->projectTimeline(),true);
+    spectrumClock_.invalidate();
     window_->player->pause();
     emit modeChanged(true);
     tickTimer_.start();
@@ -56,12 +64,14 @@ void TimelinePlayback::enter()
     if(activate())beginAt(window_->timelineWidget->playheadPosition());
 }
 
-void TimelinePlayback::leave()
+void TimelinePlayback::leave(bool restoreSource)
 {
     if(!active_)return;
     running_=false;tickTimer_.stop();seekTimer_.stop();
     window_->player->pause();
     active_=false;phase_=Phase::End;analyzedPath_.clear();
+    window_->timelineAudio->suspend();window_->audioOutput->setMuted(sourceMuted_);
+    window_->timelineAudio->setTimeline(window_->timelineWidget->projectTimeline(),false);
     window_->setTimelinePreviewBlank(false,QString());
     const auto source=window_->player->source().toLocalFile();
     window_->videoInfoLabel->setText(source.isEmpty()?tr("No video loaded"):QFileInfo(source).fileName());
@@ -70,14 +80,18 @@ void TimelinePlayback::leave()
     window_->positionSlider->setEnabled(duration>0);
     window_->updatePosition(window_->player->position());
     window_->updatePlaybackState(window_->player->playbackState());
+    if(restoreSource && !source.isEmpty())window_->analyzeTimelineSource(source);
+    else window_->clearTimelineAudio();
     emit modeChanged(false);
 }
 
 void TimelinePlayback::refreshPlan()
 {
     if(!active_ || window_->timelineWidget->hasActiveGesture())return;
-    auto next=WfsVideoPlan::build(window_->timelineWidget->projectTimeline());
-    if(next==plan_)return;
+    const auto timeline=window_->timelineWidget->projectTimeline();
+    window_->timelineAudio->setTimeline(timeline,true);
+    auto next=WfsVideoPlan::build(timeline);
+    if(next==plan_){spectrumClock_.invalidate();updateUi();return;}
     plan_=std::move(next);seekTimer_.stop();
     beginAt(qMin(position_,qint64(plan_.end)));
 }
@@ -87,9 +101,9 @@ void TimelinePlayback::seek(qint64 position)
     if(!activate())return;
     // Scrubbing coalesces rapid mouse moves and always pauses. Exact target
     // time is maintained while Qt loads/seeks the chosen media.
-    running_=false;window_->player->pause();
+    running_=false;window_->player->pause();window_->timelineAudio->suspend();
     position_=qBound<qint64>(qint64(0),position,qint64(plan_.end));
-    seekTimer_.start();updateUi();
+    seekTimer_.start();spectrumClock_.invalidate();updateUi();
 }
 
 void TimelinePlayback::jump(qint64 delta)
@@ -127,6 +141,7 @@ qint64 TimelinePlayback::sourcePosition() const
 void TimelinePlayback::beginAt(qint64 position)
 {
     if(!active_)return;
+    window_->timelineAudio->suspend();spectrumClock_.invalidate();
     position_=qBound<qint64>(qint64(0),position,qint64(plan_.end));
     const auto *chosen=plan_.at(position_);
     if(!chosen){
@@ -144,6 +159,7 @@ void TimelinePlayback::beginAt(qint64 position)
     const QString path=QString::fromUtf8(segment_.path.data(),int(segment_.path.size()));
     if(!QFileInfo(path).isFile()){beginGap(tr("Missing video source: %1").arg(QFileInfo(path).fileName()));return;}
     phase_=Phase::Waiting;seekIssued_=false;targetSource_=qint64(segment_.sourceAt(position_));
+    window_->showTimelineSpectrum(QVector<float>());
     waitClock_.restart();
     window_->player->pause();
     const QUrl source=QUrl::fromLocalFile(path);
@@ -155,9 +171,7 @@ void TimelinePlayback::beginAt(qint64 position)
     if(differentSource){
         window_->player->stop();window_->player->setSource(source);
     }
-    if(analyzedPath_!=path){
-        analyzedPath_=path;window_->analyzeTimelineSource(path);
-    }
+    analyzedPath_=path;
     window_->videoInfoLabel->setText(tr("Timeline | %1").arg(QFileInfo(path).fileName()));
     updateUi();
 }
@@ -166,7 +180,7 @@ void TimelinePlayback::beginGap(const QString &reason)
 {
     phase_=Phase::Gap;gapStart_=position_;gapClock_.restart();
     window_->player->stop();window_->player->setSource(QUrl());
-    analyzedPath_.clear();window_->clearTimelineAudio();
+    analyzedPath_.clear();
     window_->setTimelinePreviewBlank(true,reason);
     window_->videoInfoLabel->setText(tr("Timeline | %1").arg(reason));
     updateUi();
@@ -236,6 +250,13 @@ void TimelinePlayback::tick()
 void TimelinePlayback::updateUi()
 {
     if(!active_)return;
+    const bool playing=running_ && !seekTimer_.isActive() && (phase_==Phase::Gap ||
+        (phase_==Phase::Media && window_->player->playbackState()==QMediaPlayer::PlayingState &&
+         window_->player->mediaStatus()!=QMediaPlayer::StalledMedia));
+    window_->timelineAudio->sync(position_,playing,sourceMuted_?0.0f:window_->audioOutput->volume());
+    if(phase_!=Phase::Waiting && phase_!=Phase::End && (!spectrumClock_.isValid() || (running_ && spectrumClock_.elapsed()>=50))){
+        spectrumClock_.restart();window_->showTimelineSpectrum(window_->timelineAudio->spectrum(position_));
+    }
     window_->timelineWidget->setPlayhead(position_);
     if(!window_->isSeeking){
         const QSignalBlocker block(window_->positionSlider);

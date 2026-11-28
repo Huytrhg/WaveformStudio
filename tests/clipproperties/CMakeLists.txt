@@ -14,7 +14,7 @@ if(BUILD_QT_CLIP_TESTS)
         tst_timelineclipproperties.cpp
         ../../timelinewidget.h
         ../../timelinewidget.cpp
-        ../../clippropertiespanel.h)
+        ../../timelineproject.cpp)
     target_include_directories(timeline_clip_properties PRIVATE ../..)
     target_link_libraries(timeline_clip_properties PRIVATE Qt6::Core Qt6::Widgets Qt6::Test)
     add_test(NAME timeline_clip_properties COMMAND timeline_clip_properties)

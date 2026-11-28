@@ -18,7 +18,7 @@ public:
     explicit TimelinePlayback(MainWindow *window);
     bool active() const { return active_; }
     void enter();
-    void leave();
+    void leave(bool restoreSource=true);
     void seek(qint64 position);
     void toggle();
     void jump(qint64 delta);
@@ -46,5 +46,7 @@ private:
     QString analyzedPath_;
     bool active_=false, running_=false, seekIssued_=false;
     bool refreshQueued_=false;
+    bool sourceMuted_=false;
+    QElapsedTimer spectrumClock_;
 };
 #endif

@@ -17,16 +17,21 @@ constexpr std::size_t MaxTracks = 256, MaxClips = 10000, MaxMedia = 10000;
 constexpr int SchemaVersion = 1; // Legacy Timeline + Media format.
 constexpr int EffectSchemaVersion = 2;
 constexpr int TrackSchemaVersion = 3;
+constexpr int AudioSchemaVersion = 4;
 struct Clip {
     std::uint64_t id = 0;
     std::string name, path, color;
     TimelineClipRules::Range timing;
+    Time fadeIn=0, fadeOut=0;
+    bool audioDetached=false;
 };
 struct Track {
     std::string name, color;
     bool locked = false, visible = true, enabled = true;
     std::vector<Clip> clips;
     std::string kind; // Empty only for legacy v1/v2 tracks.
+    int volume=100;
+    bool solo=false;
 };
 struct Timeline {
     std::vector<Track> tracks;
@@ -90,6 +95,7 @@ inline bool validate(const Document &doc, std::string *error = nullptr)
     for (const auto &track : t.tracks) {
         if (!validText(track.name) || !validColor(track.color) || (!track.kind.empty() && !validTrackKind(track.kind)))
             return fail("Invalid track name, color or type.");
+        if (track.volume<0 || track.volume>200) return fail("Invalid track volume.");
         if (track.clips.size() > MaxClips - count) return fail("Project exceeds 10000 clips.");
         count += track.clips.size();
         std::vector<TimelineClipRules::Range> sorted;
@@ -99,6 +105,8 @@ inline bool validate(const Document &doc, std::string *error = nullptr)
                 return fail("Clip IDs must be unique, nonzero, and leave room for a new ID.");
             if (!validText(clip.name) || !validText(clip.path, true) || !validColor(clip.color))
                 return fail("Invalid clip name, path or color.");
+            if (clip.fadeIn<0 || clip.fadeOut<0 || clip.fadeIn>MaxTime || clip.fadeOut>MaxTime)
+                return fail("Invalid audio fade duration.");
             const auto result = TimelineClipRules::validate(clip.timing);
             if (result != TimelineClipRules::Error::None) return fail(TimelineClipRules::errorText(result));
             if (clip.timing.sourceIn > MaxTime || clip.timing.sourceDuration > MaxTime ||

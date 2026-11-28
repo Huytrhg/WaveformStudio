@@ -70,12 +70,17 @@ struct Reader {
         return true;
     }
 };
-QJsonObject clipJson(const Clip &c, const QString &path)
+QJsonObject clipJson(const Clip &c, const QString &path, bool audio)
 {
     const auto &r = c.timing;
-    return {{"id", QString::number(qulonglong(c.id))}, {"name", q(c.name)}, {"source", pathJson(c.path,path)},
+    QJsonObject result{{"id", QString::number(qulonglong(c.id))}, {"name", q(c.name)}, {"source", pathJson(c.path,path)},
         {"color", q(c.color)}, {"start", double(r.start)}, {"duration", double(r.duration)},
         {"sourceIn", double(r.sourceIn)}, {"sourceDuration", double(r.sourceDuration)}};
+    if (audio) {
+        result.insert("fadeIn",double(c.fadeIn));result.insert("fadeOut",double(c.fadeOut));
+        result.insert("audioDetached",c.audioDetached);
+    }
+    return result;
 }
 QString identity(const QString &path)
 {
@@ -92,11 +97,17 @@ QByteArray encode(const Document &doc, const QString &projectPath)
     QJsonArray tracks, media;
     const bool typed = std::any_of(doc.timeline.tracks.begin(),doc.timeline.tracks.end(),
         [](const auto &track){ return !track.kind.empty(); });
+    const bool audio = std::any_of(doc.timeline.tracks.begin(),doc.timeline.tracks.end(),
+        [](const auto &t){
+            return t.volume!=100 || t.solo || std::any_of(t.clips.begin(),t.clips.end(),
+                [](const auto &c){return c.fadeIn!=0 || c.fadeOut!=0 || c.audioDetached;});
+        });
     for (const auto &t : doc.timeline.tracks) {
-        QJsonArray clips; for (const auto &c : t.clips) clips.append(clipJson(c,projectPath));
+        QJsonArray clips; for (const auto &c : t.clips) clips.append(clipJson(c,projectPath,audio));
         QJsonObject track{{"name",q(t.name)}, {"color",q(t.color)}, {"locked",t.locked},
             {"visible",t.visible}, {"enabled",t.enabled}, {"clips",clips}};
-        if (typed) track.insert("kind",q(effectiveTrackKind(t)));
+        if (typed || audio) track.insert("kind",q(effectiveTrackKind(t)));
+        if (audio) {track.insert("volume",t.volume);track.insert("solo",t.solo);}
         tracks.append(track);
     }
     for (const auto &m : doc.media)
@@ -107,7 +118,7 @@ QByteArray encode(const Document &doc, const QString &projectPath)
         {"playhead",double(t.playhead)}, {"zoom",t.zoom}, {"selectedId",QString::number(qulonglong(t.selectedId))},
         {"scrollX",t.scrollX}, {"scrollY",t.scrollY}};
     const bool hasEffects = !doc.effectsJson.empty();
-    QJsonObject root{{"format","WaveformStudio.Project"}, {"version",typed?TrackSchemaVersion:(hasEffects?EffectSchemaVersion:SchemaVersion)},
+    QJsonObject root{{"format","WaveformStudio.Project"}, {"version",audio?AudioSchemaVersion:(typed?TrackSchemaVersion:(hasEffects?EffectSchemaVersion:SchemaVersion))},
         {"scope",hasEffects?"timeline-media-effects":"timeline-media"}, {"media",media}, {"timeline",timeline},
         {"preview",QJsonObject{{"source",pathJson(doc.previewPath,projectPath)},
                                {"position",double(doc.previewPosition)}}}};
@@ -127,7 +138,8 @@ bool decode(const QByteArray &json, const QString &path, Document *out, QString 
     const QJsonObject root = parsed.object();
     const bool legacy = root.value("version")==QJsonValue(SchemaVersion) &&
         root.value("scope")==QJsonValue("timeline-media") && !root.contains("effects");
-    const bool typed = root.value("version")==QJsonValue(TrackSchemaVersion);
+    const bool audio = root.value("version")==QJsonValue(AudioSchemaVersion);
+    const bool typed = audio || root.value("version")==QJsonValue(TrackSchemaVersion);
     const bool withEffects = (typed || root.value("version")==QJsonValue(EffectSchemaVersion)) &&
         root.value("scope")==QJsonValue("timeline-media-effects");
     const bool typedWithoutEffects = typed && root.value("scope")==QJsonValue("timeline-media") && !root.contains("effects");
@@ -163,6 +175,14 @@ bool decode(const QByteArray &json, const QString &path, Document *out, QString 
             if (!r.text(to.value("kind"),track.kind) || !validTrackKind(track.kind))
                 return fail(error,"Invalid or missing track type.");
         } else if (to.contains("kind")) return fail(error,"Track type requires schema v3.");
+        if (!audio && (to.contains("volume") || to.contains("solo")))
+            return fail(error,"Audio mixer data requires schema v4.");
+        if (audio) {
+            Time volume=0;
+            if (!r.number(to.value("volume"),volume,200) || !r.boolean(to.value("solo"),track.solo))
+                return fail(error,r.error);
+            track.volume=int(volume);
+        }
         if (!to.value("clips").isArray()) return fail(error,"Missing clips array.");
         const auto clips=to.value("clips").toArray();
         if (std::size_t(clips.size()) > MaxClips-count) return fail(error,"Project exceeds 10000 clips.");
@@ -175,6 +195,11 @@ bool decode(const QByteArray &json, const QString &path, Document *out, QString 
                 !r.number(co.value("start"),clip.timing.start) || !r.number(co.value("duration"),clip.timing.duration) ||
                 !r.number(co.value("sourceIn"),clip.timing.sourceIn) ||
                 !r.number(co.value("sourceDuration"),clip.timing.sourceDuration)) return fail(error,r.error);
+            if (!audio && (co.contains("fadeIn") || co.contains("fadeOut") || co.contains("audioDetached")))
+                return fail(error,"Audio clip data requires schema v4.");
+            if (audio && (!r.number(co.value("fadeIn"),clip.fadeIn) ||
+                !r.number(co.value("fadeOut"),clip.fadeOut) ||
+                !r.boolean(co.value("audioDetached"),clip.audioDetached))) return fail(error,r.error);
             track.clips.push_back(std::move(clip));
         }
         doc.timeline.tracks.push_back(std::move(track));

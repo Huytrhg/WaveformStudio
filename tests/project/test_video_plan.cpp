@@ -39,9 +39,9 @@ int main(){
     check(p.at(4000)->clipId==1&&p.at(6000)->clipId==3&&p.at(7500)->clipId==2,"reorder changes winner");
     t.tracks[0].clips.push_back(clip(4,15000,1000,0,""));
     t.tracks[2].clips={clip(5,0,30000,0,"audio.wav")};p=build(t);
-    check(p.end==16000&&p.at(15000)->clipId==4&&p.at(15000)->path.empty(),"placeholder and ignored Audio track");
+    check(p.end==30000&&p.at(15000)->clipId==4&&p.at(15000)->path.empty()&&p.at(29999)->clipId==0,"audio extends black timeline");
     t.tracks[0].visible=false;t.tracks[1].visible=false;p=build(t);
-    check(p.end==16000&&p.segments.size()==1&&p.at(15999)->clipId==0,"all hidden still timed black");
+    check(p.end==30000&&p.segments.size()==1&&p.at(29999)->clipId==0,"all hidden still timed black");
     for(Time n=1;n<=400;++n){
         auto x=emptyDocument().timeline;
         x.tracks[0].clips={clip(10,0,n,n,"same.mp4"),clip(11,n,n,3*n,"same.mp4")};

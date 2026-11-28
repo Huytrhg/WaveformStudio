@@ -2,6 +2,7 @@
 #include "mainwindow.h"
 #include "timelinewidget.h"
 #include "timelineplayback.h"
+#include "timelineaudio.h"
 #include "spectrumanalyzer.h"
 #include <QAction>
 #include <QAbstractItemModel>
@@ -168,6 +169,9 @@ void ProjectController::report(const QString &title, const QString &message)
 bool ProjectController::canReplaceProject()
 {
     if (applying_ || prompting_) return false;
+    if(window_->timelineAudio && window_->timelineAudio->importPending()){
+        report(tr("Audio import in progress"),tr("Finish the import or click Import Audio again to cancel it."));return false;
+    }
     if (window_->timelineWidget->hasActiveGesture()) {
         report(tr("Timeline busy"), tr("Finish dragging the Playhead or clip before changing projects.")); return false;
     }
@@ -193,6 +197,9 @@ bool ProjectController::maybeSave()
 bool ProjectController::saveProject(bool saveAs)
 {
     if (applying_ || window_->timelineWidget->hasActiveGesture()) return false;
+    if(window_->timelineAudio && window_->timelineAudio->importPending()){
+        report(tr("Audio import in progress"),tr("Finish or cancel the audio import before saving."));return false;
+    }
     if (!window_->pendingTimelineVideoPath.isEmpty()) {
         const auto status = window_->player->mediaStatus();
         if (status != QMediaPlayer::LoadingMedia && status != QMediaPlayer::InvalidMedia &&
@@ -290,7 +297,7 @@ void ProjectController::applyDocument(const WfsProject::Document &doc, const QSt
 {
     QScopedValueRollback<bool> guard(applying_, true);
     ++generation_; restoreTimeout_.stop(); positionPending_ = false;
-    if(window_->timelinePlayback)window_->timelinePlayback->leave();
+    if(window_->timelinePlayback)window_->timelinePlayback->leave(false);
     window_->pendingTimelineVideoPath.clear(); window_->spectrumTimer->stop();
     originalNew_->trigger(); // The exact, existing renderer/analyzer reset code remains unchanged.
     window_->isSeeking = false;

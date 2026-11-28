@@ -1,6 +1,5 @@
 #include "timelinewidget.h"
 #include "timelinecliprules.h"
-#include "clippropertiespanel.h"
 
 #include <QAction>
 #include <QBoxLayout>
@@ -19,6 +18,7 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPaintEvent>
 #include <QPolygon>
 #include <QSizePolicy>
 #include <QtMath>
@@ -40,38 +40,6 @@ TimelineWidget::TimelineWidget(QWidget *parent) : QWidget(parent)
     appendTrack(QStringLiteral("Overlay 1"));
     recordHistory();
     resizeContent();
-}
-
-// Integrate with the existing Timeline host after its layout is constructed.
-// Keep MainWindow, Preview, Effects and Export source files byte-for-byte intact.
-void TimelineWidget::attachPropertiesPanel()
-{
-    QScrollArea *scroll = nullptr;
-    for (QWidget *ancestor = parentWidget(); ancestor; ancestor = ancestor->parentWidget()) {
-        scroll = qobject_cast<QScrollArea *>(ancestor);
-        if (scroll) break;
-    }
-    if (!scroll || scroll->widget() != this) return;
-    QWidget *host = scroll->parentWidget();
-    if (!host) return;
-    // Also support projects where the offline patch already integrated the panel.
-    if (host->findChild<QWidget *>(QStringLiteral("clipPropertiesPanel"), Qt::FindDirectChildrenOnly))
-        return;
-    auto *layout = qobject_cast<QBoxLayout *>(host->layout());
-    if (!layout || layout->direction() != QBoxLayout::TopToBottom) return;
-    const int index = layout->indexOf(scroll);
-    if (index < 0) return; // Never restructure an unrelated/nested workspace layout.
-    const int stretch = layout->stretch(index);
-    QLayoutItem *oldItem = layout->takeAt(index);
-    if (!oldItem) return;
-    auto *body = new QHBoxLayout;
-    body->setObjectName(QStringLiteral("timelineClipPropertiesLayout"));
-    body->setContentsMargins(0, 0, 0, 0);
-    body->setSpacing(8);
-    body->addWidget(scroll, 1);
-    body->addWidget(new ClipPropertiesPanel(this, host));
-    layout->insertLayout(index, body, stretch);
-    delete oldItem; // QWidgetItem does not own/delete the scroll area's widget.
 }
 
 int TimelineWidget::appendTrack(const QString &name, const QString &kind)
@@ -231,7 +199,10 @@ bool TimelineWidget::splitSelectedClip()
         return rejectEdit(tr("The Playhead must be strictly inside the selected clip."));
     Clip a=original,b=original;
     a.duration=left.duration;
+    a.fadeOut=0;b.fadeIn=0;
+    a.fadeIn=qMin(a.fadeIn,a.duration);
     b.start=right.start; b.duration=right.duration; b.sourceIn=right.sourceIn; b.id=nextClipId++;
+    b.fadeOut=qMin(b.fadeOut,b.duration);
     auto &clips=tracks[selectedTrack].clips;
     clips[selectedClip]=a; clips.insert(selectedClip+1,b); ++selectedClip;
     commitEdit(); return true;
@@ -285,6 +256,66 @@ bool TimelineWidget::rippleDeleteSelectedClip()
         if (c.start>=removed.start+removed.duration) c.start-=removed.duration;
     // Keep other tracks, project canvas length and Playhead unchanged.
     commitEdit(); return true;
+}
+
+bool TimelineWidget::setTrackVolume(int track,int volume)
+{
+    if(mode!=Idle || track<0 || track>=tracks.size() || tracks[track].locked ||
+        (tracks[track].kind!="Audio" && tracks[track].kind!="Video") || volume<0 || volume>200)
+        return rejectEdit(tr("Invalid volume or locked track."));
+    if(tracks[track].volume==volume)return true;
+    tracks[track].volume=volume;commitEdit();return true;
+}
+
+bool TimelineWidget::toggleTrackSolo(int track)
+{
+    if(mode!=Idle || track<0 || track>=tracks.size() || tracks[track].kind!="Audio" || tracks[track].locked)
+        return rejectEdit(tr("Select an unlocked Audio track."));
+    tracks[track].solo=!tracks[track].solo;commitEdit();return true;
+}
+
+bool TimelineWidget::setSelectedAudioFades(qint64 fadeIn,qint64 fadeOut)
+{
+    if(mode!=Idle || !selectionValid() || tracks[selectedTrack].locked ||
+        tracks[selectedTrack].kind!="Audio")return rejectEdit(tr("Select an unlocked Audio clip."));
+    auto &c=tracks[selectedTrack].clips[selectedClip];
+    if(fadeIn<0 || fadeOut<0 || fadeIn>c.duration || fadeOut>c.duration)
+        return rejectEdit(tr("Fade lengths must fit inside the clip."));
+    c.fadeIn=fadeIn;c.fadeOut=fadeOut;commitEdit();return true;
+}
+
+bool TimelineWidget::detachSelectedAudio()
+{
+    if(mode!=Idle || !selectionValid() || tracks[selectedTrack].kind!="Video" || tracks[selectedTrack].locked)
+        return rejectEdit(tr("Select an unlocked Video clip."));
+    const int sourceTrack=selectedTrack, sourceClip=selectedClip;
+    Clip audio=tracks[sourceTrack].clips[sourceClip];
+    if(audio.sourcePath.isEmpty() || audio.audioDetached || audio.sourceDuration<=0)
+        return rejectEdit(tr("The clip has no known source or its audio is already detached."));
+    if(!canAllocateClip())return rejectEdit(tr("Clip limit reached."));
+    int destination=-1;
+    for(int i=0;i<tracks.size();++i)
+        if(tracks[i].kind=="Audio" && validPlacement(audio,i,0,nullptr)){destination=i;break;}
+    if(destination<0){
+        if(std::size_t(tracks.size())>=WfsProject::MaxTracks)return rejectEdit(tr("Track limit reached."));
+        QString name;int n=1;do{name=QString("Audio %1").arg(n++);}while(!trackNameAvailable(name));
+        destination=appendTrack(name,"Audio");
+    }
+    audio.id=nextClipId++;audio.name+=tr(" (Audio)");audio.color=tracks[destination].color;
+    audio.audioDetached=false;audio.fadeIn=audio.fadeOut=0;
+    tracks[sourceTrack].clips[sourceClip].audioDetached=true;
+    tracks[destination].clips.append(audio);
+    selectedTrack=destination;selectedClip=int(tracks[destination].clips.size())-1;
+    commitEdit();return true;
+}
+
+void TimelineWidget::setWaveform(const QString &path,const QVector<float> &peaks)
+{
+    waveforms.insert(path,peaks);update();
+}
+void TimelineWidget::clearWaveforms()
+{
+    waveforms.clear();update();
 }
 
 void TimelineWidget::setSnappingEnabled(bool enabled)
@@ -532,12 +563,13 @@ bool TimelineWidget::modelMatches(const State &state) const
     for (int t = 0; t < tracks.size(); ++t) {
         const Track &a = tracks[t], &b = state.tracks[t];
         if (a.name != b.name || a.kind != b.kind || a.color != b.color || a.locked != b.locked ||
-            a.visible != b.visible || a.enabled != b.enabled || a.clips.size() != b.clips.size()) return false;
+            a.visible != b.visible || a.enabled != b.enabled || a.volume!=b.volume || a.solo!=b.solo || a.clips.size() != b.clips.size()) return false;
         for (int c = 0; c < a.clips.size(); ++c) {
             const Clip &x = a.clips[c], &y = b.clips[c];
             if (x.id != y.id || x.name != y.name || x.sourcePath != y.sourcePath ||
                 x.start != y.start || x.duration != y.duration || x.color != y.color ||
-                x.sourceIn != y.sourceIn || x.sourceDuration != y.sourceDuration) return false;
+                x.sourceIn != y.sourceIn || x.sourceDuration != y.sourceDuration || x.fadeIn!=y.fadeIn ||
+                x.fadeOut!=y.fadeOut || x.audioDetached!=y.audioDetached) return false;
         }
     }
     return true;
@@ -630,9 +662,10 @@ void TimelineWidget::resizeContent()
     setMinimumSize(w, h); resize(w, h);
 }
 
-void TimelineWidget::paintEvent(QPaintEvent *)
+void TimelineWidget::paintEvent(QPaintEvent *event)
 {
     QPainter painter(this);
+    painter.setClipRegion(event->region());
     painter.fillRect(rect(), QColor("#17191E"));
     painter.fillRect(QRect(0, 0, width(), rulerH), QColor("#22252B"));
     painter.setFont(QFont("Segoe UI", 8));
@@ -654,7 +687,35 @@ void TimelineWidget::paintEvent(QPaintEvent *)
                            1, ghost ? Qt::DashLine : Qt::SolidLine));
         painter.setBrush(clip.color); painter.drawRoundedRect(box, 4, 4);
         painter.setPen(Qt::white);
-        painter.drawText(box.adjusted(6, 0, -6, 0), Qt::AlignVCenter | Qt::AlignLeft, clip.name);
+        const bool audio=tracks[track].kind=="Audio";
+        if(audio){
+            painter.save();painter.setClipRect(box.adjusted(4,15,-4,-3));
+            const auto it=waveforms.constFind(clip.sourcePath);
+            if(it!=waveforms.cend() && !it.value().isEmpty()){
+                const auto &peaks=it.value();
+                const QRect area=box.adjusted(4,15,-4,-3);
+                const QRect visible=area.intersected(painter.viewport()).intersected(rect());
+                painter.setPen(QColor("#b6f0ce"));
+                // 100-ms source bins; paint only the dirty/visible range, not the whole project.
+                const QRect dirty=visible.intersected(event->region().boundingRect());
+                const int from=dirty.left();
+                const int to=dirty.isEmpty()?from-1:dirty.right();
+                for(int x=from;x<=to && !area.isEmpty();++x){
+                    const qint64 source=clip.sourceIn+qint64((x-box.left())*1000.0/scale);
+                    const qint64 bin=source/100;
+                    if(bin<0 || bin>=peaks.size())continue;
+                    const int amp=qRound(qBound(0.0f,peaks[int(bin)],1.0f)*area.height()/2.0);
+                    painter.drawLine(x,area.center().y()-amp,x,area.center().y()+amp);
+                }
+            }
+            painter.restore();
+            painter.setPen(Qt::white);
+            painter.drawText(box.adjusted(6,0,-6,-(rowH-25)),Qt::AlignLeft|Qt::AlignVCenter,
+                QFontMetrics(painter.font()).elidedText(clip.name,Qt::ElideRight,qMax(0,box.width()-12)));
+        }else{
+            const QString label=clip.audioDetached?clip.name+tr(" [Audio detached]"):clip.name;
+            painter.drawText(box.adjusted(6,0,-6,0),Qt::AlignVCenter|Qt::AlignLeft,label);
+        }
         painter.fillRect(QRect(box.left(), box.top(), 4, box.height()), clip.color.lighter(160));
         painter.fillRect(QRect(box.right()-3, box.top(), 4, box.height()), clip.color.lighter(160));
         painter.restore();
@@ -672,7 +733,7 @@ void TimelineWidget::paintEvent(QPaintEvent *)
             QFontMetrics(painter.font()).elidedText(track.name, Qt::ElideRight, 44));
         painter.setPen(QColor("#9ba6b6"));
         painter.drawText(QRect(6,y+21,46,17), Qt::AlignVCenter | Qt::AlignLeft,
-            QFontMetrics(painter.font()).elidedText(track.kind, Qt::ElideRight, 44));
+            QFontMetrics(painter.font()).elidedText(track.kind=="Audio" && track.solo ? QStringLiteral("Audio S") : track.kind, Qt::ElideRight, 44));
         auto control = [&](int x, const QString &glyph, bool active) {
             const QRect box(x,y+10,15,22);
             painter.setPen(QPen(active ? QColor("#8AB4F8") : QColor("#59616D"), 1));
@@ -926,9 +987,16 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent *event)
         down->setEnabled(unlocked && track+1<tracks.size() && !tracks[track+1].locked);
         auto *lockAction=menu.addAction(unlocked?tr("Lock Track"):tr("Unlock Track"));
         auto *visibleAction=menu.addAction(tracks[track].visible?tr("Hide Track"):tr("Show Track"));
-        QAction *audioAction=nullptr;
-        if (tracks[track].kind=="Audio")
-            audioAction=menu.addAction(tracks[track].enabled?tr("Disable Audio Track"):tr("Enable Audio Track"));
+        QAction *audioAction=nullptr,*soloAction=nullptr,*volumeAction=nullptr;
+        if (tracks[track].kind=="Audio"){
+            audioAction=menu.addAction(tracks[track].enabled?tr("Mute Audio Track"):tr("Unmute Audio Track"));
+            soloAction=menu.addAction(tracks[track].solo?tr("Disable Solo"):tr("Solo Audio Track"));
+            soloAction->setEnabled(unlocked);
+        }
+        if(tracks[track].kind=="Audio" || tracks[track].kind=="Video"){
+            volumeAction=menu.addAction(tr("Volume (%1%)...").arg(tracks[track].volume));
+            volumeAction->setEnabled(unlocked);
+        }
         menu.addSeparator();
         auto *paste=menu.addAction(tr("Paste Clip at Playhead")); paste->setShortcut(QKeySequence::Paste);
         paste->setEnabled(unlocked && clipboardValid);
@@ -945,6 +1013,12 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent *event)
         } else if (chosen==up) moveTrack(track,track-1);
         else if (chosen==down) moveTrack(track,track+1);
         else if (chosen==paste) pasteClip();
+        else if(chosen && chosen==soloAction)toggleTrackSolo(track);
+        else if(chosen && chosen==volumeAction){
+            bool ok=false;const int volume=QInputDialog::getInt(this,tr("Track Volume"),tr("Volume (%)"),
+                tracks[track].volume,0,200,1,&ok);
+            if(ok)setTrackVolume(track,volume);
+        }
         else if (chosen && (chosen==lockAction || chosen==visibleAction || chosen==audioAction)) {
             if (chosen==lockAction) tracks[track].locked=!tracks[track].locked;
             else if (chosen==visibleAction) tracks[track].visible=!tracks[track].visible;
@@ -965,12 +1039,34 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent *event)
     auto *remove=menu.addAction(tr("Delete Clip")); remove->setShortcut(QKeySequence::Delete);
     auto *ripple=menu.addAction(tr("Ripple Delete (this Track)")); ripple->setShortcut(QKeySequence(QStringLiteral("Shift+Delete")));
     const bool unlocked=!tracks[track].locked;
-    const auto &c=tracks[track].clips[clip];
+    const Clip c=tracks[track].clips[clip];
     split->setEnabled(unlocked && playhead>c.start && playhead<c.start+c.duration);
     duplicate->setEnabled(unlocked); cut->setEnabled(unlocked); paste->setEnabled(unlocked && clipboardValid);
     remove->setEnabled(unlocked); ripple->setEnabled(unlocked);
+    QAction *fadeAction=nullptr,*detachAction=nullptr,*restoreAudioAction=nullptr;
+    if(tracks[track].kind=="Audio"){
+        fadeAction=menu.addAction(tr("Audio Fade In / Out..."));fadeAction->setEnabled(unlocked);
+    }else if(tracks[track].kind=="Video"){
+        detachAction=menu.addAction(tr("Detach Audio"));
+        detachAction->setEnabled(unlocked && !c.audioDetached && !c.sourcePath.isEmpty() && c.sourceDuration>0);
+        if(c.audioDetached){restoreAudioAction=menu.addAction(tr("Restore Embedded Audio"));restoreAudioAction->setEnabled(unlocked);}
+    }
+    const auto selectedId=selectionId();
     auto *chosen=menu.exec(event->globalPos());
-    if (chosen==split) splitSelectedClip();
+    if(chosen && chosen==fadeAction && selectionId()==selectedId && selectionValid()){
+        bool ok=false;const int limit=int(c.duration);
+        const int in=QInputDialog::getInt(this,tr("Audio Fade In"),tr("Fade in (ms)"),
+            int(qMin(c.fadeIn,c.duration)),0,limit,1,&ok);
+        if(ok){
+            const int out=QInputDialog::getInt(this,tr("Audio Fade Out"),tr("Fade out (ms)"),
+                int(qMin(c.fadeOut,c.duration)),0,limit,1,&ok);
+            if(ok && selectionId()==selectedId)setSelectedAudioFades(in,out);
+        }
+    }else if(chosen && chosen==detachAction && selectionId()==selectedId)detachSelectedAudio();
+    else if(chosen && chosen==restoreAudioAction && selectionId()==selectedId && selectionValid() && !tracks[selectedTrack].locked){
+        tracks[selectedTrack].clips[selectedClip].audioDetached=false;commitEdit();
+    }
+    else if (chosen==split) splitSelectedClip();
     else if (chosen==duplicate) duplicateSelectedClip();
     else if (chosen==copy) copySelectedClip();
     else if (chosen==cut) cutSelectedClip();
@@ -990,13 +1086,5 @@ bool TimelineWidget::event(QEvent *event)
 {
     if ((event->type() == QEvent::WindowDeactivate || event->type() == QEvent::UngrabMouse) && mode != Idle)
         endDrag(false);
-    if ((event->type() == QEvent::Show || event->type() == QEvent::ParentChange) && !propertiesPanelQueued) {
-        propertiesPanelQueued = true;
-        // The context-bound callback is cancelled automatically if this widget is destroyed.
-        QTimer::singleShot(0, this, [this] {
-            propertiesPanelQueued = false;
-            attachPropertiesPanel();
-        });
-    }
     return QWidget::event(event);
 }

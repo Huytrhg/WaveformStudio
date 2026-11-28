@@ -17,6 +17,7 @@ class QTimer;
 class SpectrumAnalyzer;
 class TimelineWidget;
 class TimelinePlayback;
+class TimelineAudio;
 class QScrollArea;
 class SpectrumDisplay;
 
@@ -41,6 +42,9 @@ private:
     friend class ProjectController;
     friend class TimelinePlayback;
     TimelinePlayback *timelinePlayback = nullptr;
+    TimelineAudio *timelineAudio = nullptr;
+    void importAudio();
+    void showTimelineSpectrum(const QVector<float> &bands);
     void setTimelinePreviewBlank(bool blank, const QString &reason, bool resetFrame = true);
     void clearTimelineAudio();
     void analyzeTimelineSource(const QString &path);

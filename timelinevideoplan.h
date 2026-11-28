@@ -40,12 +40,13 @@ inline Plan build(const WfsProject::Timeline &timeline)
     Plan plan;
     for (std::size_t i=0;i<timeline.tracks.size();++i) {
         const auto &track=timeline.tracks[i];
-        if (WfsProject::effectiveTrackKind(track)!="Video") continue;
+        const auto kind=WfsProject::effectiveTrackKind(track);
+        if (kind!="Video" && kind!="Audio") continue;
         for (const auto &clip : track.clips) {
             const auto &r=clip.timing;
             if (TimelineClipRules::validate(r)!=TimelineClipRules::Error::None) continue;
             plan.end=std::max(plan.end,r.start+r.duration);
-            if (!track.visible || !track.enabled) continue;
+            if (kind!="Video" || !track.visible || !track.enabled) continue;
             events[r.start].push_back({i,&clip,true});
             events[r.start+r.duration].push_back({i,&clip,false});
         }

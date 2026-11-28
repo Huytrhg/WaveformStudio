@@ -1,4 +1,4 @@
-# Project Save/Load (Timeline + Media + Effects, schema v3)
+# Project Save/Load (Timeline + Media + Effects + Audio, schema v4)
 
 Based on confirmed Clip Properties commit `63e686ef7aef0688bc681e82ea6c5b4e6635c07b`.
 
@@ -8,7 +8,7 @@ Based on confirmed Clip Properties commit `63e686ef7aef0688bc681e82ea6c5b4e6635c
 - File > Save Project As / Ctrl+Shift+S writes another project file.
 - File > Open Project / Ctrl+O restores a saved project without merging it into the current Timeline.
 - New Project / Ctrl+N and normal window close offer Save / Discard / Cancel for applied Media/Timeline/Effect changes.
-- Apply Clip Properties drafts before saving. Pending text is not a committed edit.
+- Timing is edited by drag/trim/split; the fixed Clip Properties inspector is no longer present.
 
 The JSON file stores the Media list, source references (also for clips removed from
 Media), track names/colors/order, lock/visibility/audio-enabled states, clip IDs,
@@ -31,8 +31,8 @@ included. Bokeh colors and both editable gradients are saved as ARGB colors
 
 Open restores both the controls and existing effect setters. New Project and
 opening legacy schema v1 reset effects to startup defaults. Old files remain
-readable; saving in the updated app writes schema v3 with explicit track types,
-which old app versions cannot open. Changes to Effect Properties count as unsaved edits. Timeline
+readable; saving in the updated app writes schema v3 with explicit track types or v4 with
+nondefault audio settings, which older app versions may not open. Changes to Effect Properties count as unsaved edits. Timeline
 Undo/Redo still covers Timeline edits only, not Effect Properties changes.
 
 Renderer selection (CPU/GPU), transient audio/animation phases, user preset
@@ -69,8 +69,7 @@ Timeline Export, or persistence of the pending Clip Properties text/Undo history
   internal, cleared on Open/New, and not saved. Undo history is not serialized.
 - Existing cross-track drag and paste are allowed for all track types at this
   editing stage. Type-specific media compatibility and actual multi-track
-  playback/compositing, audio import/mixing, effect clips and Timeline Export
-  remain future packages. The legacy Add Clip placeholder is unchanged.
+  playback/compositing, effect clips and Timeline Export were outside Package 1. The legacy Add Clip placeholder is unchanged.
 
 Tests are added for typed track management, split, duplicate, clipboard, ripple,
 locks, snapping and v3 round-trip/legacy migration. Run the existing
@@ -88,8 +87,8 @@ tests/clipproperties and tests/project CMake targets with Qt for widget tests.
 - Gaps, source-less legacy clips and unavailable/short sources show black and
   advance for the remaining interval while playing. Missing foreground sources
   do not reveal lower layers. Playback stops at the last Video clip end,
-  including hidden Video clips; unused canvas and non-Video tracks do not
-  extend playback. Lock is editing-only.
+  including hidden Video clips. Package 3 extends playback through Audio clips;
+  unused canvas, Spectrum and Overlay tracks do not extend playback. Lock is editing-only.
 - Scrubbing pauses and coalesces source seeks. Track edits/Undo/Redo rebuild
   the schedule. No project schema change. Save retains the project Playhead;
   Open restores the original paused Source Preview, and Timeline mode can
@@ -97,8 +96,7 @@ tests/clipproperties and tests/project CMake targets with Qt for widget tests.
 - Turn Timeline Preview off to return to single-source controls for the current
   loaded file. Import Video also leaves Timeline mode. Source Export is
   explicitly disabled in Timeline mode to avoid exporting the wrong timeline.
-- Source audio and existing Spectrum analysis follow the selected video source;
-  no independent Audio Track playback/mixing yet. Source switches may incur
+- Package 3 replaces Timeline audio with the mixed PCM path described below. Source switches may incur
   decoder/seek/analysis latency. This is not frame-accurate or gapless editing,
   simultaneous multi-video alpha compositing, transitions, or Timeline Export.
   The old Add Clip command creates source-less placeholders; use Import Video
@@ -112,6 +110,44 @@ Seek into each clip/gap; overlap a foreground clip in a higher Video track and
 toggle visibility/reorder. Verify the lower clip resumes at its mapped source
 offset, the gap is black (including native GPU preview), and Save/Open keeps
 the Timeline Playhead. Verify Source Preview and single-source Export separately.
+
+## Audio Track (Package 3)
+
+Import Audio decodes the first audio stream using the existing FFmpeg executable.
+The real decoded duration is added to Project Media and an Audio track; repeated
+imports select the existing Media entry. The Media Add to Timeline action routes
+Audio and Video by type. Source files are never modified. Click Import Audio again
+to cancel a pending import (the cache decode may finish in the background).
+
+Right-click an Audio track for Volume (0-200%), Mute/Unmute and Solo. Audio
+visibility is a visual row control; mute is the audio switch. Solo suppresses
+non-solo tracks and embedded video audio. Right-click an Audio clip for fades
+in milliseconds; fades multiply when they overlap. Right-click a Video clip for
+Detach Audio, which inserts a same-time source reference on an available Audio
+track and suppresses its embedded audio, without writing an extracted audio file.
+Detached clips are independent; restoring embedded audio may duplicate it unless
+the detached clip is removed/muted. Volume/fades/solo/detach are undoable.
+
+Timeline Preview mixes the winning Video source audio (unless detached) and
+all eligible Audio tracks into 48 kHz stereo signed 16-bit PCM, with linear
+gain/fades and saturation, using QAudioSink. Audio clips extend playback beyond
+video, including audio-only projects. Gaps use a black background with Spectrum
+from the mix. Source Preview/Export still use the original player/analyzer.
+
+FFmpeg decodes asynchronously into temporary disk cache (512 MiB per source,
+2 GiB total, 10-minute decode timeout), not embedded in project files. The
+cache is discarded on New/Open/close; waveform uses real 100-ms peak bins.
+Missing, silent or failed sources contribute silence. Cache preparation can
+lag playback, with silence until decoded. The output device must support
+48 kHz stereo Int16. Video/gap clock drives the audio queue with bounded
+drift resynchronization; frame/sample-accurate synchronization and export
+are not promised. Timeline FFT uses the mixed signal with basic log bands,
+not all the source analyzer's visual enhancement stages.
+
+Schema v4 is written when nondefault mixer/fade/detach data exists; legacy
+v1-v3 read with defaults. The fixed Clip Properties panel is removed; timing,
+trim, split and their validation remain internally. No permanent replacement
+panel is added.
 
 ## Media Relink (on Open Project)
 

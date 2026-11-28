@@ -8,6 +8,7 @@
 #include "nativegpupresenter.h"
 #include "timelinewidget.h"
 #include "timelineplayback.h"
+#include "timelineaudio.h"
 #include "effectprojectstate.h"
 
 #include <QPainter>
@@ -601,6 +602,7 @@ public:
     // previous clip or leave the native swap-chain child covering a gap.
     void setTimelineBlank(bool blank, const QString &reason, bool resetFrame)
     {
+        if(timelineBlank!=blank)gpuBackgroundDirty=true;
         timelineBlank=blank;timelineBlankReason=reason;
         if(blank && resetFrame){
             videoImage=QImage();cachedGpuBackground=QImage();gpuBackgroundDirty=true;
@@ -1249,6 +1251,7 @@ private:
 
     void paintVideoBackground(QPainter &painter, const QRectF &canvas, bool includeGlow = true)
     {
+        if(timelineBlank){painter.fillRect(canvas,Qt::black);return;}
         painter.fillRect(canvas, QColor("#101114"));
         if (videoImage.isNull() || canvas.width() < 2 || canvas.height() < 2)
             return;
@@ -1423,7 +1426,7 @@ protected:
         p.setRenderHint(QPainter::Antialiasing, true);
         p.setCompositionMode(QPainter::CompositionMode_SourceOver);
         p.fillRect(rect(), QColor("#101114"));
-        if (timelineBlank) {
+        if (timelineBlank && bands.isEmpty()) {
 #ifdef Q_OS_WIN
             hideNativePreviewSurfaces();
 #endif
@@ -1435,7 +1438,7 @@ protected:
         // Paint the video frame and the audio visualization in the SAME widget.
         // This avoids QVideoWidget's native surface covering the overlay.
         paintVideoBackground(p, QRectF(rect()), !((visualMode == 0 || visualMode == 4) && !forceCpuFallback));
-        if (!message.isEmpty()) {
+        if (!timelineBlank && !message.isEmpty()) {
             p.setPen(QColor(235, 238, 242, 210));
             p.drawText(rect().adjusted(10, 10, -10, -10), Qt::AlignCenter, message);
         }
@@ -2684,12 +2687,13 @@ MainWindow::MainWindow(QWidget *parent)
         const qint64 mediaDuration = item->data(Qt::UserRole + 1).toLongLong();
         if (mediaDuration <= 0) {
             QMessageBox::warning(this, "Media not ready",
-                                 "The media duration is not available yet. Load the video first.");
+                                 "The media duration is not available yet. Finish importing the media first.");
             return;
         }
-        if (!timelineWidget->addMediaClip("Video", path, item->text(), mediaDuration)) {
+        const QString kind=item->data(Qt::UserRole+2).toString();
+        if (!timelineWidget->addMediaClip(kind=="Audio"?"Audio":"Video", path, item->text(), mediaDuration)) {
             QMessageBox::warning(this, "Media not added",
-                                 "Check that the destination Video track is unlocked and the clip fits within the Timeline limits.");
+                                 "Check that the destination track is unlocked and the clip fits within the Timeline limits.");
             return;
         }
         statusBar()->showMessage("Added to Timeline: " + item->text(), 4000);
@@ -3801,7 +3805,35 @@ MainWindow::MainWindow(QWidget *parent)
     connect(timelineWidget,&TimelineWidget::historyChanged,this,[undoTimelineButton,redoTimelineButton](bool canUndo,bool canRedo){undoTimelineButton->setEnabled(canUndo);redoTimelineButton->setEnabled(canRedo);});
     connect(zoomInButton,&QPushButton::clicked,this,[this](){timelineWidget->zoomBy(1.25);});
     connect(zoomOutButton,&QPushButton::clicked,this,[this](){timelineWidget->zoomBy(0.8);});
+    timelineAudio=new TimelineAudio(this);
+    connect(timelineAudio,&TimelineAudio::waveformReady,timelineWidget,&TimelineWidget::setWaveform);
+    connect(timelineAudio,&TimelineAudio::notice,this,[this](const QString &message){statusBar()->showMessage(message,7000);});
+    connect(timelineAudio,&TimelineAudio::importFailed,this,[this](const QString &reason){
+        QMessageBox::warning(this,"Import Audio",reason);
+    });
+    connect(timelineAudio,&TimelineAudio::imported,this,[this,projectMediaList,updateMediaActionState](const QString &path,qint64 length){
+        for(int i=0;i<projectMediaList->count();++i){
+            auto *item=projectMediaList->item(i);
+            if(item->data(Qt::UserRole).toString()==path){
+                projectMediaList->setCurrentItem(item);updateMediaActionState();return;
+            }
+        }
+        if(projectMediaList->count()==1 && projectMediaList->item(0)->flags()==Qt::NoItemFlags)projectMediaList->clear();
+        auto *item=new QListWidgetItem(QFileInfo(path).fileName(),projectMediaList);
+        item->setData(Qt::UserRole,path);item->setData(Qt::UserRole+1,length);
+        item->setData(Qt::UserRole+2,QStringLiteral("Audio"));item->setToolTip(path);
+        projectMediaList->setCurrentItem(item);updateMediaActionState();
+        if(!timelineWidget->addMediaClip("Audio",path,item->text(),length))
+            statusBar()->showMessage("Audio imported to Media; unlock an Audio track to add the clip.",7000);
+        else statusBar()->showMessage("Audio imported to Media and Timeline.",5000);
+        if(player->source().isEmpty() && !timelinePlayback->active())timelinePlayback->enter();
+    });
     timelinePlayback=new TimelinePlayback(this);
+    connect(timelineWidget,&TimelineWidget::editRejected,this,[this](const QString &reason){statusBar()->showMessage(reason,5000);});
+    connect(timelineWidget,&TimelineWidget::historyChanged,this,[this]{
+        if(!timelineWidget->hasActiveGesture() && !timelinePlayback->active())
+            timelineAudio->setTimeline(timelineWidget->projectTimeline(),false);
+    });
     connect(timelinePreviewButton,&QPushButton::toggled,this,[this,timelinePreviewButton](bool enabled){
         if(enabled)timelinePlayback->enter();else timelinePlayback->leave();
         const QSignalBlocker block(timelinePreviewButton);
@@ -3944,6 +3976,7 @@ MainWindow::MainWindow(QWidget *parent)
     // Spectrum analysis runs asynchronously through FFmpeg.
     spectrumTimer->setInterval(50); // 20 spectrum updates per second
     connect(spectrumTimer, &QTimer::timeout, this, [this]() {
+        if(timelinePlayback && timelinePlayback->active())return;
         if (spectrumAnalyzer->isReady() &&
             player->playbackState() == QMediaPlayer::PlayingState) {
             const QVector<float> values = spectrumAnalyzer->spectrumAt(
@@ -3955,6 +3988,7 @@ MainWindow::MainWindow(QWidget *parent)
 
     connect(spectrumAnalyzer, &SpectrumAnalyzer::analysisStarted,
             this, [this]() {
+        if(timelinePlayback && timelinePlayback->active())return;
         analyzerStatusLabel->setText("Analyzing audio…");
         spectrumDisplay->setBands(QVector<float>());
         spectrumOverlay->setBands(QVector<float>());
@@ -3965,12 +3999,14 @@ MainWindow::MainWindow(QWidget *parent)
 
     connect(spectrumAnalyzer, &SpectrumAnalyzer::analysisProgress,
             this, [this](int percentage) {
+        if(timelinePlayback && timelinePlayback->active())return;
         analyzerStatusLabel->setText(QString("Analyzing %1%").arg(percentage));
         statusBar()->showMessage(QString("Spectrum Analyzer: %1%").arg(percentage));
     });
 
     connect(spectrumAnalyzer, &SpectrumAnalyzer::analysisFinished,
             this, [this]() {
+        if(timelinePlayback && timelinePlayback->active())return;
         analyzerStatusLabel->setText("Ready · 64 bands");
         spectrumDisplay->setMessage(QString());
         spectrumOverlay->setMessage(QString());
@@ -3984,6 +4020,7 @@ MainWindow::MainWindow(QWidget *parent)
 
     connect(spectrumAnalyzer, &SpectrumAnalyzer::analysisError,
             this, [this](const QString &message) {
+        if(timelinePlayback && timelinePlayback->active())return;
         analyzerStatusLabel->setText("Analysis unavailable");
         spectrumDisplay->setBands(QVector<float>());
         spectrumOverlay->setBands(QVector<float>());
@@ -3999,20 +4036,7 @@ MainWindow::MainWindow(QWidget *parent)
         &QWidget::close
         );
 
-    // Reserved controls for future development.
-    connect(
-        importAudioButton,
-        &QPushButton::clicked,
-        this,
-        [this]() {
-            QMessageBox::information(
-                this,
-                "Import Audio",
-                "Audio import and waveform analysis "
-                "will be implemented in a later step."
-                );
-        }
-        );
+    connect(importAudioButton,&QPushButton::clicked,this,&MainWindow::importAudio);
 
     connect(
         importAudioAction,
@@ -4887,7 +4911,8 @@ MainWindow::MainWindow(QWidget *parent)
         &QAction::triggered,
         this,
         [this]() {
-            if(timelinePlayback)timelinePlayback->leave();
+            if(timelinePlayback)timelinePlayback->leave(false);
+            if(timelineAudio)timelineAudio->reset();
             player->stop();
             player->setSource(QUrl());
             spectrumAnalyzer->stop();
@@ -4967,7 +4992,8 @@ MainWindow::MainWindow(QWidget *parent)
 
 MainWindow::~MainWindow()
 {
-    if(timelinePlayback)timelinePlayback->leave();
+    if(timelinePlayback)timelinePlayback->leave(false);
+    if(timelineAudio)timelineAudio->reset();
     spectrumTimer->stop();
     spectrumAnalyzer->stop();
     player->stop();
@@ -4992,7 +5018,7 @@ void MainWindow::openVideo()
         return;
     }
 
-    if(timelinePlayback)timelinePlayback->leave();
+    if(timelinePlayback)timelinePlayback->leave(false);
     player->stop();
     setTimelinePreviewBlank(false,QString());
 
@@ -5048,10 +5074,27 @@ void MainWindow::openVideo()
 // PLAY / PAUSE
 // =============================================================
 
+void MainWindow::importAudio()
+{
+    if(timelineAudio->importPending()){
+        if(QMessageBox::question(this,"Import Audio","Cancel the current pending audio import?")==QMessageBox::Yes)
+            timelineAudio->cancelImport();
+        return;
+    }
+    const QString path=QFileDialog::getOpenFileName(this,"Import Audio",QDir::homePath(),
+        "Audio Files (*.wav *.mp3 *.flac *.aac *.m4a *.ogg *.opus *.wma *.aiff);;All Files (*.*)");
+    if(path.isEmpty())return;
+    statusBar()->showMessage("Decoding audio with FFmpeg: "+QFileInfo(path).fileName());
+    timelineAudio->importFile(path);
+}
+
 void MainWindow::togglePlayback()
 {
     if(timelinePlayback && timelinePlayback->active()){timelinePlayback->toggle();return;}
     if (player->source().isEmpty()) {
+        if(WfsVideoPlan::build(timelineWidget->projectTimeline()).end>0){
+            timelinePlayback->enter();if(timelinePlayback->active())timelinePlayback->toggle();return;
+        }
         openVideo();
         return;
     }
@@ -5152,6 +5195,13 @@ void MainWindow::clearTimelineAudio()
     spectrumDisplay->setBands(QVector<float>());
     spectrumOverlay->setBands(QVector<float>());
     analyzerStatusLabel->setText("Timeline | No active video audio");
+}
+void MainWindow::showTimelineSpectrum(const QVector<float> &bands)
+{
+    spectrumDisplay->setMessage(QString());spectrumOverlay->setMessage(QString());
+    spectrumDisplay->setBands(bands);spectrumOverlay->setBands(bands);
+    spectrumOverlay->advanceGradient(0.05);
+    analyzerStatusLabel->setText("Timeline mix | 64 bands");
 }
 void MainWindow::analyzeTimelineSource(const QString &path)
 {

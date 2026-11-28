@@ -220,6 +220,29 @@ private slots:
         const auto before=encode(loaded,path);
         QVERIFY(!decode(QJsonDocument(bad).toJson(),path,&loaded,&error));QCOMPARE(encode(loaded,path),before);
     }
+    void audioSchemaRoundTrip() {
+        QTemporaryDir dir;QVERIFY(dir.isValid());QString error;
+        auto doc=sample(dir.path());const QString path=dir.filePath("audio.wfsproject");
+        TimelineWidget timeline;QVERIFY(timeline.restoreProjectTimeline(doc.timeline,&error));
+        timeline.selectClip(0,0);QVERIFY(timeline.detachSelectedAudio());
+        QVERIFY(timeline.setTrackVolume(1,60));QVERIFY(timeline.toggleTrackSolo(1));
+        QVERIFY(timeline.setSelectedAudioFades(500,1000));
+        doc.timeline=timeline.projectTimeline();
+        doc.effectsJson=QJsonDocument(WfsEffects::defaultProperties()).toJson(QJsonDocument::Compact).toStdString();
+        Document loaded;QVERIFY2(write(path,doc,&error),qPrintable(error));
+        QVERIFY2(read(path,&loaded,&error),qPrintable(error));
+        QCOMPARE(root(loaded,path).value("version").toInt(),AudioSchemaVersion);
+        QCOMPARE(loaded.timeline.tracks[1].volume,60);QVERIFY(loaded.timeline.tracks[1].solo);
+        QVERIFY(loaded.timeline.tracks[0].clips[0].audioDetached);
+        QCOMPARE(loaded.timeline.tracks[1].clips[0].timing.sourceIn,doc.timeline.tracks[0].clips[0].timing.sourceIn);
+        QCOMPARE(loaded.timeline.tracks[1].clips[0].fadeIn,Time(500));
+        QCOMPARE(loaded.timeline.tracks[1].clips[0].fadeOut,Time(1000));
+        QCOMPARE(contentFingerprint(loaded),contentFingerprint(doc));
+        auto bad=root(doc,path);auto t=bad["timeline"].toObject();auto tracks=t["tracks"].toArray();
+        auto track=tracks[1].toObject();track["volume"]=201;tracks[1]=track;t["tracks"]=tracks;bad["timeline"]=t;
+        const auto before=encode(loaded,path);
+        QVERIFY(!decode(QJsonDocument(bad).toJson(),path,&loaded,&error));QCOMPARE(encode(loaded,path),before);
+    }
     void idsAndNavigationFingerprint() {
         QTemporaryDir dir;auto doc=sample(dir.path());doc.timeline.tracks[0].clips[0].id=9007199254740993ULL;
         doc.timeline.selectedId=9007199254740993ULL;Document loaded;QString error;

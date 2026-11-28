@@ -6,6 +6,7 @@
 #include <QVector>
 #include <QString>
 #include <QPoint>
+#include <QHash>
 #include "projectrules.h"
 
 class QMouseEvent;
@@ -45,6 +46,12 @@ public:
     bool cutSelectedClip();
     bool pasteClip();
     bool rippleDeleteSelectedClip();
+    bool setTrackVolume(int track, int volume);
+    bool toggleTrackSolo(int track);
+    bool setSelectedAudioFades(qint64 fadeIn, qint64 fadeOut);
+    bool detachSelectedAudio();
+    void setWaveform(const QString &path, const QVector<float> &peaks);
+    void clearWaveforms();
     void setSnappingEnabled(bool enabled);
     bool snappingEnabled() const { return snapEnabled; }
     void addClip(const QString &track, const QString &name, qint64 duration);
@@ -91,12 +98,16 @@ private:
         qint64 start = 0, duration = 10000;
         qint64 sourceIn = 0, sourceDuration = 0;
         QColor color;
+        qint64 fadeIn=0, fadeOut=0;
+        bool audioDetached=false;
     };
     struct Track {
         QString name, kind;
         QColor color;
         QVector<Clip> clips;
         bool locked = false, visible = true, enabled = true;
+        int volume=100;
+        bool solo=false;
     };
     struct State {
         QVector<Track> tracks;
@@ -110,7 +121,6 @@ private:
     qreal timeToX(qint64 time) const;
     qint64 xToTime(qreal x) const;
     void resizeContent();
-    void attachPropertiesPanel();
     int appendTrack(const QString &name, const QString &kind = QString());
     int findTrack(const QString &name) const;
     bool trackNameAvailable(const QString &name, int except = -1) const;
@@ -148,7 +158,7 @@ private:
     Clip dragOriginal, dragPreview;
     bool dragValid = false;
     QString dragError;
-    bool propertiesPanelQueued = false;
+    QHash<QString,QVector<float>> waveforms;
     bool snapEnabled = false; // Opt-in; exact numeric edits never snap.
     qint64 snapGuide = -1;
     Clip clipboardClip;

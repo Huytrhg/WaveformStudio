@@ -7,7 +7,6 @@
 #include <QMouseEvent>
 #include <QPushButton>
 #include "timelinewidget.h"
-#include "clippropertiespanel.h"
 
 class TimelineClipPropertiesTests : public QObject
 {
@@ -28,50 +27,12 @@ private:
     }
 
 private slots:
-    void attachesInspectorToLegacyTimelineLayout()
+    void timelineUsesFullWidthWithoutInspector()
     {
-        QWidget host;
-        auto *layout = new QVBoxLayout(&host);
-        layout->addWidget(new QLabel("TIMELINE", &host));
-        auto *scroll = new QScrollArea(&host);
-        auto *timeline = new TimelineWidget;
-        scroll->setWidget(timeline); scroll->setWidgetResizable(false);
-        layout->addWidget(scroll, 1);
-        host.resize(1000, 340); host.show();
-        QTRY_VERIFY(host.findChild<QWidget *>("clipPropertiesPanel"));
-        QCOMPARE(layout->count(), 2);
-        QLayout *body = layout->itemAt(1)->layout();
-        QVERIFY(body); QCOMPARE(body->count(), 2);
-        QCOMPARE(body->itemAt(0)->widget(), static_cast<QWidget *>(scroll));
-        timeline->addImportedVideoClip("a.mp4", "A", 30000);
-        auto *field = host.findChild<QLineEdit *>("clipDuration");
-        QVERIFY(field); QCOMPARE(field->text(), QString("00:00:30.000"));
-        host.hide(); host.show(); QApplication::processEvents();
-        QCOMPARE(host.findChildren<QWidget *>("clipPropertiesPanel").size(), 1);
-    }
-    void explicitInspectorIntegrationIsNotDuplicated()
-    {
-        QWidget host;
-        auto *layout = new QVBoxLayout(&host);
-        auto *body = new QHBoxLayout;
-        auto *scroll = new QScrollArea(&host);
-        auto *timeline = new TimelineWidget;
-        scroll->setWidget(timeline); body->addWidget(scroll, 1);
-        body->addWidget(new ClipPropertiesPanel(timeline, &host));
-        layout->addLayout(body, 1);
-        host.resize(1000, 340); host.show(); QApplication::processEvents();
-        QCOMPARE(host.findChildren<QWidget *>("clipPropertiesPanel").size(), 1);
-        QCOMPARE(layout->count(), 1); QCOMPARE(body->count(), 2);
-    }
-    void unrelatedHostLayoutIsNotRewritten()
-    {
-        QWidget host;
-        auto *layout = new QHBoxLayout(&host);
-        auto *scroll = new QScrollArea(&host);
-        scroll->setWidget(new TimelineWidget);
-        layout->addWidget(scroll);
-        host.show(); QApplication::processEvents();
-        QCOMPARE(layout->count(), 1);
+        QWidget host;auto *layout=new QVBoxLayout(&host);auto *scroll=new QScrollArea(&host);
+        scroll->setWidget(new TimelineWidget);layout->addWidget(scroll);
+        host.show();QApplication::processEvents();
+        QCOMPARE(layout->count(),1);
         QVERIFY(host.findChildren<QWidget *>("clipPropertiesPanel").isEmpty());
     }
     void importedMetadataAndMultipleInstances()
@@ -209,41 +170,19 @@ private slots:
         QCOMPARE(w.selectedClipProperties().sourceDuration,0LL);
         QVERIFY(w.setSelectedClipTiming(0,4000));
     }
-    void panelFollowsSelectionAndUndo()
+    void audioEditsAndUndo()
     {
-        TimelineWidget w;
-        ClipPropertiesPanel panel(&w);
-        auto *start = panel.findChild<QLineEdit*>("clipStart");
-        auto *length = panel.findChild<QLineEdit*>("clipDuration");
-        auto *end = panel.findChild<QLineEdit*>("clipEnd");
-        auto *apply = panel.findChild<QPushButton*>("applyClipProperties");
-        QVERIFY(start && length && end && apply);
-        QVERIFY(!start->isEnabled());
-        w.addImportedVideoClip("a.mp4","A",10000);
-        QVERIFY(start->isEnabled()); QVERIFY(end->isReadOnly());
-        start->setText("00:00:05.000"); length->setText("00:00:01.234");
-        QCOMPARE(end->text(),QString("00:00:06.234")); QVERIFY(apply->isEnabled());
-        apply->click(); QCOMPARE(w.selectedClipProperties().duration,1234LL);
-        QVERIFY(!apply->isEnabled());
-        w.undo(); QCOMPARE(start->text(),QString("00:00:00.000"));
-        QCOMPARE(length->text(),QString("00:00:10.000"));
-        w.redo(); QCOMPARE(end->text(),QString("00:00:06.234"));
-    }
-    void staleDraftIsNotAppliedToNextSelection()
-    {
-        TimelineWidget w;
-        ClipPropertiesPanel panel(&w);
-        w.addImportedVideoClip("a.mp4","A",10000);
-        w.addImportedVideoClip("b.mp4","B",10000);
-        w.selectClip(0,0);
-        auto *start = panel.findChild<QLineEdit*>("clipStart");
-        auto *apply = panel.findChild<QPushButton*>("applyClipProperties");
-        start->setText("00:00:00.123");
-        w.selectClip(0,1);
-        QCOMPARE(start->text(),QString("00:00:10.000"));
-        QVERIFY(!apply->isEnabled()); apply->click();
-        QCOMPARE(w.clipProperties(0,0).start,0LL);
-        QCOMPARE(w.clipProperties(0,1).start,10000LL);
+        TimelineWidget w;w.addImportedVideoClip("a.mp4","A",10000);
+        QVERIFY(w.detachSelectedAudio());QCOMPARE(w.clipCount(1),1);
+        QVERIFY(w.projectTimeline().tracks[0].clips[0].audioDetached);
+        QVERIFY(w.setSelectedAudioFades(1000,2000));
+        QVERIFY(w.setTrackVolume(1,75));QVERIFY(w.toggleTrackSolo(1));
+        QVERIFY(w.projectTimeline().tracks[1].solo);
+        w.undo();QVERIFY(!w.projectTimeline().tracks[1].solo);
+        w.undo();QCOMPARE(w.projectTimeline().tracks[1].volume,100);
+        w.undo();QCOMPARE(w.projectTimeline().tracks[1].clips[0].fadeIn,WfsProject::Time(0));
+        w.undo();QCOMPARE(w.clipCount(1),0);
+        QVERIFY(!w.projectTimeline().tracks[0].clips[0].audioDetached);
     }
     void typedTrackManagement()
     {
