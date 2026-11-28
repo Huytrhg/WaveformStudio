@@ -55,5 +55,21 @@ int main() {
         b.timeline.tracks[1].clips={b.timeline.tracks[0].clips[0]}; b.timeline.tracks[0].clips.erase(b.timeline.tracks[0].clips.begin());
         check(validate(b),"different tracks may overlap");
     }
+    b=d;b.timeline.tracks[0].kind="Audio";check(validate(b),"explicit track kind");
+    b.timeline.tracks[0].kind="Other";rejects(b,"invalid track kind");
+    check(inferTrackKind("aUdIo 7")=="Audio","legacy audio type");
+    check(inferTrackKind("Music")=="Video","legacy unknown type fallback");
+    for (Time n=2;n<=400;++n) {
+        TimelineClipRules::Range r{100,n,50,n+50},left,right;
+        check(TimelineClipRules::split(r,100+n/2,left,right),"valid split");
+        check(left.duration+right.duration==n && right.sourceIn==50+left.duration &&
+            left.start+left.duration==right.start,"split preserves source and length");
+        check(!TimelineClipRules::split(r,100,left,right),"reject split at start");
+        check(!TimelineClipRules::split(r,100+n,left,right),"reject split at end");
+    }
+    TimelineClipRules::Time free=0;
+    check(TimelineClipRules::firstFreeStart(10,10,{{20,10,0,0},{10,10,0,0}},free)&&free==30,"duplicate after occupied ranges");
+    check(TimelineClipRules::firstFreeStart(10,10,{{20,10,0,0}},free)&&free==10,"duplicate fits exact gap");
+    check(!TimelineClipRules::firstFreeStart(MaxTime-5,10,{},free),"duplicate exceeds limit");
     std::cout << checks << " project rule checks passed\n";
 }

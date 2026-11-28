@@ -15,6 +15,7 @@ WfsProject::Timeline TimelineWidget::projectTimeline() const
     for (const Track &track : tracks) {
         WfsProject::Track t;
         t.name = projectText(track.name); t.color = projectText(track.color.name(QColor::HexArgb));
+        t.kind = projectText(track.kind);
         t.locked = track.locked; t.visible = track.visible; t.enabled = track.enabled;
         for (const Clip &clip : track.clips) {
             WfsProject::Clip c;
@@ -47,6 +48,7 @@ bool TimelineWidget::restoreProjectTimeline(const WfsProject::Timeline &saved, Q
     for (const auto &t : saved.tracks) {
         Track track;
         track.name = qtText(t.name); track.color = QColor(qtText(t.color));
+        track.kind = qtText(WfsProject::effectiveTrackKind(t));
         track.locked = t.locked; track.visible = t.visible; track.enabled = t.enabled;
         for (const auto &c : t.clips) {
             Clip clip;
@@ -60,6 +62,7 @@ bool TimelineWidget::restoreProjectTimeline(const WfsProject::Timeline &saved, Q
     }
     // Commit only after validation/construction. Never merge a loaded project into the current one.
     resetDrag(); tracks.swap(replacement); nextClipId = next;
+    clipboardValid=false; clipboardClip=Clip();
     duration = saved.duration; playhead = saved.playhead; scale = saved.zoom;
     selectId(saved.selectedId);
     history.clear(); historyIndex = -1;

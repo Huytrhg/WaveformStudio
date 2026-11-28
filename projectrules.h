@@ -16,6 +16,7 @@ constexpr Time MaxTime = TimelineClipRules::MaxTimeMs;
 constexpr std::size_t MaxTracks = 256, MaxClips = 10000, MaxMedia = 10000;
 constexpr int SchemaVersion = 1; // Legacy Timeline + Media format.
 constexpr int EffectSchemaVersion = 2;
+constexpr int TrackSchemaVersion = 3;
 struct Clip {
     std::uint64_t id = 0;
     std::string name, path, color;
@@ -25,6 +26,7 @@ struct Track {
     std::string name, color;
     bool locked = false, visible = true, enabled = true;
     std::vector<Clip> clips;
+    std::string kind; // Empty only for legacy v1/v2 tracks.
 };
 struct Timeline {
     std::vector<Track> tracks;
@@ -42,6 +44,23 @@ struct Document {
     // Compact validated JSON object; empty means a legacy v1 document.
     std::string effectsJson;
 };
+inline bool validTrackKind(const std::string &kind)
+{
+    return kind=="Video" || kind=="Audio" || kind=="Spectrum" || kind=="Overlay";
+}
+inline std::string inferTrackKind(const std::string &name)
+{
+    std::string lower=name;
+    for (char &c : lower) if (c>='A' && c<='Z') c=char(c-'A'+'a');
+    if (lower.rfind("audio",0)==0) return "Audio";
+    if (lower.rfind("spectrum",0)==0) return "Spectrum";
+    if (lower.rfind("overlay",0)==0) return "Overlay";
+    return "Video"; // Legacy custom track names have no other type metadata.
+}
+inline std::string effectiveTrackKind(const Track &track)
+{
+    return track.kind.empty()?inferTrackKind(track.name):track.kind;
+}
 inline bool validText(const std::string &s, bool empty = false)
 {
     return (empty || !s.empty()) && s.size() <= 32768 && s.find('\0') == std::string::npos;
@@ -69,7 +88,8 @@ inline bool validate(const Document &doc, std::string *error = nullptr)
     std::set<std::uint64_t> ids;
     std::size_t count = 0;
     for (const auto &track : t.tracks) {
-        if (!validText(track.name) || !validColor(track.color)) return fail("Invalid track name or color.");
+        if (!validText(track.name) || !validColor(track.color) || (!track.kind.empty() && !validTrackKind(track.kind)))
+            return fail("Invalid track name, color or type.");
         if (track.clips.size() > MaxClips - count) return fail("Project exceeds 10000 clips.");
         count += track.clips.size();
         std::vector<TimelineClipRules::Range> sorted;

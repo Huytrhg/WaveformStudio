@@ -33,6 +33,20 @@ public:
     void undo();
     void redo();
     void addTrack(const QString &name = QString());
+    bool addTypedTrack(const QString &kind, const QString &name = QString());
+    bool renameTrack(int track, const QString &name);
+    bool removeTrack(int track);
+    bool moveTrack(int track, int destination);
+    QString trackKind(int track) const;
+    void selectTrack(int track);
+    bool splitSelectedClip();
+    bool duplicateSelectedClip();
+    bool copySelectedClip();
+    bool cutSelectedClip();
+    bool pasteClip();
+    bool rippleDeleteSelectedClip();
+    void setSnappingEnabled(bool enabled);
+    bool snappingEnabled() const { return snapEnabled; }
     void addClip(const QString &track, const QString &name, qint64 duration);
     void addImportedVideoClip(const QString &sourcePath, const QString &name, qint64 duration);
     bool addMediaClip(const QString &track, const QString &sourcePath,
@@ -78,7 +92,7 @@ private:
         QColor color;
     };
     struct Track {
-        QString name;
+        QString name, kind;
         QColor color;
         QVector<Clip> clips;
         bool locked = false, visible = true, enabled = true;
@@ -96,7 +110,14 @@ private:
     qint64 xToTime(qreal x) const;
     void resizeContent();
     void attachPropertiesPanel();
-    int appendTrack(const QString &name);
+    int appendTrack(const QString &name, const QString &kind = QString());
+    int findTrack(const QString &name) const;
+    bool trackNameAvailable(const QString &name, int except = -1) const;
+    bool rejectEdit(const QString &reason);
+    void commitEdit();
+    bool canAllocateClip() const;
+    bool insertClipCopy(int track, Clip clip);
+    void snapDrag();
     bool insertMedia(int track, const QString &path, const QString &name, qint64 duration,
                      bool sourceKnown);
     bool selectionValid() const;
@@ -104,7 +125,7 @@ private:
     bool selectId(quint64 id);
     ClipProperties propertiesFor(const Clip &clip, int track) const;
     bool validPlacement(const Clip &clip, int track, quint64 excludeId, QString *error) const;
-    void updateDrag(const QPointF &position);
+    void updateDrag(const QPointF &position, Qt::KeyboardModifiers modifiers);
     void endDrag(bool commit);
     void resetDrag();
     void deleteSelectedClip();
@@ -127,5 +148,9 @@ private:
     bool dragValid = false;
     QString dragError;
     bool propertiesPanelQueued = false;
+    bool snapEnabled = false; // Opt-in; exact numeric edits never snap.
+    qint64 snapGuide = -1;
+    Clip clipboardClip;
+    bool clipboardValid = false;
 };
 #endif

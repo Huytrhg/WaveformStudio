@@ -2662,8 +2662,8 @@ MainWindow::MainWindow(QWidget *parent)
             return;
         }
         if (!timelineWidget->addMediaClip("Video", path, item->text(), mediaDuration)) {
-            QMessageBox::warning(this, "Track locked",
-                                 "Video 1 is locked. Unlock the track before adding media.");
+            QMessageBox::warning(this, "Media not added",
+                                 "Check that the destination Video track is unlocked and the clip fits within the Timeline limits.");
             return;
         }
         statusBar()->showMessage("Added to Timeline: " + item->text(), 4000);
@@ -3744,10 +3744,12 @@ MainWindow::MainWindow(QWidget *parent)
     QLabel *timelineTitle=new QLabel("TIMELINE");timelineTitle->setObjectName("sectionTitle");
     QPushButton *addTrackButton=new QPushButton("+ Add Track"),*addClipButton=new QPushButton("+ Add Clip");
     QPushButton *undoTimelineButton=new QPushButton("Undo"),*redoTimelineButton=new QPushButton("Redo");
+    QPushButton *snapTimelineButton=new QPushButton("Snap");snapTimelineButton->setCheckable(true);
+    snapTimelineButton->setToolTip("Snap clip edges to the Playhead or other clip edges; hold Shift to bypass.");
     QPushButton *zoomOutButton=new QPushButton("−"),*zoomInButton=new QPushButton("+");
     timelineHeader->addWidget(timelineTitle);timelineHeader->addStretch();
     timelineHeader->addWidget(undoTimelineButton);timelineHeader->addWidget(redoTimelineButton);timelineHeader->addWidget(addClipButton);timelineHeader->addWidget(addTrackButton);
-    timelineHeader->addWidget(zoomOutButton);timelineHeader->addWidget(zoomInButton);
+    timelineHeader->addWidget(snapTimelineButton);timelineHeader->addWidget(zoomOutButton);timelineHeader->addWidget(zoomInButton);
     timelineLayout->addLayout(timelineHeader);
     timelineWidget=new TimelineWidget;timelineScrollArea=new QScrollArea;
     timelineScrollArea->setWidget(timelineWidget);timelineScrollArea->setWidgetResizable(false);
@@ -3757,7 +3759,13 @@ MainWindow::MainWindow(QWidget *parent)
     verticalWorkspaceSplitter->addWidget(workspaceSplitter);verticalWorkspaceSplitter->addWidget(timelinePanel);
     verticalWorkspaceSplitter->setStretchFactor(0,3);verticalWorkspaceSplitter->setStretchFactor(1,1);
     verticalWorkspaceSplitter->setSizes({560,250});rootLayout->addWidget(verticalWorkspaceSplitter,1);
-    connect(addTrackButton,&QPushButton::clicked,this,[this](){bool ok=false;QString n=QInputDialog::getText(this,"Add Track","Track name:",QLineEdit::Normal,QString(),&ok);if(ok&&!n.trimmed().isEmpty())timelineWidget->addTrack(n.trimmed());});
+    auto *addTrackMenu=new QMenu(addTrackButton);
+    for (const auto *kind : {"Video","Audio","Spectrum","Overlay"}) {
+        const QString type=QString::fromLatin1(kind);
+        connect(addTrackMenu->addAction(type),&QAction::triggered,this,[this,type](){timelineWidget->addTypedTrack(type);});
+    }
+    addTrackButton->setMenu(addTrackMenu);
+    connect(snapTimelineButton,&QPushButton::toggled,timelineWidget,&TimelineWidget::setSnappingEnabled);
     connect(addClipButton,&QPushButton::clicked,this,[this](){QString path=QFileDialog::getOpenFileName(this,"Add Timeline Clip",QDir::homePath(),"Media Files (*.mp4 *.m4v *.mov *.mkv *.avi *.wmv *.mp3 *.wav *.aac);;All Files (*.*)");if(path.isEmpty())return;QString t=(path.endsWith(".mp3",Qt::CaseInsensitive)||path.endsWith(".wav",Qt::CaseInsensitive)||path.endsWith(".aac",Qt::CaseInsensitive))?"Audio":"Video";timelineWidget->addClip(t,QFileInfo(path).fileName(),player->duration()>0?player->duration():10000);});
     undoTimelineButton->setEnabled(false);redoTimelineButton->setEnabled(false);
     connect(undoTimelineButton,&QPushButton::clicked,timelineWidget,&TimelineWidget::undo);

@@ -90,10 +90,14 @@ QString identity(const QString &path)
 QByteArray encode(const Document &doc, const QString &projectPath)
 {
     QJsonArray tracks, media;
+    const bool typed = std::any_of(doc.timeline.tracks.begin(),doc.timeline.tracks.end(),
+        [](const auto &track){ return !track.kind.empty(); });
     for (const auto &t : doc.timeline.tracks) {
         QJsonArray clips; for (const auto &c : t.clips) clips.append(clipJson(c,projectPath));
-        tracks.append(QJsonObject{{"name",q(t.name)}, {"color",q(t.color)}, {"locked",t.locked},
-            {"visible",t.visible}, {"enabled",t.enabled}, {"clips",clips}});
+        QJsonObject track{{"name",q(t.name)}, {"color",q(t.color)}, {"locked",t.locked},
+            {"visible",t.visible}, {"enabled",t.enabled}, {"clips",clips}};
+        if (typed) track.insert("kind",q(effectiveTrackKind(t)));
+        tracks.append(track);
     }
     for (const auto &m : doc.media)
         media.append(QJsonObject{{"name",q(m.name)}, {"source",pathJson(m.path,projectPath)},
@@ -103,7 +107,7 @@ QByteArray encode(const Document &doc, const QString &projectPath)
         {"playhead",double(t.playhead)}, {"zoom",t.zoom}, {"selectedId",QString::number(qulonglong(t.selectedId))},
         {"scrollX",t.scrollX}, {"scrollY",t.scrollY}};
     const bool hasEffects = !doc.effectsJson.empty();
-    QJsonObject root{{"format","WaveformStudio.Project"}, {"version",hasEffects?EffectSchemaVersion:SchemaVersion},
+    QJsonObject root{{"format","WaveformStudio.Project"}, {"version",typed?TrackSchemaVersion:(hasEffects?EffectSchemaVersion:SchemaVersion)},
         {"scope",hasEffects?"timeline-media-effects":"timeline-media"}, {"media",media}, {"timeline",timeline},
         {"preview",QJsonObject{{"source",pathJson(doc.previewPath,projectPath)},
                                {"position",double(doc.previewPosition)}}}};
@@ -123,9 +127,12 @@ bool decode(const QByteArray &json, const QString &path, Document *out, QString 
     const QJsonObject root = parsed.object();
     const bool legacy = root.value("version")==QJsonValue(SchemaVersion) &&
         root.value("scope")==QJsonValue("timeline-media") && !root.contains("effects");
-    const bool withEffects = root.value("version")==QJsonValue(EffectSchemaVersion) &&
+    const bool typed = root.value("version")==QJsonValue(TrackSchemaVersion);
+    const bool withEffects = (typed || root.value("version")==QJsonValue(EffectSchemaVersion)) &&
         root.value("scope")==QJsonValue("timeline-media-effects");
-    if (root.value("format") != QJsonValue("WaveformStudio.Project") || (!legacy && !withEffects))
+    const bool typedWithoutEffects = typed && root.value("scope")==QJsonValue("timeline-media") && !root.contains("effects");
+    if (root.value("format") != QJsonValue("WaveformStudio.Project") ||
+        (!legacy && !withEffects && !typedWithoutEffects))
         return fail(error,"Unsupported project format, scope or version. No data was changed.");
     if (withEffects && !root.value("effects").isObject())
         return fail(error,"Missing effect configuration.");
@@ -152,6 +159,10 @@ bool decode(const QByteArray &json, const QString &path, Document *out, QString 
         if (!r.text(to.value("name"),track.name) || !r.text(to.value("color"),track.color) ||
             !r.boolean(to.value("locked"),track.locked) || !r.boolean(to.value("visible"),track.visible) ||
             !r.boolean(to.value("enabled"),track.enabled)) return fail(error,r.error);
+        if (typed) {
+            if (!r.text(to.value("kind"),track.kind) || !validTrackKind(track.kind))
+                return fail(error,"Invalid or missing track type.");
+        } else if (to.contains("kind")) return fail(error,"Track type requires schema v3.");
         if (!to.value("clips").isArray()) return fail(error,"Missing clips array.");
         const auto clips=to.value("clips").toArray();
         if (std::size_t(clips.size()) > MaxClips-count) return fail(error,"Project exceeds 10000 clips.");

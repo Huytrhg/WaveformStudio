@@ -197,6 +197,29 @@ private slots:
         auto invalid=doc;invalid.effectsJson=QJsonDocument(bad).toJson(QJsonDocument::Compact).toStdString();
         QVERIFY(!write(path,invalid,&error));QCOMPARE(bytes(path),original);
     }
+    void typedTrackSchemaAndLegacyMigration() {
+        QTemporaryDir dir;QVERIFY(dir.isValid());QString error;
+        auto legacy=sample(dir.path());const QString path=dir.filePath("typed.wfsproject");
+        Document loaded;
+        QVERIFY(decode(encode(legacy,path),path,&loaded,&error));
+        TimelineWidget timeline;QVERIFY(timeline.restoreProjectTimeline(loaded.timeline,&error));
+        QCOMPARE(timeline.trackKind(0),QString("Video"));QCOMPARE(timeline.trackKind(1),QString("Audio"));
+        QVERIFY(timeline.renameTrack(1,"Music"));
+        QVERIFY(timeline.moveTrack(1,0));
+        auto typed=legacy;typed.timeline=timeline.projectTimeline();
+        typed.effectsJson=QJsonDocument(WfsEffects::defaultProperties()).toJson(QJsonDocument::Compact).toStdString();
+        QVERIFY2(write(path,typed,&error),qPrintable(error));QVERIFY2(read(path,&loaded,&error),qPrintable(error));
+        QCOMPARE(root(loaded,path).value("version").toInt(),TrackSchemaVersion);
+        QCOMPARE(QString::fromStdString(loaded.timeline.tracks[0].name),QString("Music"));
+        QCOMPARE(QString::fromStdString(loaded.timeline.tracks[0].kind),QString("Audio"));
+        QVERIFY(timeline.restoreProjectTimeline(loaded.timeline,&error));
+        QCOMPARE(timeline.trackKind(0),QString("Audio"));QVERIFY(!timeline.canUndo());
+        QVERIFY(!timeline.pasteClip()); // Clipboard is session-local and reset on Open.
+        auto bad=root(typed,path);auto t=bad["timeline"].toObject();auto tracks=t["tracks"].toArray();
+        auto track=tracks[0].toObject();track["kind"]="Invalid";tracks[0]=track;t["tracks"]=tracks;bad["timeline"]=t;
+        const auto before=encode(loaded,path);
+        QVERIFY(!decode(QJsonDocument(bad).toJson(),path,&loaded,&error));QCOMPARE(encode(loaded,path),before);
+    }
     void idsAndNavigationFingerprint() {
         QTemporaryDir dir;auto doc=sample(dir.path());doc.timeline.tracks[0].clips[0].id=9007199254740993ULL;
         doc.timeline.selectedId=9007199254740993ULL;Document loaded;QString error;

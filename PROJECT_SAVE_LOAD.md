@@ -1,4 +1,4 @@
-# Project Save/Load (Timeline + Media + Effects, schema v2)
+# Project Save/Load (Timeline + Media + Effects, schema v3)
 
 Based on confirmed Clip Properties commit `63e686ef7aef0688bc681e82ea6c5b4e6635c07b`.
 
@@ -31,8 +31,8 @@ included. Bokeh colors and both editable gradients are saved as ARGB colors
 
 Open restores both the controls and existing effect setters. New Project and
 opening legacy schema v1 reset effects to startup defaults. Old files remain
-readable; saving in the updated app writes schema v2, which old app versions
-cannot open. Changes to Effect Properties count as unsaved edits. Timeline
+readable; saving in the updated app writes schema v3 with explicit track types,
+which old app versions cannot open. Changes to Effect Properties count as unsaved edits. Timeline
 Undo/Redo still covers Timeline edits only, not Effect Properties changes.
 
 Renderer selection (CPU/GPU), transient audio/animation phases, user preset
@@ -44,6 +44,37 @@ project first, then the original absolute path if it still exists. Missing sourc
 can be relinked while opening a project (see below). Unresolved references may be
 kept offline. This does not implement multi-clip playback, audio mixing,
 Timeline Export, or persistence of the pending Clip Properties text/Undo history.
+
+## Track and Clip Editing (Package 1)
+
+- Add Track opens a typed Video / Audio / Spectrum / Overlay menu. Right-click
+  a track label or empty area for Rename, Delete, Move Up/Down and track controls.
+- Track type is independent of its name. v3 stores it explicitly; v1/v2 infer
+  Audio/Spectrum/Overlay from their name prefixes and otherwise use Video.
+  Track order, names, lock state and clip data round-trip through Save/Open.
+- Select a clip and set the Playhead inside it: S splits; Ctrl+D duplicates in
+  the first free interval at or after the original end. Ctrl+C/X/V copy/cut/paste
+  within the Timeline; paste uses the selected track and exact Playhead and
+  rejects overlap. Shift+Delete ripple-deletes on that track only, shifting
+  subsequent clips left by the removed duration while retaining existing gaps.
+  Other tracks, canvas length and Playhead are unchanged.
+- Snap is opt-in on the Timeline toolbar, with an 8-pixel tolerance to the
+  Playhead, zero and destination-track clip edges. Shift bypasses it. Numeric
+  properties, split and paste remain exact. The toggle is session-only.
+- Mutations are one Undo/Redo step each. Locked tracks reject mutations; reordering
+  cannot displace a locked track. Copy from a locked track is read-only. Delete
+  Track requires confirmation in the UI and keeps at least one track.
+- Clip source metadata is preserved; split advances Source In for known media.
+  Legacy placeholders with no known source keep Source In zero. Clipboard is
+  internal, cleared on Open/New, and not saved. Undo history is not serialized.
+- Existing cross-track drag and paste are allowed for all track types at this
+  editing stage. Type-specific media compatibility and actual multi-track
+  playback/compositing, audio import/mixing, effect clips and Timeline Export
+  remain future packages. The legacy Add Clip placeholder is unchanged.
+
+Tests are added for typed track management, split, duplicate, clipboard, ripple,
+locks, snapping and v3 round-trip/legacy migration. Run the existing
+tests/clipproperties and tests/project CMake targets with Qt for widget tests.
 
 ## Media Relink (on Open Project)
 

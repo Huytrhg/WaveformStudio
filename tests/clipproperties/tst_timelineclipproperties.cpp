@@ -245,6 +245,74 @@ private slots:
         QCOMPARE(w.clipProperties(0,0).start,0LL);
         QCOMPARE(w.clipProperties(0,1).start,10000LL);
     }
+    void typedTrackManagement()
+    {
+        TimelineWidget w;
+        QVERIFY(w.addTypedTrack("Audio","Music"));
+        QCOMPARE(w.trackCount(),5); QCOMPARE(w.trackKind(4),QString("Audio"));
+        QVERIFY(w.renameTrack(4,"Background Music"));
+        QVERIFY(!w.renameTrack(4,"Video 1"));
+        QVERIFY(w.moveTrack(4,1)); QCOMPARE(w.trackKind(1),QString("Audio"));
+        w.undo(); QCOMPARE(w.trackKind(4),QString("Audio"));
+        w.redo(); QVERIFY(w.removeTrack(1)); QCOMPARE(w.trackCount(),4);
+        w.undo(); QCOMPARE(w.trackKind(1),QString("Audio"));
+    }
+    void splitDuplicateAndClipboard()
+    {
+        TimelineWidget w;w.addImportedVideoClip("a.mp4","A",10000);
+        w.setPlayhead(4000);QVERIFY(w.splitSelectedClip());
+        QCOMPARE(w.clipCount(0),2);QCOMPARE(w.clipProperties(0,0).duration,4000LL);
+        QCOMPARE(w.selectedClipProperties().start,4000LL);
+        QCOMPARE(w.selectedClipProperties().duration,6000LL);
+        QCOMPARE(w.selectedClipProperties().sourceIn,4000LL);
+        QVERIFY(w.clipProperties(0,0).id!=w.clipProperties(0,1).id);
+        w.undo();QCOMPARE(w.clipCount(0),1);w.redo();
+        QVERIFY(w.duplicateSelectedClip());QCOMPARE(w.selectedClipProperties().start,10000LL);
+        QVERIFY(w.copySelectedClip());
+        w.selectTrack(1);w.setPlayhead(2000);QVERIFY(w.pasteClip());
+        QCOMPARE(w.selectedClipProperties().sourceIn,4000LL);
+        QCOMPARE(w.selectedClipProperties().start,2000LL);
+        QVERIFY(!w.pasteClip());QCOMPARE(w.clipCount(1),1);
+        QVERIFY(w.cutSelectedClip());QCOMPARE(w.clipCount(1),0);
+        w.undo();QCOMPARE(w.clipCount(1),1);
+    }
+    void rippleDeleteOnlySelectedTrack()
+    {
+        TimelineWidget w;w.addImportedVideoClip("a.mp4","A",10000);
+        w.addImportedVideoClip("b.mp4","B",10000);
+        QVERIFY(w.setSelectedClipTiming(15000,10000));
+        w.addClip("Audio","audio",20000);
+        w.selectClip(0,0);QVERIFY(w.rippleDeleteSelectedClip());
+        QCOMPARE(w.clipCount(0),1);QCOMPARE(w.clipProperties(0,0).start,5000LL);
+        QCOMPARE(w.clipProperties(1,0).start,0LL);
+        w.undo();QCOMPARE(w.clipCount(0),2);QCOMPARE(w.clipProperties(0,1).start,15000LL);
+    }
+    void lockedTrackProtectsNewEdits()
+    {
+        TimelineWidget w;w.show();QApplication::processEvents();
+        w.addImportedVideoClip("a.mp4","A",10000);w.setPlayhead(5000);
+        QTest::mouseClick(&w,Qt::LeftButton,Qt::NoModifier,QPoint(60,49));
+        w.selectClip(0,0);
+        QVERIFY(w.copySelectedClip());QVERIFY(!w.cutSelectedClip());
+        QVERIFY(!w.splitSelectedClip());QVERIFY(!w.duplicateSelectedClip());
+        QVERIFY(!w.pasteClip());QVERIFY(!w.rippleDeleteSelectedClip());
+        QVERIFY(!w.removeTrack(0));QVERIFY(!w.renameTrack(0,"Renamed"));QVERIFY(!w.moveTrack(0,1));
+        QCOMPARE(w.clipCount(0),1);QCOMPARE(w.trackCount(),4);
+    }
+    void snappingIsOptionalAndExactPropertiesRemainExact()
+    {
+        TimelineWidget w;w.show();QApplication::processEvents();
+        w.addImportedVideoClip("a.mp4","A",10000);
+        QVERIFY(w.setSelectedClipTiming(3000,3000));w.setPlayhead(1000);
+        w.setSnappingEnabled(true);
+        // Move start from 3s to near 1s (5px away), then snap exactly.
+        drag(w,QPoint(300,49),QPoint(209,49));
+        QCOMPARE(w.selectedClipProperties().start,1000LL);
+        QVERIFY(w.setSelectedClipTiming(1037,3000));
+        QCOMPARE(w.selectedClipProperties().start,1037LL);
+        w.setSnappingEnabled(false);
+        QVERIFY(!w.snappingEnabled());
+    }
     void historyStillHasBoundedSize()
     {
         TimelineWidget w;

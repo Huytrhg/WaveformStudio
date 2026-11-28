@@ -2,6 +2,7 @@
 #define TIMELINECLIPRULES_H
 
 #include <cstdint>
+#include <algorithm>
 #include <iomanip>
 #include <sstream>
 #include <string>
@@ -56,6 +57,33 @@ inline Error validate(const Range &r, const std::vector<Range> &neighbours = {})
     return Error::None;
 }
 
+// Split preserves the exact source in-point for media with known metadata.
+inline bool split(const Range &original, Time at, Range &left, Range &right)
+{
+    if (validate(original)!=Error::None || at<=original.start ||
+        at>=original.start+original.duration) return false;
+    Range a=original,b=original;
+    a.duration=at-original.start;
+    b.start=at; b.duration=original.duration-a.duration;
+    if (b.sourceDuration>0) b.sourceIn+=a.duration;
+    if (validate(a)!=Error::None || validate(b)!=Error::None) return false;
+    left=a; right=b; return true;
+}
+// Find the earliest non-overlapping placement at or after the requested start.
+inline bool firstFreeStart(Time from, Time length, std::vector<Range> occupied, Time &out)
+{
+    if (from<0 || from>MaxTimeMs || length<1 || length>MaxTimeMs-from) return false;
+    std::sort(occupied.begin(),occupied.end(),[](const Range &a,const Range &b){return a.start<b.start;});
+    Time candidate=from;
+    for (const auto &r : occupied) {
+        if (validate(r)!=Error::None) return false;
+        if (r.start+r.duration<=candidate) continue;
+        if (length<=r.start-candidate) break;
+        candidate=r.start+r.duration;
+        if (length>MaxTimeMs-candidate) return false;
+    }
+    out=candidate; return true;
+}
 inline const char *errorText(Error error)
 {
     switch (error) {
