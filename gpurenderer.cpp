@@ -376,9 +376,14 @@ bool GpuRenderer::presentNativeTexture()
     if (completedAttempts > 0)
         nativePresentCpuAverageMs += (nativePresentCpuMs-nativePresentCpuAverageMs)
             / double(completedAttempts);
-    if(FAILED(hr)){
+    // DXGI_STATUS_OCCLUDED is a success-class HRESULT, not a displayed
+    // frame. Never advertise an invisible/stale swap-chain image as active.
+    if(hr!=S_OK){
         ++nativePresentFailures;
-        nativePresentError=QStringLiteral("Present failed: %1").arg(hexResult(hr));return false;
+        nativePresentError=hr==DXGI_STATUS_OCCLUDED
+            ? QStringLiteral("Present occluded: window content is not visible.")
+            : QStringLiteral("Present did not return S_OK: %1").arg(hexResult(hr));
+        return false;
     }
     ++nativePresentFrames;nativePresentError.clear();return true;
 }
@@ -386,7 +391,8 @@ bool GpuRenderer::presentNativeTexture()
 
 bool GpuRenderer::renderColoredRects(int width, int height, const QVector<QRectF> &rects,
                                      const QVector<QColor> &colors, QImage *output, const QImage *background,
-                                     const QVector<QColor> *topColors, const GpuGlowParams *glow)
+                                     const QVector<QColor> *topColors, const GpuGlowParams *glow,
+                                     bool requireFreshReadback)
 {
 #ifdef Q_OS_WIN
     nativeFramePresented = false;
@@ -596,8 +602,10 @@ bool GpuRenderer::renderColoredRects(int width, int height, const QVector<QRectF
     context->OMSetRenderTargets(0, nullptr, nullptr);
     lastDrawSubmitMs = drawTimer.nsecsElapsed() / 1000000.0;
     appendGpuTimingSample(drawSubmitTimingWindow, lastDrawSubmitMs, drawSubmitTimingWriteIndex);
-    // Phase 6E.1: same-device swap-chain presentation bypasses staging readback.
-    if (nativePreviewReady && presentNativeTexture()) {
+    // Phase 6E.1: keep the existing no-readback path for continuous playback.
+    // A requested still-frame readback must never present into a native child.
+    const bool triedNative = !requireFreshReadback && nativePreviewReady;
+    if (triedNative && presentNativeTexture()) {
         lastCopyMapMs = 0.0; phase3AsyncPollMs = 0.0; phase3CpuCopyMs = 0.0;
         phase3AsyncFlushMs = 0.0; lastReadbackMs = 0.0;
         nativeFramePresented = true;
@@ -606,7 +614,55 @@ bool GpuRenderer::renderColoredRects(int width, int height, const QVector<QRectF
         averageRenderMs += (lastRenderMs - averageRenderMs) / double(successfulFrames);
         return true;
     }
-    if (nativePreviewReady) { nativePreviewReady = false; if (nativePresentError.isEmpty()) nativePresentError = QStringLiteral("Native present failed; Phase 6D fallback active."); }
+    if (nativePreviewReady) { nativePreviewReady = false; if (nativePresentError.isEmpty()) nativePresentError = QStringLiteral("Native presentation inactive; readback fallback active."); }
+
+    // A paused/seek frame has no guaranteed subsequent paint to drain the
+    // asynchronous staging ring. Copy THIS composite and wait for its Map
+    // rather than returning cachedPhase3Image from a previous source time.
+    // The same current-frame fallback also covers an unsuccessful Present.
+    if (requireFreshReadback || triedNative) {
+        cachedPhase3Image = QImage();
+        QImage image(width, height, QImage::Format_ARGB32_Premultiplied);
+        auto *staging = phase3ReadbackSlots[0].staging.Get();
+        if (!staging || image.isNull()) {
+            ++failedFrames;
+            renderError = QStringLiteral("Current-frame readback storage unavailable.");
+            return false;
+        }
+        QElapsedTimer readbackTimer; readbackTimer.start();
+        context->CopyResource(staging, cachedTexture.Get());
+        D3D11_MAPPED_SUBRESOURCE read{};
+        const HRESULT mapHr = context->Map(staging, 0, D3D11_MAP_READ, 0, &read);
+        if (FAILED(mapHr)) {
+            ++failedFrames;
+            renderError = QStringLiteral("Current-frame readback Map failed: %1").arg(hexResult(mapHr));
+            return false;
+        }
+        lastCopyMapMs = readbackTimer.nsecsElapsed() / 1000000.0;
+        QElapsedTimer copyTimer; copyTimer.start();
+        for (int y = 0; y < height; ++y)
+            std::memcpy(image.scanLine(y),
+                        static_cast<const char *>(read.pData) + size_t(y) * read.RowPitch,
+                        size_t(width) * 4);
+        context->Unmap(staging, 0);
+        phase3CpuCopyMs = copyTimer.nsecsElapsed() / 1000000.0;
+        phase3AsyncPollMs = 0.0;
+        phase3AsyncFlushMs = 0.0;
+        lastReadbackMs = readbackTimer.nsecsElapsed() / 1000000.0;
+        // The blocking Map completes the current copy and preceding copies on
+        // this immediate context. Retire old ring results; otherwise a later
+        // async poll could replace this new image with a pre-seek composite.
+        for (auto &slot : phase3ReadbackSlots) slot.pending = false;
+        phase3AsyncPending = 0;
+        nextPhase3ReadbackSlot = 0;
+        cachedPhase3Image = std::move(image);
+        *output = cachedPhase3Image;
+        lastRenderMs = totalTimer.nsecsElapsed() / 1000000.0;
+        ++successfulFrames;
+        if (background && !background->isNull()) ++compositedFrames;
+        averageRenderMs += (lastRenderMs - averageRenderMs) / double(successfulFrames);
+        return true;
+    }
     // Poll completed Phase 3 readbacks without flushing or waiting for the GPU.
     QElapsedTimer asyncPollTimer; asyncPollTimer.start();
     phase3CpuCopyMs = 0.0;
@@ -682,6 +738,7 @@ bool GpuRenderer::renderColoredRects(int width, int height, const QVector<QRectF
     return true;
 #else
     Q_UNUSED(width); Q_UNUSED(height); Q_UNUSED(rects); Q_UNUSED(colors); Q_UNUSED(output); Q_UNUSED(background);
+    Q_UNUSED(topColors); Q_UNUSED(glow); Q_UNUSED(requireFreshReadback);
     renderError = QStringLiteral("Direct3D 11 unavailable on this platform."); return false;
 #endif
 }

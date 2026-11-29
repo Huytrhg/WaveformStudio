@@ -40,7 +40,8 @@ public:
                             const QVector<QColor> &colors,
                             QImage *output, const QImage *background = nullptr,
                             const QVector<QColor> *topColors = nullptr,
-                            const GpuGlowParams *glow = nullptr);
+                            const GpuGlowParams *glow = nullptr,
+                            bool requireFreshReadback = false);
     bool renderBokehCircles(int width, int height,
                             const QVector<QRectF> &bounds,
                             const QVector<QColor> &colors,

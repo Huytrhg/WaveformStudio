@@ -10,7 +10,7 @@ Development branch: feature/b4.3.3-gaussian-glow-filled
 | Phase | Agreed name | Agreed scope | Current status |
 |---|---|---|---|
 | OPT-1 | Core Performance & Profiling | Optimize FFT, clip lookup and Export; add performance statistics. | Accepted as the working baseline for the reported tests; hotfix published. |
-| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a seek-frame handoff patch delivered for Windows validation; Spectrum timing/state and renderer consistency remain pending. |
+| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a CPU fallback seek validated by user on 716c46e; Hybrid GPU still-frame presentation candidate awaiting Windows validation. OPT-2.1b Spectrum timing/state remains pending. |
 | OPT-3 | GPU Export Acceleration | Accelerate compositing, reduce CPU/GPU transfers, leverage Intel Quick Sync. | Planned, after OPT-2. |
 | OPT-4 | Long Project Optimization | Manage cache, RAM, Timeline and Audio for long projects. | Planned. |
 | OPT-5 | Stability & Release | Stress testing, error handling, project recovery and release preparation. | Planned. |
@@ -27,9 +27,12 @@ projects have passed release qualification. See OPT1_ACCEPTANCE_2026-11-29.md.
    checks actually performed. Keep unrelated behavior unchanged.
 3. Publish the changes to the same GitHub branch. Check for concurrent branch
    updates and preserve existing history; do not force-push unrelated changes.
-4. Also provide the user with every changed/new file in an overlay ZIP with
-   repository-relative paths, installation notes and the resulting commit SHA.
-   GitHub and the delivered files must match. The overlay is not a full project.
+4. Provide the user with only changed/new runtime/build files needed to run
+   the app in an overlay ZIP with repository-relative paths and commit SHA.
+   Tests, documentation, instructions and logs stay on GitHub, not in the ZIP.
+   Verify overlay file identities against the development commit. A separate
+   GitHub delivery-only snapshot may generate the ZIP when local transfer is
+   blocked; never merge that tree into the development branch.
 5. State exactly which Windows build/runtime, visual or performance results are
    needed. The user updates their computer, runs those tests and reports results.
 6. Record those results, distinguish user validation from assistant-run tests,
@@ -53,8 +56,14 @@ old Phase 6F snapshots must not replace it blindly.
 
 ## OPT-2 implementation checkpoint
 
-- OPT-2.1a implements received-frame gating for Timeline seeks. See
-  OPT2_1A_SEEK_FRAME_READINESS.md for scope, tests, limits and Windows checks.
-- This patch is not yet user-accepted. OPT-1 acceptance remains unchanged.
+- OPT-2.1a has progressed through seek diagnostics and actual SpectrumDisplay
+  image-commit readiness at 716c46e. The user confirmed CPU fallback works
+  without persistent Loading, while Hybrid GPU still had the symptom.
+- Current candidate addresses native DXGI visibility and current-frame GPU
+  readback for paused Timeline preview. See OPT2_1A_GPU_STILL_PRESENTATION.md.
+- Start any continuation in a new conversation with CHAT_HANDOFF.md. Keep it
+  up to date with commits, Windows evidence, and next steps.
+- OPT-2.1a remains unaccepted pending Hybrid GPU runtime verification. OPT-1
+  acceptance remains unchanged.
 - Shared Spectrum timing/smoothing, per-clip state, Peak Hold and remaining
   visual consistency work are not completed by this seek-only patch.

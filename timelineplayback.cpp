@@ -56,6 +56,7 @@ bool TimelinePlayback::activate()
     // Set mode before pausing/changing player: source metadata slots must not
     // treat Timeline switches as imports or reset the project playhead.
     active_=true;running_=false;phase_=Phase::End;
+    window_->setTimelineStillPresentation(true);
     window_->enterTimelineEffects();
     window_->refreshTimelineEffectCache(effectPlan_);
     sourceMuted_=window_->audioOutput->isMuted();window_->audioOutput->setMuted(true);
@@ -99,6 +100,7 @@ void TimelinePlayback::leave(bool restoreSource)
     window_->timelineAudio->suspend();window_->audioOutput->setMuted(sourceMuted_);
     window_->timelineAudio->setTimeline(window_->timelineWidget->projectTimeline(),false);
     window_->setTimelinePreviewBlank(false,QString());
+    window_->setTimelineStillPresentation(false);
     const auto source=window_->player->source().toLocalFile();
     window_->videoInfoLabel->setText(source.isEmpty()?tr("No video loaded"):QFileInfo(source).fileName());
     const qint64 duration=qBound<qint64>(qint64(0),window_->player->duration(),qint64(2147483647));
@@ -130,6 +132,7 @@ void TimelinePlayback::refreshPlan()
 void TimelinePlayback::seek(qint64 position)
 {
     if(!activate())return;
+    window_->setTimelineStillPresentation(true);
     running_=false;window_->player->pause();window_->timelineAudio->suspend();
     if(refreshQueued_){refreshQueued_=false;refreshPlan();}
     // Scrubbing coalesces rapid mouse moves and always pauses. Exact target
@@ -169,6 +172,7 @@ void TimelinePlayback::toggle()
 
 void TimelinePlayback::pause()
 {
+    window_->setTimelineStillPresentation(true);
     running_=false;window_->player->pause();seekPriming_=false;
     if(phase_==Phase::Waiting && seekIssued_)issuedSeekClock_.restart();
     gapStart_=position_;traceSeek("pause-request");updateUi();
@@ -185,6 +189,7 @@ qint64 TimelinePlayback::sourcePosition() const
 void TimelinePlayback::beginAt(qint64 position)
 {
     if(!active_)return;
+    window_->setTimelineStillPresentation(true);
     stopSeekFrameWatch();
     window_->timelineAudio->suspend();spectrumClock_.invalidate();
     position_=qBound<qint64>(qint64(0),position,qint64(plan_.end));
@@ -333,6 +338,10 @@ void TimelinePlayback::tick()
 void TimelinePlayback::updateUi()
 {
     if(!active_)return;
+    // Use Timeline transport intent rather than QMediaPlayer's temporary
+    // priming state or StalledMedia transitions to select presentation.
+    window_->setTimelineStillPresentation(!running_ || seekTimer_.isActive() ||
+        (phase_!=Phase::Media && phase_!=Phase::Gap));
     const auto *segment=plan_.at(position_);
     const auto it=segment?videoAnimations_.find(segment->clipId):videoAnimations_.end();
     const auto frame=it==videoAnimations_.end()?WfsAnimation::VideoFrame{}:

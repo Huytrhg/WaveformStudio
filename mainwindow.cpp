@@ -714,18 +714,37 @@ public:
         }
         if(changed || (scheduled && layers.size()>1))update();
     }
+    // Paused Timeline frames still use GPU composition for Bars/Particles,
+    // but are presented by Qt with a current-frame readback, not a native HWND.
+    void setTimelineStillPresentation(bool still)
+    {
+        if(timelineStillPresentation==still)return;
+        timelineStillPresentation=still;
+        gpuBackgroundDirty=true;
+        presentationTracePending=true;
+#ifdef Q_OS_WIN
+        if(still)hideNativePreviewSurfaces();
+#endif
+        update();
+        qInfo().noquote()<<"WFS-PREVIEW timeline-still="<<still;
+    }
     void setTimelineBlank(bool blank, const QString &reason, bool resetFrame)
     {
-        if(timelineBlank!=blank)gpuBackgroundDirty=true;
+        if(timelineBlank!=blank){
+            gpuBackgroundDirty=true;
+            presentationTracePending=true;
+        }
         timelineBlank=blank;timelineBlankReason=reason;
         if(blank && resetFrame){
             videoImage=QImage();cachedGpuBackground=QImage();gpuBackgroundDirty=true;
             committedFrameStartUs=committedFrameEndUs=-1;committedFrameRate=0;
             lastVideoPtsUs=lastPresentedVideoPtsUs=-1;frameClock.invalidate();
-#ifdef Q_OS_WIN
-            hideNativePreviewSurfaces();
-#endif
         }
+#ifdef Q_OS_WIN
+        // Hide the native child before the Qt backing-store paint starts,
+        // even for an unchanged source position with a retained QImage.
+        if(blank)hideNativePreviewSurfaces();
+#endif
         update();
     }
     ~SpectrumDisplay() override
@@ -816,6 +835,11 @@ public:
     {
         if (forceCpuFallback != enabled) resetPhase6fRenderStats();
         forceCpuFallback = enabled;
+#ifdef Q_OS_WIN
+        if(enabled && nativePreviewHwnd && IsWindowVisible(nativePreviewHwnd))
+            hideNativePreviewSurfaces();
+#endif
+        presentationTracePending=true;
         update();
     }
     QString diagnosticsText() const
@@ -1555,11 +1579,14 @@ protected:
         // than the Qt-owned widget surface. Qt paints the fallback path; the
         // compact native HUD is a separate child above the swap-chain surface.
 
-        QPainter p(this);
 #ifdef Q_OS_WIN
-        if (nativePreviewHwnd && visualMode != 0 && visualMode != 4)
+        const bool nativeVisibleAtPaintStart =
+            nativePreviewHwnd && IsWindowVisible(nativePreviewHwnd);
+        if (nativePreviewHwnd && (timelineStillPresentation || forceCpuFallback ||
+                (visualMode != 0 && visualMode != 4)))
             hideNativePreviewSurfaces();
 #endif
+        QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
         p.setCompositionMode(QPainter::CompositionMode_SourceOver);
         p.fillRect(rect(), QColor("#101114"));
@@ -1598,6 +1625,7 @@ protected:
                 p.setPen(QColor(235,238,242,210));
                 p.drawText(rect().adjusted(10,10,-10,-10),Qt::AlignCenter|Qt::TextWordWrap,message);
             }
+            if(!timelineBlank)tracePreviewPresentation("qt-special-spectrum");
             recordPhase6fTiming(paintTimer.nsecsElapsed(),paintLastMs,paintAverageMs,paintMaxMs,paintSamples);
             return;
         }
@@ -1624,6 +1652,7 @@ protected:
                            Qt::AlignVCenter | Qt::AlignLeft, idleHudText);
             }
             p.restore();
+            if(!timelineBlank)tracePreviewPresentation("qt-video-only");
             recordPhase6fTiming(paintTimer.nsecsElapsed(),
                 paintLastMs, paintAverageMs, paintMaxMs, paintSamples);
             return;
@@ -1826,11 +1855,18 @@ protected:
             recordPhase6fTiming(scenePrepTimer.nsecsElapsed(),
                 scenePrepLastMs, scenePrepAverageMs, scenePrepMaxMs, scenePrepSamples);
             QImage gpuComposite;
+            bool nativeConfigured=false;
 #ifdef Q_OS_WIN
-            if (nativePreviewHwnd && !forceCpuFallback)
-                GpuRenderer::instance().configureNativePresentation(nativePreviewHwnd, width(), height());
+            if (!forceCpuFallback && !timelineStillPresentation && nativePreviewHwnd) {
+                nativeConfigured=GpuRenderer::instance().configureNativePresentation(
+                    nativePreviewHwnd, width(), height());
+                // Present must target a visible child. Do not advertise a
+                // hidden/occluded first swap-chain frame as presented.
+                if(nativeConfigured && !IsWindowVisible(nativePreviewHwnd))
+                    ShowWindow(nativePreviewHwnd, SW_SHOWNA);
+            }
 #endif
-            if (forceCpuFallback) GpuRenderer::instance().disableNativePresentation();
+            if (!nativeConfigured) GpuRenderer::instance().disableNativePresentation();
             const EffectOverlaySettings overlaySettings = currentEffectOverlaySettings();
             const qreal effectTime = effectClock.isValid() ? effectClock.elapsed() / 1000.0 : 0.0;
             GpuGlowParams gpuGlow;
@@ -1881,20 +1917,28 @@ protected:
             gpuRenderCallTimer.start();
             const bool gpuRendered = !forceCpuFallback && GpuRenderer::instance().renderColoredRects(
                 width(), height(), gpuRects, gpuColors, &gpuComposite, &cachedGpuBackground,
-                &gpuTopColors, gpuGlowPtr);
+                &gpuTopColors, gpuGlowPtr, timelineStillPresentation);
             recordPhase6fTiming(gpuRenderCallTimer.nsecsElapsed(),
                 gpuRenderCallLastMs, gpuRenderCallAverageMs,
                 gpuRenderCallMaxMs, gpuRenderCallSamples);
 #ifdef Q_OS_WIN
-            const bool nativePresented = gpuRendered && GpuRenderer::instance().nativePresentationActive();
-            if (nativePreviewHwnd) {
-                ShowWindow(nativePreviewHwnd, nativePresented ? SW_SHOWNA : SW_HIDE);
-                if (!nativePresented) updateNativeHud(false, QString());
+            const bool nativePresented = nativeConfigured && gpuRendered &&
+                GpuRenderer::instance().nativePresentationActive();
+            if (nativePreviewHwnd && !nativePresented) {
+                // If the child covered the parent at paint entry, schedule
+                // another Qt paint for the newly exposed region. Do not loop
+                // when a hidden child is briefly shown for a failed Present.
+                hideNativePreviewSurfaces(nativeVisibleAtPaintStart);
             }
 #else
             const bool nativePresented = false;
 #endif
-            if (gpuRendered && !nativePresented) {
+            if (nativePresented) {
+                tracePreviewPresentation("native-dxgi");
+            } else if (gpuRendered) {
+                tracePreviewPresentation((timelineStillPresentation || nativeConfigured)
+                    ? "gpu-current-readback" : "gpu-async-readback",
+                    nativeConfigured ? GpuRenderer::instance().nativePresentationError() : QString());
                 p.setOpacity(1.0);
                 QElapsedTimer gpuCompositeBlitTimer;
                 gpuCompositeBlitTimer.start();
@@ -1902,7 +1946,10 @@ protected:
                 recordPhase6fTiming(gpuCompositeBlitTimer.nsecsElapsed(),
                     gpuCompositeBlitLastMs, gpuCompositeBlitAverageMs,
                     gpuCompositeBlitMaxMs, gpuCompositeBlitSamples);
-            } else if (!gpuRendered) {
+            } else {
+                tracePreviewPresentation(forceCpuFallback
+                    ? "cpu-selected" : "cpu-render-fallback",
+                    forceCpuFallback ? QString() : GpuRenderer::instance().lastRenderError());
                 // Keep the established CPU Glow path only when D3D11 cannot render it.
                 if (!forceCpuFallback) {
                     const EffectOverlaySettings fallbackGlowSettings = currentEffectOverlaySettings();
@@ -1921,6 +1968,7 @@ protected:
                     qtSpectrumLastMs, qtSpectrumAverageMs, qtSpectrumMaxMs, qtSpectrumSamples);
             }
         } else {
+            tracePreviewPresentation("qt-spectrum");
             // B2: Lines, Circular and Filled share one offscreen-capable renderer.
             p.setOpacity(1.0);
             QElapsedTimer qtSpectrumTimer;
@@ -2226,19 +2274,39 @@ private:
         }
     }
 
-    void hideNativePreviewSurfaces()
+    void hideNativePreviewSurfaces(bool repaintExposed=true)
     {
         if (nativeHudHwnd && nativeHudVisible) ShowWindow(nativeHudHwnd, SW_HIDE);
         nativeHudVisible = false;
         if (nativePreviewHwnd) {
+            const bool wasVisible=IsWindowVisible(nativePreviewHwnd);
+            // Clear WS_VISIBLE even if the top-level window is currently
+            // hidden/minimized; otherwise the old child may reappear on restore.
             ShowWindow(nativePreviewHwnd, SW_HIDE);
             GpuRenderer::instance().disableNativePresentation();
+            if(wasVisible && repaintExposed)update();
         }
     }
     NativeGpuPresenter nativeGpuPresenter;
     bool nativeGpuAttempted = false;
     bool nativeGpuReady = false;
 #endif
+    void tracePreviewPresentation(const char *path,const QString &detail=QString())
+    {
+        const QLatin1String name(path);
+        if(!presentationTracePending && lastPresentationPath==name &&
+           lastPresentationDetail==detail)return;
+        presentationTracePending=false;
+        lastPresentationPath=name;
+        lastPresentationDetail=detail;
+        qInfo().noquote()<<"WFS-PREVIEW presentation="<<name
+            <<"still="<<timelineStillPresentation
+            <<"imagePtsUs="<<committedFrameStartUs
+            <<"detail="<<detail;
+    }
+    bool timelineStillPresentation=false;
+    bool presentationTracePending=true;
+    QString lastPresentationPath,lastPresentationDetail;
     bool timelineBlank=false;
     WfsAnimation::VideoFrame timelineVideoFrame;
     bool scheduledEffects=false,timelineSpectrumVisible=false;
@@ -5214,6 +5282,10 @@ bool MainWindow::adoptCachedTimelineFrame(qint64 targetMs)
 bool MainWindow::committedTimelineFrameMetadata(qint64 &startUs,qint64 &endUs,double &rate) const
 {
     return spectrumOverlay && spectrumOverlay->committedFrameMetadata(startUs,endUs,rate);
+}
+void MainWindow::setTimelineStillPresentation(bool still)
+{
+    spectrumOverlay->setTimelineStillPresentation(still);
 }
 void MainWindow::setTimelinePreviewBlank(bool blank,const QString &reason,bool resetFrame)
 {
