@@ -17,7 +17,6 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QProcess>
-#include <QPushButton>
 #include <QScopedValueRollback>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -35,14 +34,12 @@ ProjectController::ProjectController(MainWindow *window) : QObject(window), wind
 {
     setObjectName(QStringLiteral("projectController"));
     media_ = window_->findChild<QListWidget *>(QStringLiteral("projectMediaList"));
-    QMenu *file = nullptr; QPushButton *saveButton = nullptr;
+    QMenu *file = nullptr;
     for (QAction *a : window_->menuBar()->actions())
         if (a->menu() && menuText(a->text()) == QStringLiteral("File")) file = a->menu();
-    for (QPushButton *b : window_->findChildren<QPushButton *>())
-        if (b->text() == QStringLiteral("Save Project")) { if (saveButton) return; saveButton = b; }
     if (file) for (QAction *a : file->actions())
         if (menuText(a->text()) == QStringLiteral("New Project")) originalNew_ = a;
-    if (!file || !originalNew_ || !saveButton || !media_ || !window_->timelineWidget) {
+    if (!file || !originalNew_ || !media_ || !window_->timelineWidget) {
         qWarning() << "Project Save/Load integration unavailable: expected UI controls not found."; return;
     }
     // Replace only the known metadata slot; preserve all video, audio and rendering connections.
@@ -103,10 +100,7 @@ ProjectController::ProjectController(MainWindow *window) : QObject(window), wind
     QAction *before = file->actions().size() > 1 ? file->actions().at(1) : nullptr;
     file->insertAction(before, open); file->insertAction(before, save); file->insertAction(before, saveAs);
     file->insertSeparator(before);
-    // Remove just the placeholder Save Project handler, not unrelated control connections.
-    QObject::disconnect(saveButton, nullptr, window_, nullptr);
-    saveButton->setToolTip(tr("Save Media, Timeline and Effects to .wfsproject."));
-    connect(saveButton, &QPushButton::clicked, this, [this] { saveProject(); });
+    save->setToolTip(tr("Save Media, Timeline and Effects to .wfsproject."));
     connect(save, &QAction::triggered, this, [this] { saveProject(); });
     connect(saveAs, &QAction::triggered, this, [this] { saveProject(true); });
     connect(open, &QAction::triggered, this, [this] { openProject(); });

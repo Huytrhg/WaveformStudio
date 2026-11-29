@@ -146,6 +146,7 @@ bool registerWaveformNativeHudClass()
 
 #include <QAudioOutput>
 #include <QKeyEvent>
+#include <QKeySequence>
 #include <QAbstractSpinBox>
 #include <QTextEdit>
 #include <QVideoSink>
@@ -2577,11 +2578,9 @@ MainWindow::MainWindow(QWidget *parent)
     QAction *newAction =
         fileMenu->addAction("New Project");
 
-    QAction *openAction =
-        fileMenu->addAction("Import Video...");
-
-    QAction *importAudioAction =
-        fileMenu->addAction("Import Audio...");
+    QAction *importAction = fileMenu->addAction("Import...");
+    importAction->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_I));
+    connect(importAction,&QAction::triggered,this,&MainWindow::importMedia);
 
     fileMenu->addSeparator();
 
@@ -2647,21 +2646,6 @@ MainWindow::MainWindow(QWidget *parent)
 
     toolbarLayout->addWidget(appLogo);
     toolbarLayout->addWidget(appName);
-    toolbarLayout->addSpacing(16);
-
-    QPushButton *importVideoButton =
-        new QPushButton("Import Video");
-
-    QPushButton *importAudioButton =
-        new QPushButton("Import Audio");
-
-    QPushButton *saveProjectButton =
-        new QPushButton("Save Project");
-
-    toolbarLayout->addWidget(importVideoButton);
-    toolbarLayout->addWidget(importAudioButton);
-    toolbarLayout->addWidget(saveProjectButton);
-
     toolbarLayout->addStretch();
 
     QLabel *resolutionLabel =
@@ -2746,11 +2730,9 @@ MainWindow::MainWindow(QWidget *parent)
     projectMediaList->setSelectionMode(QAbstractItemView::SingleSelection);
     projectMediaList->addItem("No media imported yet");
     projectMediaList->item(0)->setFlags(Qt::NoItemFlags);
-    projectMediaList->setToolTip("Drag imported media onto the matching Timeline track.");
+    projectMediaList->setToolTip("File > Import (Ctrl+I), then drag media onto the matching Timeline track.");
     projectLayout->addWidget(projectMediaList, 1);
 
-    QPushButton *projectImportVideoButton = new QPushButton("+ Import Video", projectPage);
-    projectLayout->addWidget(projectImportVideoButton);
     QHBoxLayout *mediaActionsLayout = new QHBoxLayout;
     QPushButton *removeProjectMediaButton = new QPushButton("Remove", projectPage);
     removeProjectMediaButton->setEnabled(false);
@@ -2796,8 +2778,6 @@ MainWindow::MainWindow(QWidget *parent)
     effectsLayout->addWidget(libraryTabs, 1);
     workspaceSplitter->addWidget(effectsPanel);
 
-    connect(projectImportVideoButton, &QPushButton::clicked,
-            this, &MainWindow::openVideo);
     connect(removeProjectMediaButton, &QPushButton::clicked, this,
             [this, projectMediaList, updateMediaActionState]() {
         QListWidgetItem *item = projectMediaList->currentItem();
@@ -2911,9 +2891,6 @@ MainWindow::MainWindow(QWidget *parent)
     QHBoxLayout *playbackLayout =
         new QHBoxLayout;
 
-    QPushButton *openPreviewButton =
-        new QPushButton("Open Video");
-
     QPushButton *startButton =
         new QPushButton("|◀");
 
@@ -2935,7 +2912,6 @@ MainWindow::MainWindow(QWidget *parent)
         "color:#8AB4F8;"
         );
 
-    playbackLayout->addWidget(openPreviewButton);
     playbackLayout->addWidget(startButton);
     playbackLayout->addWidget(previousButton);
     playbackLayout->addWidget(playButton);
@@ -3732,7 +3708,7 @@ MainWindow::MainWindow(QWidget *parent)
     timelineLayout->setContentsMargins(10,8,10,10);
     QHBoxLayout *timelineHeader=new QHBoxLayout;
     QLabel *timelineTitle=new QLabel("TIMELINE");timelineTitle->setObjectName("sectionTitle");
-    QPushButton *addTrackButton=new QPushButton("+ Add Track"),*addClipButton=new QPushButton("+ Add Clip");
+    QPushButton *addTrackButton=new QPushButton("+ Add Track");
     QPushButton *undoTimelineButton=new QPushButton("Undo"),*redoTimelineButton=new QPushButton("Redo");
     QPushButton *timelinePreviewButton=new QPushButton("Timeline Preview");timelinePreviewButton->setCheckable(true);
     timelinePreviewButton->setToolTip("Switch between Timeline playback and the original single-source Preview.");
@@ -3740,7 +3716,7 @@ MainWindow::MainWindow(QWidget *parent)
     snapTimelineButton->setToolTip("Snap clip edges to the Playhead or other clip edges; hold Shift to bypass.");
     QPushButton *zoomOutButton=new QPushButton("−"),*zoomInButton=new QPushButton("+");
     timelineHeader->addWidget(timelineTitle);timelineHeader->addStretch();
-    timelineHeader->addWidget(undoTimelineButton);timelineHeader->addWidget(redoTimelineButton);timelineHeader->addWidget(addClipButton);timelineHeader->addWidget(addTrackButton);
+    timelineHeader->addWidget(undoTimelineButton);timelineHeader->addWidget(redoTimelineButton);timelineHeader->addWidget(addTrackButton);
     timelineHeader->addWidget(timelinePreviewButton);timelineHeader->addWidget(snapTimelineButton);timelineHeader->addWidget(zoomOutButton);timelineHeader->addWidget(zoomInButton);
     timelineLayout->addLayout(timelineHeader);
     timelineWidget=new TimelineWidget;timelineScrollArea=new QScrollArea;
@@ -3758,11 +3734,6 @@ MainWindow::MainWindow(QWidget *parent)
     }
     addTrackButton->setMenu(addTrackMenu);
     connect(snapTimelineButton,&QPushButton::toggled,timelineWidget,&TimelineWidget::setSnappingEnabled);
-    addClipButton->setText("Import Media");
-    auto *importMediaMenu=new QMenu(addClipButton);
-    connect(importMediaMenu->addAction("Import Video"),&QAction::triggered,this,&MainWindow::openVideo);
-    connect(importMediaMenu->addAction("Import Audio"),&QAction::triggered,this,&MainWindow::importAudio);
-    addClipButton->setMenu(importMediaMenu);
     connect(timelineWidget,&TimelineWidget::selectedClipChanged,this,[this]{
         if(refreshSelectedEffectProperties)refreshSelectedEffectProperties(false);
     });
@@ -3833,27 +3804,6 @@ MainWindow::MainWindow(QWidget *parent)
 
     // CONNECT VIDEO CONTROLS
     // =========================================================
-
-    connect(
-        importVideoButton,
-        &QPushButton::clicked,
-        this,
-        &MainWindow::openVideo
-        );
-
-    connect(
-        openPreviewButton,
-        &QPushButton::clicked,
-        this,
-        &MainWindow::openVideo
-        );
-
-    connect(
-        openAction,
-        &QAction::triggered,
-        this,
-        &MainWindow::openVideo
-        );
 
     playButton->setToolTip("Play / Pause (Space)");
     connect(
@@ -4020,15 +3970,6 @@ MainWindow::MainWindow(QWidget *parent)
         &QAction::triggered,
         this,
         &QWidget::close
-        );
-
-    connect(importAudioButton,&QPushButton::clicked,this,&MainWindow::importAudio);
-
-    connect(
-        importAudioAction,
-        &QAction::triggered,
-        importAudioButton,
-        &QPushButton::click
         );
 
     connect(
@@ -4936,20 +4877,6 @@ MainWindow::MainWindow(QWidget *parent)
         }
         );
 
-    connect(
-        saveProjectButton,
-        &QPushButton::clicked,
-        this,
-        [this]() {
-            QMessageBox::information(
-                this,
-                "Save Project",
-                "Project saving will be implemented "
-                "in a later step."
-                );
-        }
-        );
-
     connect(timelineWidget,&TimelineWidget::effectClipAdded,this,[this](qint64 start){
         timelinePlayback->seek(start); // Show the newly dropped effect at its start, paused.
         statusBar()->showMessage("Effect added. Select its Timeline clip to edit Properties.",4000);
@@ -5038,21 +4965,25 @@ MainWindow::~MainWindow()
 // OPEN VIDEO
 // =============================================================
 
-void MainWindow::openVideo()
+void MainWindow::importMedia()
 {
-    const QString fileName = QFileDialog::getOpenFileName(
-        this,
-        "Import Video",
-        QDir::homePath(),
-        "Video Files (*.mp4 *.m4v *.mov *.mkv *.avi *.wmv);;"
-        "All Files (*.*)"
-        );
-
-    if (fileName.isEmpty()) {
+    if(!pendingTimelineVideoPath.isEmpty()){
+        statusBar()->showMessage("Wait for media inspection to finish.",5000);return;
+    }
+    if(timelineAudio->importPending()){
+        if(QMessageBox::question(this,"Import","Cancel the current pending audio import?")==QMessageBox::Yes)
+            timelineAudio->cancelImport();
         return;
     }
-
-    probeVideo(fileName);
+    const QString path=QFileDialog::getOpenFileName(this,"Import",QDir::homePath(),
+        "Media Files (*.mp4 *.m4v *.mov *.mkv *.avi *.wmv *.webm *.mpg *.mpeg *.ts *.wav *.mp3 *.flac *.aac *.m4a *.ogg *.opus *.wma *.aiff *.aif);;"
+        "Video Files (*.mp4 *.m4v *.mov *.mkv *.avi *.wmv *.webm *.mpg *.mpeg *.ts);;"
+        "Audio Files (*.wav *.mp3 *.flac *.aac *.m4a *.ogg *.opus *.wma *.aiff *.aif);;All Files (*.*)");
+    if(path.isEmpty())return;
+    const QString suffix=QFileInfo(path).suffix().toLower();
+    static const QStringList audioExtensions={"wav","mp3","flac","aac","m4a","ogg","opus","wma","aiff","aif"};
+    if(audioExtensions.contains(suffix))importAudioFile(path);
+    else probeVideo(path,true);
 }
 
 // =============================================================
@@ -5067,7 +4998,7 @@ void MainWindow::cancelVideoProbe()
         probe->disconnect(this);probe->stop();probe->deleteLater();
     }
 }
-void MainWindow::probeVideo(const QString &path)
+void MainWindow::probeVideo(const QString &path,bool allowAudioOnly)
 {
     if(!pendingTimelineVideoPath.isEmpty()){
         statusBar()->showMessage("A video is being inspected. Please retry after metadata is ready.",5000);return;
@@ -5083,11 +5014,13 @@ void MainWindow::probeVideo(const QString &path)
     }
     pendingTimelineVideoPath=path;
     auto *probe=new QMediaPlayer(this);mediaProbe=probe;
-    const auto finish=[this,probe,path](bool success){
+    const auto finish=[this,probe,path,allowAudioOnly](bool success){
         if(mediaProbe!=probe)return;
-        const qint64 length=probe->duration();const bool hasAudio=probe->hasAudio();
-        success=success && probe->hasVideo() && length>0 && length<=WfsProject::MaxTime;
+        const qint64 length=probe->duration();const bool hasAudio=probe->hasAudio(),hasVideo=probe->hasVideo();
+        const bool audioOnly=success && allowAudioOnly && hasAudio && !hasVideo && length>0;
+        success=success && hasVideo && length>0 && length<=WfsProject::MaxTime;
         cancelVideoProbe();
+        if(audioOnly){importAudioFile(path);return;}
         if(!success){statusBar()->showMessage("Cannot read video metadata: "+QFileInfo(path).fileName(),7000);return;}
         auto *list=findChild<QListWidget *>("projectMediaList");if(!list)return;
         QListWidgetItem *item=nullptr;
@@ -5101,12 +5034,12 @@ void MainWindow::probeVideo(const QString &path)
         list->setCurrentItem(item);
         statusBar()->showMessage("Video ready. Drag it onto a Video track.",5000);
     };
-    const auto check=[this,probe,finish]{
+    const auto check=[this,probe,finish,allowAudioOnly]{
         if(mediaProbe!=probe)return;
         const auto status=probe->mediaStatus();
         if(status==QMediaPlayer::InvalidMedia){finish(false);return;}
         if((status==QMediaPlayer::LoadedMedia || status==QMediaPlayer::BufferedMedia) &&
-            probe->duration()>0 && probe->hasVideo())finish(true);
+            probe->duration()>0 && (probe->hasVideo() || (allowAudioOnly && probe->hasAudio())))finish(true);
     };
     connect(probe,&QMediaPlayer::mediaStatusChanged,this,[check]{check();},Qt::QueuedConnection);
     connect(probe,&QMediaPlayer::durationChanged,this,[check]{check();},Qt::QueuedConnection);
@@ -5118,16 +5051,11 @@ void MainWindow::probeVideo(const QString &path)
     probe->setSource(QUrl::fromLocalFile(path)); // No audio/video output, no play().
 }
 
-void MainWindow::importAudio()
+void MainWindow::importAudioFile(const QString &path)
 {
     if(timelineAudio->importPending()){
-        if(QMessageBox::question(this,"Import Audio","Cancel the current pending audio import?")==QMessageBox::Yes)
-            timelineAudio->cancelImport();
-        return;
+        statusBar()->showMessage("Wait for the current audio import to finish.",5000);return;
     }
-    const QString path=QFileDialog::getOpenFileName(this,"Import Audio",QDir::homePath(),
-        "Audio Files (*.wav *.mp3 *.flac *.aac *.m4a *.ogg *.opus *.wma *.aiff);;All Files (*.*)");
-    if(path.isEmpty())return;
     statusBar()->showMessage("Decoding audio with FFmpeg: "+QFileInfo(path).fileName());
     timelineAudio->importFile(path);
 }
@@ -5139,7 +5067,7 @@ void MainWindow::togglePlayback()
         if(WfsVideoPlan::build(timelineWidget->projectTimeline()).end>0){
             timelinePlayback->enter();if(timelinePlayback->active())timelinePlayback->toggle();return;
         }
-        openVideo();
+        statusBar()->showMessage("Use File > Import (Ctrl+I), then drag media to the Timeline.",5000);
         return;
     }
 

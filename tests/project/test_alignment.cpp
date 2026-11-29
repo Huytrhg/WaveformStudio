@@ -17,5 +17,20 @@ int main(){
         check(matches(i,i+100,0,1,0,{{1,2,i,i+100}})==std::vector<Time>({i,i+100}),"exact both");
         check(matches(i,i+100,0,1,0,{{1,2,i+1,i+101}}).empty(),"one ms apart");
     }
+    for(double scale:{12.0,38.4,48.0,60.0,75.0,96.0,240.0}){
+        for(Time start=1000;start<2000;++start){
+            const Time end=start+1234;
+            check(pixel(start,scale,116)+clipWidth(start,end,scale,116)==pixel(end,scale,116),"painted endpoint at zoom");
+            const auto exact=guides(start,end,0,1,0,{{1,2,start,end}},scale,116);
+            check(exact.size()==2 && exact[0].exact && exact[1].exact,"both exact guides");
+            const auto visual=guides(start,end,0,1,0,{{1,2,start+1,end-1}},scale,116);
+            const auto expected=int(pixel(start,scale,116)==pixel(start+1,scale,116))+
+                int(pixel(end,scale,116)==pixel(end-1,scale,116));
+            check(int(visual.size())==expected,"visual coincidence at zoom");
+            for(const auto &g:visual)check(!g.exact,"visual is not exact");
+        }
+    }
+    const auto laterExact=guides(1000,2000,0,1,2,{{1,2,1000,2000},{2,3,1001,1999},{3,4,1000,2000}},48,116);
+    check(laterExact.size()==2 && laterExact[0].exact && laterExact[1].exact,"exact overrides visual");
     std::cout<<checks<<" alignment checks passed\n";
 }

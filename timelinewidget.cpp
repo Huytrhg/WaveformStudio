@@ -946,7 +946,7 @@ int TimelineWidget::clipAt(int x, int y) const
     for (int i = int(tracks[track].clips.size()) - 1; i >= 0; --i) {
         const Clip &clip = tracks[track].clips[i];
         const int left = qRound(timeToX(clip.start));
-        const int width = qMax(8, qRound(clip.duration / 1000.0 * scale));
+        const int width = WfsAlignment::clipWidth(clip.start,clip.start+clip.duration,scale,labelW);
         if (x >= left && x < left + width) return i;
     }
     return -1;
@@ -978,7 +978,7 @@ void TimelineWidget::paintEvent(QPaintEvent *event)
     auto drawClip = [&](const Clip &clip, int track, bool selected, qreal opacity, bool ghost) {
         const int y = rulerH + track * rowH;
         const QRect box(qRound(timeToX(clip.start)), y + 5,
-                        qMax(8, qRound(clip.duration / 1000.0 * scale)), rowH - 10);
+                        WfsAlignment::clipWidth(clip.start,clip.start+clip.duration,scale,labelW), rowH - 10);
         if(!event->region().intersects(box.adjusted(-2,-2,2,2)))return;
         painter.save(); painter.setOpacity(opacity);
         painter.setPen(QPen(ghost && !dragValid ? QColor("#FF5D67") :
@@ -1076,6 +1076,10 @@ void TimelineWidget::paintEvent(QPaintEvent *event)
     if(editing && dragOriginal.linkedId){int t=-1,i=-1;if(locateClip(dragOriginal.linkedId,t,i)){
         Clip ghost=tracks[t].clips[i];ghost.start=dragPreview.start;ghost.duration=dragPreview.duration;ghost.sourceIn=dragPreview.sourceIn;
         drawClip(ghost,t,true,0.72,true);}}
+    const int x = qRound(timeToX(playhead));
+    painter.setPen(QPen(QColor("#FF5D67"),2)); painter.drawLine(x,0,x,height());
+    painter.setBrush(QColor("#FF5D67"));
+    painter.drawPolygon(QPolygon({QPoint(x-6,0),QPoint(x+6,0),QPoint(x,9)}));
     if(editing && dragValid){
         if(snapGuide>=0){
             const int guide=qRound(timeToX(snapGuide));
@@ -1083,17 +1087,15 @@ void TimelineWidget::paintEvent(QPaintEvent *event)
             painter.drawLine(guide,0,guide,height());
         }
         // Draw both aligned edges, with a distinct Premiere-style vertical guide.
-        painter.setPen(QPen(QColor("#8AB4F8"),1,Qt::SolidLine));
-        for(const auto time:alignmentGuides){
-            const int guide=qRound(timeToX(time));
+        for(const auto &alignment:alignmentGuides){
+            const int guide=WfsAlignment::pixel(alignment.time,scale,labelW);
+            painter.setPen(QPen(QColor("#8AB4F8"),alignment.exact?2:1,
+                alignment.exact?Qt::SolidLine:Qt::DashLine));
             painter.drawLine(guide,rulerH,guide,height());
+            painter.setPen(QPen(QColor("#8AB4F8"),1));
             painter.drawLine(guide-4,rulerH,guide+4,rulerH);
         }
     }
-    const int x = qRound(timeToX(playhead));
-    painter.setPen(QPen(QColor("#FF5D67"),2)); painter.drawLine(x,0,x,height());
-    painter.setBrush(QColor("#FF5D67"));
-    painter.drawPolygon(QPolygon({QPoint(x-6,0),QPoint(x+6,0),QPoint(x,9)}));
 }
 
 void TimelineWidget::mousePressEvent(QMouseEvent *event)
@@ -1129,6 +1131,7 @@ void TimelineWidget::mousePressEvent(QMouseEvent *event)
         const qreal edge = qMin<qreal>(8, qMax<qreal>(1, (right-left)/3));
         mode = x-left < edge ? TrimStart : (right-x < edge ? TrimEnd : MoveClip);
         origin = event->position(); dragTargetTrack = selectedTrack; dragValid = true; dragError.clear();
+        updateAlignmentGuides();update();
         emit historyChanged(false,false);
     }
     event->accept();
@@ -1179,9 +1182,8 @@ void TimelineWidget::updateAlignmentGuides()
         for(const auto &clip:tracks[t].clips)
             edges.push_back({t,std::uint64_t(clip.id),WfsAlignment::Time(clip.start),WfsAlignment::Time(clip.start+clip.duration)});
     }
-    for(const auto time:WfsAlignment::matches(dragPreview.start,dragPreview.start+dragPreview.duration,
-        dragTargetTrack,dragOriginal.id,dragOriginal.linkedId,edges))
-        alignmentGuides.push_back(qint64(time));
+    alignmentGuides=WfsAlignment::guides(dragPreview.start,dragPreview.start+dragPreview.duration,
+        dragTargetTrack,dragOriginal.id,dragOriginal.linkedId,edges,scale,labelW);
 }
 
 // Snap a moving edge to the Playhead, zero, or another clip edge on any track.

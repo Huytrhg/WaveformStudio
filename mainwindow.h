@@ -49,7 +49,8 @@ private:
     TimelinePlayback *timelinePlayback = nullptr;
     TimelineAudio *timelineAudio = nullptr;
     bool timelineExportRunning=false;
-    void importAudio();
+    void importMedia();
+    void importAudioFile(const QString &path);
     void showTimelineSpectrum(const QVector<float> &bands);
     void applyTimelineVideoFrame(const WfsAnimation::VideoFrame &frame);
     void enterTimelineEffects();
@@ -92,9 +93,8 @@ private:
     bool isSeeking;
 
     QMediaPlayer *mediaProbe=nullptr;
-    void probeVideo(const QString &path);
+    void probeVideo(const QString &path,bool allowAudioOnly=false);
     void cancelVideoProbe();
-    void openVideo();
     void togglePlayback();
     void updatePosition(qint64 position);
     void updateDuration(qint64 duration);

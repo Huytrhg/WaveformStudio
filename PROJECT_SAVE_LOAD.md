@@ -460,3 +460,21 @@ keep its current viewport X, or center it if outside the viewport, clamped at
 the scrollbar limits. Zoom does not change project time or create an Undo
 entry. Shortcuts do not intercept editable fields, combo boxes, menus, modal
 dialogs or an active Timeline gesture. No renderer or export changes.
+
+## Compact workspace and alignment reliability
+
+File > Import (Ctrl+I) selects one audio or video file. Common audio extensions
+use the existing FFmpeg import; other files use the silent metadata probe (with
+an audio-only fallback when Qt recognizes an audio stream). All imports remain
+in Project Media until dragged. Removed the toolbar Import Video/Audio and Save
+Project, Preview Open Video, Timeline Import Media, and Project + Import Video
+buttons. Save/Load initialization now depends on File menu actions, not the old
+Save button; Ctrl+S and Save As remain available. Play on an empty project only
+shows a hint. No change to export, playback or PCM mixing.
+
+Alignment guides use independently rounded start/end pixels at every zoom.
+Exact matches are solid blue; same-pixel (not necessarily exact time) matches
+are dashed blue. Guides render above the Playhead, and are evaluated independently
+for both ends. Snap retains its existing opt-in 8-pixel threshold and placement
+validation. Visual coincidence alone never edits timing. Clips narrower than one
+pixel remain one pixel wide, so subpixel clips are best edited zoomed in.

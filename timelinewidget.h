@@ -9,6 +9,7 @@
 #include <QHash>
 #include <QJsonObject>
 #include "projectrules.h"
+#include "timelinealignment.h"
 
 class QMouseEvent;
 class QKeyEvent;
@@ -197,7 +198,7 @@ private:
     QHash<QString,QVector<float>> waveforms;
     bool snapEnabled = false; // Opt-in; exact numeric edits never snap.
     qint64 snapGuide = -1;
-    std::vector<qint64> alignmentGuides;
+    std::vector<WfsAlignment::Guide> alignmentGuides;
     Clip clipboardClip,clipboardPartner;
     QString clipboardKind;
     bool clipboardValid = false;
