@@ -8,6 +8,7 @@
 #include "nativegpupresenter.h"
 #include "timelinewidget.h"
 #include "timelineplayback.h"
+#include "timelinepreviewseek.h"
 #include "timelineaudio.h"
 #include "timelineexport.h"
 #include <QScopedValueRollback>
@@ -571,6 +572,11 @@ public:
                     }
                     ++videoFramesAccepted;
                     videoImage = std::move(image);
+                    // Record precisely the image that the Preview widget owns,
+                    // rather than the frame last seen by QVideoSink.
+                    committedFrameStartUs=framePtsUs;
+                    committedFrameEndUs=frame.endTime();
+                    committedFrameRate=frame.streamFrameRate();
                     gpuBackgroundDirty = true;
                     ++previewVideoUpdateRequests;
                     if (videoProfilingClock.isValid()) {
@@ -580,6 +586,9 @@ public:
                         lastPendingVideoUpdateNs = requestNs;
                     }
                     update();
+                    if(imageCommittedCallback)
+                        imageCommittedCallback(committedFrameStartUs,
+                            committedFrameEndUs,committedFrameRate);
                     finishCallbackProcessing(1);
                 });
         // Phase 4D.1: animate between 20 Hz FFT samples at ~30 Hz.
@@ -646,6 +655,48 @@ public:
     }
 
     QVideoSink *getVideoSink() const { return videoSink; }
+    void setImageCommittedCallback(std::function<void(qint64,qint64,double)> cb)
+    {
+        imageCommittedCallback=std::move(cb);
+    }
+    bool committedFrameMetadata(qint64 &startUs,qint64 &endUs,double &rate) const
+    {
+        if(videoImage.isNull())return false;
+        startUs=committedFrameStartUs;
+        endUs=committedFrameEndUs;
+        rate=committedFrameRate;
+        return true;
+    }
+    bool adoptCachedSinkFrameAt(qint64 targetMs)
+    {
+        if(!videoImage.isNull() || !videoSink)return false;
+        const auto frame=videoSink->videoFrame();
+        // Never adopt unknown-time or out-of-range frames from a previous
+        // decoding position. Only the caller can check the current source URL.
+        if(!frame.isValid() || frame.startTime()<0)return false;
+        if(!WfsPreviewSeek::frameCovers(targetMs,frame.startTime(),
+                frame.endTime(),frame.streamFrameRate()) &&
+           !WfsPreviewSeek::nextFrameNearSeek(targetMs,frame.startTime(),
+                frame.streamFrameRate()))return false;
+        QImage image=frame.toImage();
+        if(image.isNull())return false;
+        const QSize limit(960,540);
+        if(image.width()>limit.width() || image.height()>limit.height())
+            image=image.scaled(limit,Qt::KeepAspectRatio,Qt::FastTransformation);
+        videoImage=std::move(image);
+        committedFrameStartUs=frame.startTime();
+        committedFrameEndUs=frame.endTime();
+        committedFrameRate=frame.streamFrameRate();
+        lastVideoPtsUs=lastPresentedVideoPtsUs=frame.startTime();
+        frameClock.restart();gpuBackgroundDirty=true;
+        update();
+        qInfo().noquote()<<"WFS-PREVIEW adopted-cached-sink-image"
+            <<"targetMs="<<targetMs<<"imagePtsUs="<<committedFrameStartUs;
+        if(imageCommittedCallback)
+            imageCommittedCallback(committedFrameStartUs,committedFrameEndUs,
+                committedFrameRate);
+        return true;
+    }
     // A Timeline discontinuity must not display a cached frame from the
     // previous clip or leave the native swap-chain child covering a gap.
     void setTimelineVideoFrame(const WfsAnimation::VideoFrame &frame)
@@ -669,6 +720,7 @@ public:
         timelineBlank=blank;timelineBlankReason=reason;
         if(blank && resetFrame){
             videoImage=QImage();cachedGpuBackground=QImage();gpuBackgroundDirty=true;
+            committedFrameStartUs=committedFrameEndUs=-1;committedFrameRate=0;
             lastVideoPtsUs=lastPresentedVideoPtsUs=-1;frameClock.invalidate();
 #ifdef Q_OS_WIN
             hideNativePreviewSurfaces();
@@ -1511,6 +1563,15 @@ protected:
         p.setRenderHint(QPainter::Antialiasing, true);
         p.setCompositionMode(QPainter::CompositionMode_SourceOver);
         p.fillRect(rect(), QColor("#101114"));
+        const bool loadingPaint=timelineBlank && bands.isEmpty();
+        if(loadingPaint!=lastTimelinePaintBlank ||
+           (loadingPaint && (!timelinePaintTraceClock.isValid() || timelinePaintTraceClock.elapsed()>=1000))){
+            lastTimelinePaintBlank=loadingPaint;
+            timelinePaintTraceClock.restart();
+            qInfo().noquote()<<"WFS-PREVIEW paint loading="<<loadingPaint
+                <<"hasImage="<<!videoImage.isNull()
+                <<"imagePtsUs="<<committedFrameStartUs;
+        }
         if (timelineBlank && bands.isEmpty()) {
 #ifdef Q_OS_WIN
             hideNativePreviewSurfaces();
@@ -2183,6 +2244,11 @@ private:
     bool scheduledEffects=false,timelineSpectrumVisible=false;
     QVector<SpectrumRenderSettings> timelineSpectrumLayers;
     QString timelineBlankReason;
+    std::function<void(qint64,qint64,double)> imageCommittedCallback;
+    qint64 committedFrameStartUs=-1,committedFrameEndUs=-1;
+    double committedFrameRate=0;
+    QElapsedTimer timelinePaintTraceClock;
+    bool lastTimelinePaintBlank=false;
     QImage videoImage;
     QImage cachedGpuBackground;
     bool gpuBackgroundDirty = true;
@@ -2861,6 +2927,13 @@ MainWindow::MainWindow(QWidget *parent)
     stageLayout->addWidget(spectrumOverlay);
     stageContainer->setCanvas(videoStage);
     player->setVideoOutput(spectrumOverlay->getVideoSink());
+    // The image-ready handshake fires after SpectrumDisplay has stored a
+    // successfully converted frame and scheduled a paint. No duplicate
+    // QVideoFrame mapping or conversion in TimelinePlayback.
+    spectrumOverlay->setImageCommittedCallback([this](qint64 startUs,qint64 endUs,double rate){
+        if(timelinePlayback && timelinePlayback->active())
+            emit timelinePreviewImageCommitted(startUs,endUs,rate);
+    });
     previewLayout->addWidget(stageContainer, 1);
 
     // The separate 64-band monitor is unnecessary while the effect is already
@@ -5134,9 +5207,21 @@ void MainWindow::updatePlaybackState(
     }
 }
 
+bool MainWindow::adoptCachedTimelineFrame(qint64 targetMs)
+{
+    return spectrumOverlay && spectrumOverlay->adoptCachedSinkFrameAt(targetMs);
+}
+bool MainWindow::committedTimelineFrameMetadata(qint64 &startUs,qint64 &endUs,double &rate) const
+{
+    return spectrumOverlay && spectrumOverlay->committedFrameMetadata(startUs,endUs,rate);
+}
 void MainWindow::setTimelinePreviewBlank(bool blank,const QString &reason,bool resetFrame)
 {
     spectrumOverlay->setTimelineBlank(blank,reason,resetFrame);
+    qint64 pts=-1,end=-1;double rate=0;
+    const bool imageReady=committedTimelineFrameMetadata(pts,end,rate);
+    qInfo().noquote()<<"WFS-PREVIEW blank="<<blank<<"resetFrame="<<resetFrame
+        <<"imageCommitted="<<imageReady<<"imagePtsUs="<<pts;
 }
 void MainWindow::clearTimelineAudio()
 {

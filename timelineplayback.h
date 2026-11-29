@@ -51,7 +51,7 @@ private:
     QElapsedTimer issuedSeekClock_;
     bool seekPriming_=false;
     qint64 nextWaitTraceMs_=0,nextFrameTraceMs_=0;
-    qint64 imageConvertFailures_=0,imageCandidateChecks_=0;
+    qint64 imageCommittedEvents_=0,cachedCommittedFrames_=0;
     WfsVideoPlan::Plan plan_;
     WfsEffectPlan::Plan effectPlan_;
     std::map<std::uint64_t,WfsProject::Clip> videoAnimations_;

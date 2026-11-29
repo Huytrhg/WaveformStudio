@@ -42,6 +42,7 @@ protected:
 
 signals:
     void effectPropertiesChanged();
+    void timelinePreviewImageCommitted(qint64 startUs,qint64 endUs,double frameRate);
 
 private:
     friend class ProjectController;
@@ -67,6 +68,8 @@ private:
     QJsonObject editingEffectState;
     bool updatingEffectEditor=false;
     void setTimelinePreviewBlank(bool blank, const QString &reason, bool resetFrame = true);
+    bool adoptCachedTimelineFrame(qint64 targetMs);
+    bool committedTimelineFrameMetadata(qint64 &startUs,qint64 &endUs,double &rate) const;
     void clearTimelineAudio();
     void analyzeTimelineSource(const QString &path);
     std::function<QJsonObject()> captureEffectProperties;

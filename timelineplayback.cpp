@@ -205,7 +205,7 @@ void TimelinePlayback::beginAt(qint64 position)
     if(!QFileInfo(path).isFile()){beginGap(tr("Missing video source: %1").arg(QFileInfo(path).fileName()));return;}
     phase_=Phase::Waiting;seekIssued_=false;targetSource_=qint64(segment_.sourceAt(position_));
     issuedSeekClock_.invalidate();
-    imageConvertFailures_=0;imageCandidateChecks_=0;
+    imageCommittedEvents_=0;cachedCommittedFrames_=0;
     nextWaitTraceMs_=0;nextFrameTraceMs_=0;
     window_->showTimelineSpectrum(QVector<float>());
     waitClock_.restart();
@@ -301,7 +301,7 @@ void TimelinePlayback::tick()
             return;
         }
         if(seekPriming_ && !running_)player->pause();
-        traceSeek("sink-frame-image-ready");
+        traceSeek("committed-preview-image-ready");
         stopSeekFrameWatch();
         phase_=Phase::Media;
         window_->setTimelinePreviewBlank(false,QString());
@@ -371,56 +371,34 @@ void TimelinePlayback::stopSeekFrameWatch()
 void TimelinePlayback::startSeekFrameWatch(const QUrl &source,bool reuseExisting)
 {
     const auto token=seekGate_.begin(targetSource_);
-    auto *sink=window_->player->videoSink();
-    if(!sink){traceSeek("no-video-sink");return;}
-    seekFrameConnection_=connect(sink,&QVideoSink::videoFrameChanged,this,
-        [this,source,token](const QVideoFrame &frame){
+    // Only the actual SpectrumDisplay image-commit event can satisfy a seek.
+    // Raw QVideoSink callbacks may precede conversion, be throttled, or be
+    // rejected by the Preview widget.
+    seekFrameConnection_=connect(window_,&MainWindow::timelinePreviewImageCommitted,this,
+        [this,source,token](qint64 startUs,qint64 endUs,double rate){
             if(!active_ || phase_!=Phase::Waiting || seekTimer_.isActive() ||
-                window_->player->source()!=source)return;
-            // A valid QVideoFrame can still fail conversion in SpectrumDisplay.
-            // Only inspect candidate frames that could satisfy this seek, then
-            // demand a non-null QImage before releasing the Loading overlay.
-            // Do not map or convert unrelated frames while scrubbing.
-            const bool candidate=frame.isValid() &&
-                (frame.startTime()<0 ||
-                 WfsPreviewSeek::frameCovers(targetSource_,frame.startTime(),
-                    frame.endTime(),frame.streamFrameRate()) ||
-                 WfsPreviewSeek::nextFrameNearSeek(targetSource_,frame.startTime(),
-                    frame.streamFrameRate()));
-            bool imageReady=false;
-            if(candidate){
-                ++imageCandidateChecks_;
-                imageReady=!frame.toImage().isNull();
-                if(!imageReady){
-                    ++imageConvertFailures_;
-                    if(imageConvertFailures_<=3 || imageConvertFailures_%20==0)
-                        qWarning().noquote()<<"WFS-SEEK frame-image-conversion-failed"
-                            <<"targetMs="<<targetSource_
-                            <<"ptsUs="<<frame.startTime()
-                            <<"failures="<<imageConvertFailures_;
-                }
-            }
-            seekGate_.observe(token,imageReady,frame.startTime(),
-                              frame.endTime(),frame.streamFrameRate());
+               window_->player->source()!=source)return;
+            ++imageCommittedEvents_;
+            seekGate_.observe(token,true,startUs,endUs,rate);
             if(seekGate_.ready(window_->player->position())){
-                // This connection was registered after SpectrumDisplay's own
-                // frame conversion callback. Queue a final state check after
-                // the renderer had an opportunity to consume the frame.
                 QTimer::singleShot(0,this,[this]{
                     if(active_ && phase_==Phase::Waiting && !seekTimer_.isActive())tick();
                 });
             }
         });
     if(reuseExisting && window_->player->source()==source){
-        // Only valid when the player was already at the requested source time.
-        const auto frame=sink->videoFrame();
-        // Cached frame is usable only if it can be converted as well.
-        const bool imageReady=frame.isValid() && !frame.toImage().isNull();
-        if(frame.isValid() && !imageReady)
-            qWarning()<<"WFS-SEEK cached-frame-image-conversion-failed"
-                <<"targetMs="<<targetSource_;
-        seekGate_.observe(token,imageReady,frame.startTime(),
-                          frame.endTime(),frame.streamFrameRate());
+        // On first entering Timeline Preview, the sink may already hold a
+        // valid zero-frame while the rendering widget has no QImage yet.
+        // Safely adopt that frame into SpectrumDisplay before testing cache.
+        window_->adoptCachedTimelineFrame(targetSource_);
+        // No fresh callback is guaranteed if the player is already paused at
+        // the target. Only reuse a frame that SpectrumDisplay actually holds.
+        qint64 startUs=-1,endUs=-1;
+        double rate=0;
+        if(window_->committedTimelineFrameMetadata(startUs,endUs,rate)){
+            ++cachedCommittedFrames_;
+            seekGate_.observe(token,true,startUs,endUs,rate);
+        }
     }
 }
 
@@ -437,6 +415,6 @@ void TimelinePlayback::traceSeek(const char *event) const
         <<"seekable="<<p->isSeekable()<<"hasVideo="<<p->hasVideo()
         <<"seekIssued="<<seekIssued_<<"running="<<running_
         <<"waitMs="<<(waitClock_.isValid()?waitClock_.elapsed():-1)
-        <<"imageCandidates="<<imageCandidateChecks_
-        <<"imageFailures="<<imageConvertFailures_;
+        <<"imageCommits="<<imageCommittedEvents_
+        <<"cachedCommits="<<cachedCommittedFrames_;
 }
