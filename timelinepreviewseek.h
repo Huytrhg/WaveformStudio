@@ -30,6 +30,24 @@ inline bool frameCovers(std::int64_t targetMs, std::int64_t startUs,
     return target>=start-roundingUs && target<end+roundingUs;
 }
 
+// When seeking to an arbitrary millisecond, some Qt backends report the
+// *next* decoded frame rather than the frame covering the exact requested
+// instant. Accept only a fresh frame no more than one frame interval beyond
+// the request (bounded to 50 ms for unusually slow/unknown frame rates).
+// This is not a general-purpose seek tolerance and cannot accept an old scene
+// from seconds earlier.
+inline bool nextFrameNearSeek(std::int64_t targetMs, std::int64_t startUs,
+                              double frameRate)
+{
+    if(targetMs<0 || startUs<0)return false;
+    const long double target=static_cast<long double>(targetMs)*1000.0L;
+    const long double start=static_cast<long double>(startUs);
+    const long double interval=std::isfinite(frameRate) && frameRate>0.0 && frameRate<=1000.0
+        ? 1000000.0L/frameRate : 33333.34L;
+    const long double allowance=std::fmin(50000.0L,interval+2000.0L);
+    return start>target && start-target<=allowance;
+}
+
 // One generation per seek. Disconnecting a Qt connection does not necessarily
 // remove already queued calls, so an obsolete callback must not satisfy a
 // newer request. Callers also check the expected player source URL.
@@ -62,7 +80,13 @@ public:
         if(!active_ || !issued_ || !valid_ || playerPositionMs<0)return false;
         const auto distance=std::abs(static_cast<long double>(playerPositionMs)-targetMs_);
         if(distance>100.0L)return false;
-        if(startUs_>=0)return frameCovers(targetMs_,startUs_,endUs_,rate_);
+        if(startUs_>=0){
+            if(frameCovers(targetMs_,startUs_,endUs_,rate_))return true;
+            // Never grant this relaxation to a cached pre-seek frame. A paused
+            // seek that lands between frame timestamps may return the next
+            // frame first; the older gate would wait indefinitely in this case.
+            return afterIssue_ && nextFrameNearSeek(targetMs_,startUs_,rate_);
+        }
         // Some backends omit PTS. Do not stall all such sources indefinitely:
         // require a frame delivered after issuing the seek, or a valid cached
         // frame when no position change was needed. This is explicitly weaker

@@ -41,6 +41,12 @@ int main()
     expect(shouldPrimePausedSeek(false,false,250),"paused seek priming after grace");
     expect(!shouldPrimePausedSeek(true,false,300),"user Play never triggers paused prime");
     expect(!shouldPrimePausedSeek(false,true,300),"no repeated prime");
+    using WfsPreviewSeek::nextFrameNearSeek;
+    expect(nextFrameNearSeek(8000,8033333,30),"next 30fps frame accepted");
+    expect(!nextFrameNearSeek(8000,8100000,30),"far next frame refused");
+    expect(!nextFrameNearSeek(8000,7900000,30),"preceding stale frame refused");
+    expect(nextFrameNearSeek(2000,2016000,60),"next 60fps frame accepted only within cap");
+    expect(!nextFrameNearSeek(2000,2100000,30),"100ms stale mismatch refused");
     Gate gate;
     auto id=gate.begin(0);
     expect(!gate.ready(0),"position alone before issue cannot finish");
@@ -61,6 +67,8 @@ int main()
     expect(!gate.ready(8000),"queued old-generation frame ignored even with matching PTS");
     gate.observe(id,true,8000000,8033333,30);
     expect(gate.ready(8000),"current request accepted");
+    gate.observe(id,true,8033333,8066666,30);
+    expect(gate.ready(8000),"new frame directly after target may satisfy paused seek");
     gate.observe(id,true,1000000,1033333,30);
     expect(!gate.ready(8000),"later wrong frame revokes earlier candidate");
     expect(gate.lastFramePtsUs()==1000000,"diagnostic tracks last PTS");
@@ -74,6 +82,10 @@ int main()
     expect(gate.ready(5000),"valid unchanged-position cached frame needs no new callback");
     id=gate.begin(5000);gate.observe(id,true,0,33333,30);gate.issue(true);
     expect(!gate.ready(5000),"cached wrong PTS not rescued by equal player position");
+    id=gate.begin(8000);gate.observe(id,true,8033333,8066666,30);gate.issue(false);
+    expect(!gate.ready(8000),"pre-issue future frame cannot satisfy seek");
+    gate.observe(id,true,8033333,8066666,30);
+    expect(gate.ready(8000),"fresh near-future frame satisfies seek");
 
     id=gate.begin(2000);gate.observe(id,true,-1,-1,0);gate.issue(false);
     expect(!gate.ready(2000),"unknown PTS before a real seek cannot finish");
