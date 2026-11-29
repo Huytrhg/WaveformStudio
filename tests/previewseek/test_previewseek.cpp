@@ -35,6 +35,12 @@ int main()
     expect(!frameCovers(std::numeric_limits<std::int64_t>::max(),0,33333,30),"large target does not overflow");
     expect(!frameCovers(0,std::numeric_limits<std::int64_t>::max(),-1,30),"large PTS does not overflow");
 
+    using WfsPreviewSeek::shouldPrimePausedSeek;
+    expect(!shouldPrimePausedSeek(false,false,-1),"unissued seek not primed");
+    expect(!shouldPrimePausedSeek(false,false,249),"grace period");
+    expect(shouldPrimePausedSeek(false,false,250),"paused seek priming after grace");
+    expect(!shouldPrimePausedSeek(true,false,300),"user Play never triggers paused prime");
+    expect(!shouldPrimePausedSeek(false,true,300),"no repeated prime");
     Gate gate;
     auto id=gate.begin(0);
     expect(!gate.ready(0),"position alone before issue cannot finish");

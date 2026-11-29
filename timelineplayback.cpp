@@ -145,16 +145,21 @@ void TimelinePlayback::toggle()
     if(running_){pause();return;}
     if(plan_.end<=0)return;
     running_=true;
+    // A user-initiated Play supersedes temporary paused-seek priming.
+    seekPriming_=false;
     if(seekTimer_.isActive()){seekTimer_.stop();beginAt(position_);}
     else if(position_>=plan_.end || phase_==Phase::End)beginAt(0);
     else if(phase_==Phase::Gap){gapStart_=position_;gapClock_.restart();}
-    else if(phase_==Phase::Media)window_->player->play();
+    else if(phase_==Phase::Media || (phase_==Phase::Waiting && seekIssued_))
+        window_->player->play();
     updateUi();
 }
 
 void TimelinePlayback::pause()
 {
     running_=false;window_->player->pause();
+    seekPriming_=false;
+    if(phase_==Phase::Waiting && seekIssued_)seekIssueClock_.restart();
     gapStart_=position_;updateUi();
 }
 
@@ -234,6 +239,8 @@ void TimelinePlayback::advance()
 void TimelinePlayback::cancelFrameWait()
 {
     QObject::disconnect(seekFrameConnection_);seekFrameConnection_={};
+    if(seekPriming_ && !running_)window_->player->pause();
+    seekPriming_=false;seekIssueClock_.invalidate();
     seekFrameGate_.cancel();
 }
 
@@ -248,6 +255,12 @@ void TimelinePlayback::watchSeekFrames(const QUrl &source,bool allowCachedFrame)
                window_->player->source()!=source)return;
             seekFrameGate_.observe(token,frame.isValid(),frame.startTime(),
                                    frame.endTime(),frame.streamFrameRate());
+            // Process matching frames promptly. Waiting for the next 20-ms
+            // tick may allow playback to advance past the requested frame.
+            if(seekFrameGate_.ready(window_->player->position()))
+                QTimer::singleShot(0,this,[this]{
+                    if(active_ && phase_==Phase::Waiting && !seekTimer_.isActive())tick();
+                });
         });
     if(allowCachedFrame && window_->player->source()==source){
         const auto frame=sink->videoFrame();
@@ -284,10 +297,26 @@ void TimelinePlayback::tick()
             const bool unchanged=player->position()==targetSource_;
             // Arm before setPosition(): a backend can deliver a frame synchronously.
             seekFrameGate_.issue(unchanged);
+            seekIssueClock_.restart();
             if(!unchanged)player->setPosition(targetSource_);
         }
         // A position callback is not evidence that the requested frame arrived.
-        if(!seekFrameGate_.ready(player->position()))return;
+        if(!seekFrameGate_.ready(player->position())){
+            // Some Qt/FFmpeg backends update player position on a paused seek
+            // but do not decode/publish a new QVideoFrame until playback runs.
+            // Briefly prime the muted video player while keeping Timeline's
+            // running_ flag false, UI time fixed, and audio suspended. Never
+            // treat player position alone as a successful seek.
+            if(WfsPreviewSeek::shouldPrimePausedSeek(running_,seekPriming_,
+                    seekIssueClock_.isValid()?seekIssueClock_.elapsed():-1)){
+                seekPriming_=true;
+                player->play();
+            }else if(running_ && player->playbackState()!=QMediaPlayer::PlayingState){
+                player->play();
+            }
+            return;
+        }
+        if(seekPriming_ && !running_)player->pause();
         if(seekFrameGate_.timestampFallback())
             qWarning()<<"Timeline Preview: seek frame has no PTS; using frame-receipt fallback.";
         cancelFrameWait();phase_=Phase::Media;

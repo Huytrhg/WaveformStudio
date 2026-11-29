@@ -5,6 +5,14 @@
 #include <cstdint>
 
 namespace WfsPreviewSeek {
+// After a short paused-seek grace period, request actual frame production.
+// QMediaPlayer remains owned by the Timeline transport: this policy must not
+// bypass the frame timestamp gate or change the Timeline running state.
+inline bool shouldPrimePausedSeek(bool running, bool alreadyPriming, int elapsedMs)
+{
+    return !running && !alreadyPriming && elapsedMs>=250;
+}
+
 // QMediaPlayer positions are milliseconds; QVideoFrame PTS/end times are
 // microseconds. Inspect metadata only: never map, copy or retain frame pixels.
 inline bool frameCovers(std::int64_t targetMs, std::int64_t startUs,
