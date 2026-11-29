@@ -26,7 +26,7 @@ WfsProject::Timeline TimelineWidget::projectTimeline() const
             c.color = projectText(clip.color.name(QColor::HexArgb));
             c.timing = {clip.start, clip.duration, clip.sourceIn, clip.sourceDuration};
             c.fadeIn=clip.fadeIn;c.fadeOut=clip.fadeOut;c.audioDetached=clip.audioDetached;
-            c.effectType=projectText(clip.effectType);
+            c.effectType=projectText(clip.effectType);c.animation=clip.animation;
             if(!clip.effectType.isEmpty())c.effectJson=QJsonDocument(clip.effectProperties).toJson(QJsonDocument::Compact).toStdString();
             t.clips.push_back(std::move(c));
         }
@@ -64,7 +64,10 @@ bool TimelineWidget::restoreProjectTimeline(const WfsProject::Timeline &saved, Q
             clip.sourceIn = c.timing.sourceIn; clip.sourceDuration = c.timing.sourceDuration;
             clip.color = QColor(qtText(c.color));
             clip.fadeIn=c.fadeIn;clip.fadeOut=c.fadeOut;clip.audioDetached=c.audioDetached;
-            clip.effectType=qtText(c.effectType);
+            clip.effectType=qtText(c.effectType);clip.animation=c.animation;
+            if(!WfsEffects::validateAnimation(clip.effectType.isEmpty()?QStringLiteral("Video"):clip.effectType,clip.animation)){
+                if(error)*error=tr("Invalid animation data.");return false;
+            }
             if(!c.effectType.empty()){
                 clip.effectProperties=QJsonDocument::fromJson(QByteArray::fromStdString(c.effectJson)).object();
                 if(!WfsEffects::validate(clip.effectProperties,error))return false;

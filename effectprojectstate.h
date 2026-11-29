@@ -2,6 +2,7 @@
 #define WFSEFFECTPROJECTSTATE_H
 
 #include <QJsonArray>
+#include "timelineanimation.h"
 #include <QJsonObject>
 #include <QString>
 #include <cmath>
@@ -177,6 +178,40 @@ inline QString enableKey(const QString &type)
     if(type=="Glow")return "EdgeGlowEnabled";
     if(type=="Spectrum")return {};
     return type+"Enabled";
+}
+inline bool animatable(const IntSpec &spec)
+{
+    const QString key=QString::fromLatin1(spec.key);
+    return !(spec.minimum==0 && spec.maximum==1) && key!="VisualMode" && key!="ColorMode" &&
+        key!="Interpolation" && key!="BokehShape" && key!="BokehDirection";
+}
+inline bool validateAnimation(const QString &type,const WfsAnimation::Settings &animation)
+{
+    if(type=="Video"){
+        for(const auto &curve:animation.curves){
+            const auto *spec=WfsAnimation::videoSpec(curve.first);
+            if(!spec || !WfsAnimation::validCurve(curve.second,spec->minimum,spec->maximum))return false;
+        }
+        return true;
+    }
+    if(animation.fadeIn || animation.fadeOut || animation.transition)return false;
+    for(const auto &curve:animation.curves){
+        bool ok=false;
+        for(const auto &spec:integerSpecs)if(curve.first==spec.key && animatable(spec) &&
+            groupForKey(QString::fromLatin1(spec.key))==type){
+            ok=WfsAnimation::validCurve(curve.second,spec.minimum,spec.maximum);break;
+        }
+        if(!ok)return false;
+    }
+    return true;
+}
+inline QJsonObject animatedProperties(QJsonObject base,const WfsAnimation::Settings &animation,
+                                       std::int64_t local,std::int64_t duration)
+{
+    const double p=WfsAnimation::fraction(local,duration)*WfsAnimation::PositionMax;
+    for(const auto &curve:animation.curves)
+        base.insert(QString::fromStdString(curve.first),int(std::lround(WfsAnimation::sample(curve.second,p,0))));
+    return base;
 }
 // The UI adapter reads actual properties and restores them through the existing
 // setters/signals, so the saved configuration and Properties widgets agree.

@@ -2,6 +2,7 @@
 #define WFSPROJECTRULES_H
 
 #include "timelinecliprules.h"
+#include "timelineanimation.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -19,6 +20,7 @@ constexpr int EffectSchemaVersion = 2;
 constexpr int TrackSchemaVersion = 3;
 constexpr int AudioSchemaVersion = 4;
 constexpr int EffectClipSchemaVersion = 5;
+constexpr int AnimationSchemaVersion = 6;
 struct Clip {
     std::uint64_t id = 0;
     std::string name, path, color;
@@ -26,6 +28,7 @@ struct Clip {
     Time fadeIn=0, fadeOut=0;
     bool audioDetached=false;
     std::string effectType, effectJson;
+    WfsAnimation::Settings animation;
 };
 struct Track {
     std::string name, color;
@@ -119,6 +122,22 @@ inline bool validate(const Document &doc, std::string *error = nullptr)
                  !clip.path.empty() || clip.timing.sourceDuration!=0 || clip.timing.sourceIn!=0 ||
                  clip.effectJson.size()>1024*1024 || clip.effectJson.find('\0')!=std::string::npos)))
                 return fail("Invalid effect clip type, track or properties.");
+            const auto &animation=clip.animation;
+            const bool video=effectiveTrackKind(track)=="Video" && !clip.path.empty();
+            if(!animation.empty()){
+                if((!video && clip.effectType.empty()) || animation.curves.size()>128 ||
+                    animation.fadeIn<0 || animation.fadeOut<0 || animation.fadeIn>MaxTime ||
+                    animation.fadeOut>MaxTime || animation.transition<0 || animation.transition>1 ||
+                    (!video && (animation.fadeIn || animation.fadeOut || animation.transition)))
+                    return fail("Invalid clip animation settings.");
+                for(const auto &curve:animation.curves){
+                    const auto *spec=WfsAnimation::videoSpec(curve.first);
+                    if(!validText(curve.first) || (video && !spec) ||
+                       (!video && spec) || !WfsAnimation::validCurve(curve.second,
+                            spec?spec->minimum:0,spec?spec->maximum:200))
+                        return fail("Invalid animation curve.");
+                }
+            }
             if (clip.fadeIn<0 || clip.fadeOut<0 || clip.fadeIn>MaxTime || clip.fadeOut>MaxTime)
                 return fail("Invalid audio fade duration.");
             const auto result = TimelineClipRules::validate(clip.timing);

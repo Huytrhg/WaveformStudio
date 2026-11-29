@@ -7,6 +7,7 @@ struct Item {
     std::uint64_t id=0;
     WfsProject::Time start=0,end=0;
     std::string type,properties;
+    WfsAnimation::Settings animation;
 };
 struct Plan {
     bool scheduled=false;
@@ -26,7 +27,7 @@ inline Plan build(const WfsProject::Timeline &timeline){
         if(c.effectType.empty())continue;
         out.scheduled=true;
         if(!t.visible || !t.enabled || WfsProject::effectTrackKind(c.effectType)!=WfsProject::effectiveTrackKind(t))continue;
-        out.items.push_back({c.id,c.timing.start,c.timing.start+c.timing.duration,c.effectType,c.effectJson});
+        out.items.push_back({c.id,c.timing.start,c.timing.start+c.timing.duration,c.effectType,c.effectJson,c.animation});
     }
     return out;
 }

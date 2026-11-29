@@ -35,6 +35,8 @@ qt_add_executable(WaveformStudio
     timelineaudiorules.h
     timelineeffectplan.h
     effectclipeditor.h
+    timelineanimation.h
+    animationeditor.h
     mainwindow.ui
     spectrumanalyzer.cpp
     spectrumanalyzer.h

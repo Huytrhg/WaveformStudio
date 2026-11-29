@@ -42,6 +42,8 @@ private:
     QElapsedTimer waitClock_, gapClock_;
     WfsVideoPlan::Plan plan_;
     WfsEffectPlan::Plan effectPlan_;
+    std::map<std::uint64_t,WfsProject::Clip> videoAnimations_;
+    void refreshVideoAnimations(const WfsProject::Timeline &timeline);
     WfsVideoPlan::Segment segment_;
     Phase phase_=Phase::End;
     qint64 position_=0, targetSource_=0, gapStart_=0;

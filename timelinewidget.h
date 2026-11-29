@@ -57,6 +57,7 @@ public:
     bool addEffectClip(const QString &type,const QString &name,const QJsonObject &properties,
                        qint64 start,qint64 length,int target=-1);
     bool setEffectClipProperties(quint64 id,const QJsonObject &properties);
+    bool setClipAnimation(quint64 id,const WfsAnimation::Settings &animation);
     void setWaveform(const QString &path, const QVector<float> &peaks);
     void clearWaveforms();
     void setSnappingEnabled(bool enabled);
@@ -114,6 +115,7 @@ private:
         bool audioDetached=false;
         QString effectType;
         QJsonObject effectProperties;
+        WfsAnimation::Settings animation;
     };
     struct Track {
         QString name, kind;

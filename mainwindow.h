@@ -6,6 +6,7 @@
 #include <QVector>
 #include <QJsonObject>
 #include <QHash>
+#include "timelineanimation.h"
 #include <functional>
 
 class QAudioOutput;
@@ -47,6 +48,7 @@ private:
     TimelineAudio *timelineAudio = nullptr;
     void importAudio();
     void showTimelineSpectrum(const QVector<float> &bands);
+    void applyTimelineVideoFrame(const WfsAnimation::VideoFrame &frame);
     void enterTimelineEffects();
     void leaveTimelineEffects();
     void refreshTimelineEffectCache(const WfsEffectPlan::Plan &plan);

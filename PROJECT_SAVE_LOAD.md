@@ -1,4 +1,4 @@
-# Project Save/Load (Timeline + Media + Effects + Audio, schema v5)
+# Project Save/Load (Timeline + Media + Effects + Audio + Animation, schema v6)
 
 Based on confirmed Clip Properties commit `63e686ef7aef0688bc681e82ea6c5b4e6635c07b`.
 
@@ -181,13 +181,57 @@ independent instances of the same Overlay type. Audio-reactive envelopes and
 peak history are shared; multi-Spectrum phases use clip-local project time.
 Effect-only clips extend Timeline playback; Bokeh/Rain/Particles/Glow may
 render on black gaps, while Zoom/Shake/Exposure require a video image.
-No new Timeline Export or keyframe implementation.
+Timeline Export remains future work; Package 5 adds keyframes.
 
 Schema v5 stores typed clips and their full independent validated snapshots
 (including v4 Audio fields); older v1-v4 files still read. Legacy apps do not
 read v5. The Source configuration is saved separately and never overwritten
 by schedule changes. Tests cover timing, visibility, overlap priority, effect
 clip data validation, Undo/Redo and JSON round-trip.
+
+## Advanced Editing (Package 5)
+
+Right-click a sourced Video Clip and select Video Transform / Transition /
+Keyframes. Right-click an Effect Clip and select Effect Keyframes. The modal
+editor has a property selector, relative clip position (0–100%, 0.01% steps),
+value, outgoing interpolation (Linear, Smooth ease-in/out, Hold), Add/Update,
+Remove, Clear property and At Playhead. One key holds a constant value;
+before the first and after the last key the nearest endpoint is held.
+Press OK to commit the draft as one Undo step. Diamonds on the clip indicate
+key positions; dark triangles indicate transition ranges.
+
+Video parameters: X/Y offset in percent of canvas (-100 to 100), scale
+(10–300%), rotation (-180 to 180 degrees), opacity (0–100%). These transform
+the winning video image before existing overlays and Spectrum; opacity reveals
+black, not a lower Video Track. Existing source fit, Audio Zoom and Shake
+continue to compose with the transform. Source Preview is reset to identity.
+
+Effect animation supports the continuous integer slider properties in the
+clip's own effect group, including position/size/opacity, glow and reactive
+strength/speed parameters. Switches, style/shape choices, colors and gradients
+remain static clip properties. Values are evaluated at project time and rounded
+to the existing integer setter ranges. Animated speed parameters change the
+existing phase/envelope behavior; they are not a fully deterministic phase
+integration. No renderer shader changes.
+
+Transition options: Fade through black and horizontal Wipe through black,
+each with independent in/out duration in milliseconds. Set Fade Out on the
+outgoing clip and Fade In on the next clip to make a dip to black at the cut.
+These affect video only; independent Audio fades are unchanged. The existing
+single-player architecture does not implement overlapping two-source cross
+dissolve or reveal lower tracks. Source switching latency remains.
+
+Animation curves are relative to clip length: move/copy/duplicate retain
+the normalized pattern, trim retimes it, and split copies the pattern to
+both resulting clips (retimed independently); the incoming transition is
+retained only on the first half and outgoing only on the second. Transition
+durations are limited to each current clip length during evaluation.
+
+Schema v6 stores nondefault animation/transition data; v1-v5 remain readable.
+No Timeline Export yet. The existing GPU compositing path can still consume
+the transformed CPU background; animated transforms force background refresh
+and may increase Preview cost. Tests cover interpolation, limits, transition
+envelopes, Undo/Redo and v6 round-trip.
 
 ## Media Relink (on Open Project)
 

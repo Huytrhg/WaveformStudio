@@ -33,6 +33,12 @@ TimelinePlayback::TimelinePlayback(MainWindow *window) : QObject(window),window_
     });
 }
 
+void TimelinePlayback::refreshVideoAnimations(const WfsProject::Timeline &timeline)
+{
+    videoAnimations_.clear();
+    for(const auto &track:timeline.tracks)if(WfsProject::effectiveTrackKind(track)=="Video")
+        for(const auto &clip:track.clips)if(!clip.animation.empty())videoAnimations_.emplace(clip.id,clip);
+}
 bool TimelinePlayback::activate()
 {
     if(active_)return true;
@@ -42,6 +48,7 @@ bool TimelinePlayback::activate()
     }
     const auto timeline=window_->timelineWidget->projectTimeline();
     plan_=WfsVideoPlan::build(timeline);effectPlan_=WfsEffectPlan::build(timeline);
+    refreshVideoAnimations(timeline);
     if(plan_.end<=0) {
         window_->statusBar()->showMessage(tr("Add a Video, Audio or Effect clip to the Timeline first."),5000);
         return false;
@@ -74,6 +81,7 @@ void TimelinePlayback::leave(bool restoreSource)
     window_->player->pause();
     active_=false;phase_=Phase::End;analyzedPath_.clear();
     window_->leaveTimelineEffects();
+    window_->applyTimelineVideoFrame(WfsAnimation::VideoFrame{});videoAnimations_.clear();
     window_->timelineAudio->suspend();window_->audioOutput->setMuted(sourceMuted_);
     window_->timelineAudio->setTimeline(window_->timelineWidget->projectTimeline(),false);
     window_->setTimelinePreviewBlank(false,QString());
@@ -94,6 +102,7 @@ void TimelinePlayback::refreshPlan()
     if(!active_ || window_->timelineWidget->hasActiveGesture())return;
     const auto timeline=window_->timelineWidget->projectTimeline();
     effectPlan_=WfsEffectPlan::build(timeline);
+    refreshVideoAnimations(timeline);
     window_->refreshTimelineEffectCache(effectPlan_);
     window_->timelineAudio->setTimeline(timeline,true);
     auto next=WfsVideoPlan::build(timeline);
@@ -256,6 +265,11 @@ void TimelinePlayback::tick()
 void TimelinePlayback::updateUi()
 {
     if(!active_)return;
+    const auto *segment=plan_.at(position_);
+    const auto it=segment?videoAnimations_.find(segment->clipId):videoAnimations_.end();
+    const auto frame=it==videoAnimations_.end()?WfsAnimation::VideoFrame{}:
+        WfsAnimation::videoAt(it->second.animation,position_-it->second.timing.start,it->second.timing.duration);
+    window_->applyTimelineVideoFrame(frame);
     window_->applyTimelineEffects(effectPlan_,position_);
     const bool playing=running_ && !seekTimer_.isActive() && (phase_==Phase::Gap ||
         (phase_==Phase::Media && window_->player->playbackState()==QMediaPlayer::PlayingState &&

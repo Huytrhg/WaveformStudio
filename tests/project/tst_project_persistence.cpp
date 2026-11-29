@@ -271,6 +271,34 @@ private slots:
         const auto before=encode(loaded,path);
         QVERIFY(!decode(QJsonDocument(bad).toJson(),path,&loaded,&error));QCOMPARE(encode(loaded,path),before);
     }
+    void animationSchemaRoundTrip() {
+        QTemporaryDir dir;QVERIFY(dir.isValid());QString error;
+        auto doc=sample(dir.path());const QString path=dir.filePath("animation-v6.wfsproject");
+        TimelineWidget timeline;QVERIFY(timeline.restoreProjectTimeline(doc.timeline,&error));
+        WfsAnimation::Settings transform;transform.curves["VideoScale"]={{0,100,1},{10000,180,0}};
+        transform.fadeIn=1000;transform.fadeOut=2000;transform.transition=1;
+        QVERIFY(timeline.setClipAnimation(1,transform));
+        QVERIFY(timeline.projectTimeline().tracks[0].clips[0].animation==transform);
+        timeline.undo();QVERIFY(timeline.projectTimeline().tracks[0].clips[0].animation.empty());
+        timeline.redo();QVERIFY(timeline.projectTimeline().tracks[0].clips[0].animation==transform);
+        QVERIFY(timeline.addEffectClip("Spectrum","Bars",WfsEffects::defaultProperties(),1000,4000));
+        WfsAnimation::Settings animation;animation.curves["OpacityPercent"]={{0,0,0},{10000,100,0}};
+        QVERIFY(timeline.setClipAnimation(timeline.selectedClipProperties().id,animation));
+        doc.timeline=timeline.projectTimeline();Document loaded;
+        QVERIFY2(write(path,doc,&error),qPrintable(error));QVERIFY2(read(path,&loaded,&error),qPrintable(error));
+        QCOMPARE(root(loaded,path).value("version").toInt(),AnimationSchemaVersion);
+        QVERIFY(loaded.timeline.tracks[0].clips[0].animation==transform);
+        QVERIFY(loaded.timeline.tracks[2].clips[0].animation==animation);
+        QCOMPARE(contentFingerprint(doc),contentFingerprint(loaded));
+        QVERIFY(timeline.restoreProjectTimeline(loaded.timeline,&error));
+        auto bad=root(doc,path);auto clip=firstClip(bad);auto data=clip["animation"].toObject();
+        data["transition"]=3;clip["animation"]=data;replaceClip(bad,clip);
+        const auto before=encode(loaded,path);
+        QVERIFY(!decode(QJsonDocument(bad).toJson(),path,&loaded,&error));QCOMPARE(encode(loaded,path),before);
+        bad=root(doc,path);bad["version"]=5;
+        QVERIFY(!decode(QJsonDocument(bad).toJson(),path,&loaded,&error));
+        QCOMPARE(encode(loaded,path),before);
+    }
     void idsAndNavigationFingerprint() {
         QTemporaryDir dir;auto doc=sample(dir.path());doc.timeline.tracks[0].clips[0].id=9007199254740993ULL;
         doc.timeline.selectedId=9007199254740993ULL;Document loaded;QString error;

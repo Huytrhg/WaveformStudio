@@ -602,6 +602,11 @@ public:
     QVideoSink *getVideoSink() const { return videoSink; }
     // A Timeline discontinuity must not display a cached frame from the
     // previous clip or leave the native swap-chain child covering a gap.
+    void setTimelineVideoFrame(const WfsAnimation::VideoFrame &frame)
+    {
+        if(timelineVideoFrame==frame)return;
+        timelineVideoFrame=frame;gpuBackgroundDirty=true;update();
+    }
     void setTimelineEffectLayers(bool scheduled,bool spectrumVisible,const QVector<SpectrumRenderSettings> &layers)
     {
         const bool changed=scheduledEffects!=scheduled || timelineSpectrumVisible!=spectrumVisible ||
@@ -1309,9 +1314,20 @@ private:
             zoom = qMax(zoom, 1.055); // Overscan prevents black edges during shake.
 
         painter.save();
-        painter.setClipRect(target);
-        painter.translate(target.center().x() + shakeX, target.center().y() + shakeY);
-        painter.scale(zoom, zoom);
+        const auto &transform=timelineVideoFrame;
+        const bool transformed=!(transform==WfsAnimation::VideoFrame{});
+        if(transformed)painter.fillRect(canvas,Qt::black);
+        painter.setClipRect(transformed?canvas:target);
+        if(transform.transition==1 && transform.level<1){
+            QRectF reveal=canvas;reveal.setWidth(canvas.width()*transform.level);
+            painter.setClipRect(reveal,Qt::IntersectClip);
+        }
+        painter.setOpacity(painter.opacity()*transform.opacity/100.0*
+            (transform.transition==0?transform.level:1.0));
+        painter.translate(target.center().x() + shakeX + canvas.width()*transform.x/100.0,
+                          target.center().y() + shakeY + canvas.height()*transform.y/100.0);
+        painter.rotate(transform.rotation);
+        painter.scale(zoom*transform.scale/100.0, zoom*transform.scale/100.0);
         painter.translate(-target.center().x(), -target.center().y());
         painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
         painter.drawImage(target, videoImage);
@@ -2113,6 +2129,7 @@ private:
     bool nativeGpuReady = false;
 #endif
     bool timelineBlank=false;
+    WfsAnimation::VideoFrame timelineVideoFrame;
     bool scheduledEffects=false,timelineSpectrumVisible=true;
     QVector<SpectrumRenderSettings> timelineSpectrumLayers;
     QString timelineBlankReason;
@@ -5344,6 +5361,10 @@ void applyEffectState(SpectrumDisplay *display,const QJsonObject &state,const QJ
     if(changed("EdgeGlowGradient"))display->setEdgeGlowGradientStops(effectStops(state.value("EdgeGlowGradient")));
 }
 }
+void MainWindow::applyTimelineVideoFrame(const WfsAnimation::VideoFrame &frame)
+{
+    spectrumOverlay->setTimelineVideoFrame(frame);
+}
 void MainWindow::enterTimelineEffects()
 {
     if(timelineEffectsActive)return;
@@ -5377,7 +5398,8 @@ void MainWindow::applyTimelineEffects(const WfsEffectPlan::Plan &plan,qint64 pos
     const auto active=plan.at(position);
     QVector<quint64> ids;ids.reserve(qsizetype(active.size()));
     for(const auto *item:active)ids.append(quint64(item->id));
-    const bool selectionChanged=!effectSelectionValid || ids!=appliedEffectIds;
+    const bool animated=std::any_of(active.begin(),active.end(),[](const auto *item){return !item->animation.curves.empty();});
+    const bool selectionChanged=!effectSelectionValid || ids!=appliedEffectIds || animated;
     QVector<SpectrumRenderSettings> layers;
     if(selectionChanged){
         QJsonObject state=sourceEffectState;
@@ -5387,7 +5409,8 @@ void MainWindow::applyTimelineEffects(const WfsEffectPlan::Plan &plan,qint64 pos
             bool primary=false;
             for(const auto *item:active){
                 const QString type=QString::fromStdString(item->type);
-                const auto props=timelineEffectCache.value(quint64(item->id));
+                const auto props=WfsEffects::animatedProperties(timelineEffectCache.value(quint64(item->id)),
+                    item->animation,position-item->start,item->end-item->start);
                 if(type=="Spectrum"){
                     if(!primary){
                         for(auto it=props.begin();it!=props.end();++it)
@@ -5410,7 +5433,8 @@ void MainWindow::applyTimelineEffects(const WfsEffectPlan::Plan &plan,qint64 pos
         appliedEffectIds=ids;effectSelectionValid=true;
     }
     for(const auto *item:active)if(item->type=="Spectrum")
-        layers.append(spectrumClipSettings(timelineEffectCache.value(quint64(item->id)),position-item->start));
+        layers.append(spectrumClipSettings(WfsEffects::animatedProperties(timelineEffectCache.value(quint64(item->id)),
+            item->animation,position-item->start,item->end-item->start),position-item->start));
     spectrumOverlay->setTimelineEffectLayers(plan.scheduled,!layers.isEmpty(),layers);
     spectrumDisplay->setTimelineEffectLayers(plan.scheduled,!layers.isEmpty(),layers);
 }

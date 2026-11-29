@@ -1,6 +1,7 @@
 #include "timelinewidget.h"
 #include "timelinecliprules.h"
 #include "effectprojectstate.h"
+#include "animationeditor.h"
 #include <QJsonDocument>
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
@@ -206,6 +207,9 @@ bool TimelineWidget::splitSelectedClip()
         return rejectEdit(tr("The Playhead must be strictly inside the selected clip."));
     Clip a=original,b=original;
     a.duration=left.duration;
+    a.animation.fadeOut=0;b.animation.fadeIn=0;
+    if(!a.animation.fadeIn)a.animation.transition=0;
+    if(!b.animation.fadeOut)b.animation.transition=0;
     a.fadeOut=0;b.fadeIn=0;
     a.fadeIn=qMin(a.fadeIn,a.duration);
     b.start=right.start; b.duration=right.duration; b.sourceIn=right.sourceIn; b.id=nextClipId++;
@@ -340,6 +344,21 @@ void TimelineWidget::mouseDoubleClickEvent(QMouseEvent *event)
     QWidget::mouseDoubleClickEvent(event);
 }
 
+bool TimelineWidget::setClipAnimation(quint64 id,const WfsAnimation::Settings &animation)
+{
+    if(mode!=Idle)return rejectEdit(tr("Finish the mouse gesture first."));
+    for(auto &track:tracks)for(auto &clip:track.clips)if(clip.id==id){
+        const bool video=track.kind=="Video" && !clip.sourcePath.isEmpty();
+        if(track.locked || (!video && clip.effectType.isEmpty()) || animation.curves.size()>128 ||
+            animation.fadeIn<0 || animation.fadeOut<0 || animation.fadeIn>maxTime || animation.fadeOut>maxTime ||
+            animation.transition<0 || animation.transition>1 ||
+            !WfsEffects::validateAnimation(video?QStringLiteral("Video"):clip.effectType,animation))
+            return rejectEdit(tr("Invalid animation or locked track."));
+        if(clip.animation==animation)return true;
+        clip.animation=animation;commitEdit();return true;
+    }
+    return rejectEdit(tr("Clip no longer exists."));
+}
 bool TimelineWidget::setTrackVolume(int track,int volume)
 {
     if(mode!=Idle || track<0 || track>=tracks.size() || tracks[track].locked ||
@@ -384,7 +403,7 @@ bool TimelineWidget::detachSelectedAudio()
         destination=appendTrack(name,"Audio");
     }
     audio.id=nextClipId++;audio.name+=tr(" (Audio)");audio.color=tracks[destination].color;
-    audio.audioDetached=false;audio.fadeIn=audio.fadeOut=0;
+    audio.audioDetached=false;audio.fadeIn=audio.fadeOut=0;audio.animation=WfsAnimation::Settings{};
     tracks[sourceTrack].clips[sourceClip].audioDetached=true;
     tracks[destination].clips.append(audio);
     selectedTrack=destination;selectedClip=int(tracks[destination].clips.size())-1;
@@ -595,6 +614,9 @@ bool TimelineWidget::validPlacement(const Clip &clip, int track, quint64 exclude
     if (tracks[track].locked) {
         setError(error, tr("This track is locked. Unlock it before editing.")); return false;
     }
+    if(!clip.animation.empty() && clip.effectType.isEmpty() && tracks[track].kind!="Video"){
+        setError(error,tr("Animated video clips require a Video track."));return false;
+    }
     if(!clip.effectType.isEmpty() &&
        QString::fromStdString(WfsProject::effectTrackKind(clip.effectType.toStdString()))!=tracks[track].kind){
         setError(error,tr("Effect clips require a matching Spectrum or Overlay track."));return false;
@@ -656,7 +678,7 @@ bool TimelineWidget::modelMatches(const State &state) const
                 x.start != y.start || x.duration != y.duration || x.color != y.color ||
                 x.sourceIn != y.sourceIn || x.sourceDuration != y.sourceDuration || x.fadeIn!=y.fadeIn ||
                 x.fadeOut!=y.fadeOut || x.audioDetached!=y.audioDetached || x.effectType!=y.effectType ||
-                x.effectProperties!=y.effectProperties) return false;
+                x.effectProperties!=y.effectProperties || x.animation!=y.animation) return false;
         }
     }
     return true;
@@ -802,6 +824,21 @@ void TimelineWidget::paintEvent(QPaintEvent *event)
         }else{
             const QString label=clip.audioDetached?clip.name+tr(" [Audio detached]"):clip.name;
             painter.drawText(box.adjusted(6,0,-6,0),Qt::AlignVCenter|Qt::AlignLeft,label);
+        }
+        if(!clip.animation.empty()){
+            painter.setPen(Qt::NoPen);painter.setBrush(QColor("#ffd86b"));
+            std::set<int> positions;
+            for(const auto &curve:clip.animation.curves)for(const auto &key:curve.second)positions.insert(key.position);
+            for(int pos:positions){
+                const int x=box.left()+qRound((box.width()-1)*pos/10000.0),y=box.bottom()-6;
+                QPolygon diamond;diamond<<QPoint(x,y-3)<<QPoint(x+3,y)<<QPoint(x,y+3)<<QPoint(x-3,y);
+                painter.drawPolygon(diamond);
+            }
+            painter.setBrush(QColor(0,0,0,90));
+            const int in=qRound(box.width()*double(std::min(clip.animation.fadeIn,WfsProject::Time(clip.duration)))/clip.duration);
+            const int out=qRound(box.width()*double(std::min(clip.animation.fadeOut,WfsProject::Time(clip.duration)))/clip.duration);
+            if(in>0){QPolygon p;p<<box.topLeft()<<QPoint(box.left()+in,box.top())<<box.bottomLeft();painter.drawPolygon(p);}
+            if(out>0){QPolygon p;p<<box.topRight()<<QPoint(box.right()-out,box.top())<<box.bottomRight();painter.drawPolygon(p);}
         }
         painter.fillRect(QRect(box.left(), box.top(), 4, box.height()), clip.color.lighter(160));
         painter.fillRect(QRect(box.right()-3, box.top(), 4, box.height()), clip.color.lighter(160));
@@ -1141,9 +1178,19 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent *event)
         detachAction->setEnabled(unlocked && !c.audioDetached && !c.sourcePath.isEmpty() && c.sourceDuration>0);
         if(c.audioDetached){restoreAudioAction=menu.addAction(tr("Restore Embedded Audio"));restoreAudioAction->setEnabled(unlocked);}
     }
+    QAction *animationAction=nullptr;
+    if(!c.effectType.isEmpty() || (tracks[track].kind=="Video" && !c.sourcePath.isEmpty())){
+        animationAction=menu.addAction(c.effectType.isEmpty()?tr("Video Transform / Transition / Keyframes..."):tr("Effect Keyframes..."));
+        animationAction->setEnabled(unlocked);
+    }
     const auto selectedId=selectionId();
     auto *chosen=menu.exec(event->globalPos());
-    if(chosen && chosen==effectAction && selectionId()==selectedId){
+    if(chosen && chosen==animationAction && selectionId()==selectedId){
+        auto draft=c.animation;
+        const int local=int(std::lround(WfsAnimation::fraction(playhead-c.start,c.duration)*WfsAnimation::PositionMax));
+        if(WfsAnimationUi::edit(this,c.name,c.effectType.isEmpty()?QStringLiteral("Video"):c.effectType,
+                               c.effectProperties,c.duration,local,draft))setClipAnimation(c.id,draft);
+    }else if(chosen && chosen==effectAction && selectionId()==selectedId){
         emit editEffectRequested(c.id,c.effectType,c.name,c.effectProperties);
     }else if(chosen && chosen==fadeAction && selectionId()==selectedId && selectionValid()){
         bool ok=false;const int limit=int(c.duration);
