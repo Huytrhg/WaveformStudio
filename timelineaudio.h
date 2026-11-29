@@ -11,6 +11,9 @@
 #include <QStringList>
 #include <map>
 #include <memory>
+#include <atomic>
+#include <QFutureWatcher>
+#include <QElapsedTimer>
 class TimelineAudio final : public QObject
 {
     Q_OBJECT
@@ -36,13 +39,17 @@ private:
         QFile pcm;
         QVector<float> peaks;
         qint64 bytes=0,frames=0;
-        float peak=0;
+        QByteArray readAhead;
+        qint64 readAheadStart=-1;
         bool ready=false,failed=false;
     };
     void request(const QString &path);
     void startNext();
-    void drain();
+    struct ScanResult { bool ok=false; qint64 frames=0; QVector<float> peaks; };
+    static ScanResult scanFile(const QString &path,const std::shared_ptr<std::atomic_bool> &cancel);
     void finish(bool success);
+    void finalizeDecode(const ScanResult &result);
+    QByteArray readFrames(Cache &entry,qint64 source,qint64 count);
     void completeImport(const QString &path,Cache &entry);
     QByteArray mix(qint64 startFrame,int frames);
     bool startSink(qint64 position,float volume);
@@ -52,7 +59,10 @@ private:
     QString decoding_,importPath_;
     QProcess decoder_;
     QTimer decodeTimeout_;
-    QByteArray remainder_;
+    QFutureWatcher<ScanResult> *scanner_=nullptr;
+    std::shared_ptr<std::atomic_bool> scanCancel_;
+    qint64 decodeLimit_=0;
+    QElapsedTimer driftClock_;
     std::vector<WfsAudioRules::Region> regions_;
     std::unique_ptr<QAudioSink> sink_;
     QIODevice *output_=nullptr;

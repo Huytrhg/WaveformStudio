@@ -5,6 +5,7 @@
 #include <QFileInfo>
 #include <QIODevice>
 #include <QtEndian>
+#include <QtConcurrent/QtConcurrentRun>
 #include <complex>
 #include <cmath>
 #include <algorithm>
@@ -21,7 +22,7 @@ TimelineAudio::TimelineAudio(QObject *parent):QObject(parent)
     decoder_.setProcessChannelMode(QProcess::SeparateChannels);
     decodeTimeout_.setSingleShot(true);decodeTimeout_.setInterval(600000);
     connect(&decodeTimeout_,&QTimer::timeout,this,[this]{decodeFailed_=true;decoder_.kill();});
-    connect(&decoder_,&QProcess::readyReadStandardOutput,this,[this]{drain();});
+    connect(&decoder_,&QProcess::readyReadStandardOutput,this,[this]{decoder_.readAllStandardOutput();});
     connect(&decoder_,&QProcess::readyReadStandardError,this,[this]{decoder_.readAllStandardError();});
     connect(&decoder_,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,
         [this](int code,QProcess::ExitStatus status){finish(code==0 && status==QProcess::NormalExit);});
@@ -35,7 +36,11 @@ void TimelineAudio::reset()
     suspend();resetting_=true;decodeTimeout_.stop();queue_.clear();importPath_.clear();
     if(decoder_.state()!=QProcess::NotRunning){decoder_.kill();decoder_.waitForFinished(1000);}
     decoder_.readAllStandardOutput();decoder_.readAllStandardError();
-    decoding_.clear();remainder_.clear();
+    if(scanner_){
+        scanCancel_->store(true);scanner_->disconnect(this);scanner_->future().waitForFinished();
+        delete scanner_;scanner_=nullptr;scanCancel_.reset();
+    }
+    decoding_.clear();
     for(auto &pair:cache_){pair.second->pcm.close();QFile::remove(pair.second->filename);}
     cache_.clear();regions_.clear();totalBytes_=0;deviceFailed_=false;resetting_=false;
 }
@@ -49,9 +54,7 @@ void TimelineAudio::setTimeline(const WfsProject::Timeline &timeline,bool previe
         for(const auto &clip:track.clips){
             const QString path=pathText(clip.path);
             if(path.isEmpty())continue;
-            auto it=cache_.find(path);
-            if(it!=cache_.end() && it->second->ready)emit waveformReady(path,it->second->peaks);
-            else request(path);
+            request(path);
         }
     }
 }
@@ -79,56 +82,88 @@ void TimelineAudio::startNext()
     auto &entry=*cache_.at(decoding_);
     entry.filename=directory_.filePath(QString("pcm-%1.raw").arg(++serial_));
     entry.pcm.setFileName(entry.filename);
-    decodeFailed_=false;remainder_.clear();
+    decodeFailed_=false;decodeLimit_=qMin(PerSourceLimit,CacheLimit-totalBytes_);
     const QString ffmpeg=QStringLiteral("C:/ffmpeg/bin/ffmpeg.exe");
     if(!directory_.isValid() || !QFileInfo(ffmpeg).isFile() || !QFileInfo(decoding_).isFile() ||
-        !entry.pcm.open(QIODevice::WriteOnly)){finish(false);return;}
+        decodeLimit_<=BytesPerFrame){finish(false);return;}
     emit notice(tr("Preparing audio cache: %1").arg(QFileInfo(decoding_).fileName()));
     decoder_.setProgram(ffmpeg);
-    decoder_.setArguments({"-hide_banner","-loglevel","error","-nostdin","-i",decoding_,
-        "-map","0:a:0","-vn","-ac","2","-ar","48000","-f","s16le","-acodec","pcm_s16le","pipe:1"});
+    // FFmpeg writes PCM directly to disk, not into the GUI event queue.
+    // The extra byte allowance lets us detect a truncated cache rather than treating it as complete.
+    decoder_.setArguments({"-hide_banner","-loglevel","error","-nostdin","-y","-threads","1","-filter_threads","1","-i",decoding_,
+        "-map","0:a:0","-vn","-ac","2","-ar","48000","-f","s16le","-acodec","pcm_s16le",
+        "-fs",QString::number(decodeLimit_+BytesPerFrame),entry.filename});
     decodeTimeout_.start();decoder_.start();
 }
-void TimelineAudio::drain()
+TimelineAudio::ScanResult TimelineAudio::scanFile(const QString &path,const std::shared_ptr<std::atomic_bool> &cancel)
 {
-    QByteArray data=decoder_.readAllStandardOutput();
-    if(resetting_ || decoding_.isEmpty() || decodeFailed_)return;
-    auto &entry=*cache_.at(decoding_);
-    data.prepend(remainder_);
-    const qsizetype aligned=data.size()-data.size()%BytesPerFrame;
-    remainder_=data.mid(aligned);data.truncate(aligned);
-    if(entry.bytes+aligned>PerSourceLimit || totalBytes_+aligned>CacheLimit ||
-        entry.pcm.write(data)!=aligned){decodeFailed_=true;decoder_.kill();return;}
-    entry.bytes+=aligned;totalBytes_+=aligned;
-    const auto *raw=reinterpret_cast<const uchar*>(data.constData());
-    for(qsizetype i=0;i<aligned;i+=BytesPerFrame){
-        const float l=float(qFromLittleEndian<qint16>(raw+i))/32768.0f;
-        const float r=float(qFromLittleEndian<qint16>(raw+i+2))/32768.0f;
-        entry.peak=std::max(entry.peak,std::max(std::abs(l),std::abs(r)));
-        if(++entry.frames%(SampleRate/10)==0){entry.peaks.append(entry.peak);entry.peak=0;}
+    ScanResult result;QFile file(path);
+    if(!file.open(QIODevice::ReadOnly) || file.size()<=0 || file.size()%BytesPerFrame)return result;
+    float peak=0;
+    while(!file.atEnd() && !cancel->load()){
+        const auto data=file.read(65536);
+        if(data.isEmpty() || data.size()%BytesPerFrame)return ScanResult{};
+        const auto *raw=reinterpret_cast<const uchar*>(data.constData());
+        for(qsizetype i=0;i<data.size();i+=BytesPerFrame){
+            const float l=float(qFromLittleEndian<qint16>(raw+i))/32768.0f;
+            const float r=float(qFromLittleEndian<qint16>(raw+i+2))/32768.0f;
+            peak=std::max(peak,std::max(std::abs(l),std::abs(r)));
+            if(++result.frames%(SampleRate/10)==0){result.peaks.append(peak);peak=0;}
+        }
     }
+    if(cancel->load() || result.frames*BytesPerFrame!=file.size())return ScanResult{};
+    if(result.frames%(SampleRate/10)!=0)result.peaks.append(peak);
+    result.ok=result.frames>0;
+    return result;
 }
 void TimelineAudio::finish(bool success)
 {
+    if(resetting_ || decoding_.isEmpty() || scanner_)return;
+    decodeTimeout_.stop();decoder_.readAllStandardOutput();decoder_.readAllStandardError();
+    const auto &entry=*cache_.at(decoding_);
+    const qint64 size=QFileInfo(entry.filename).size();
+    if(!success || decodeFailed_ || size<=0 || size>decodeLimit_){finalizeDecode(ScanResult{});return;}
+    scanCancel_=std::make_shared<std::atomic_bool>(false);
+    scanner_=new QFutureWatcher<ScanResult>(this);
+    auto *watcher=scanner_;
+    connect(watcher,&QFutureWatcher<ScanResult>::finished,this,[this,watcher]{
+        if(scanner_!=watcher)return;
+        const auto result=watcher->result();
+        scanner_=nullptr;scanCancel_.reset();watcher->deleteLater();finalizeDecode(result);
+    });
+    const auto path=entry.filename;const auto cancel=scanCancel_;
+    watcher->setFuture(QtConcurrent::run([path,cancel]{return TimelineAudio::scanFile(path,cancel);}));
+}
+void TimelineAudio::finalizeDecode(const ScanResult &result)
+{
     if(resetting_ || decoding_.isEmpty())return;
-    drain();decodeTimeout_.stop();
-    const QString path=decoding_;decoding_.clear();
-    auto &entry=*cache_.at(path);
-    entry.pcm.close();
-    if(success && !decodeFailed_ && entry.frames>0 && entry.pcm.open(QIODevice::ReadOnly)){
-        if(entry.frames%(SampleRate/10)!=0)entry.peaks.append(entry.peak);
-        entry.ready=true;
+    const QString path=decoding_;decoding_.clear();auto &entry=*cache_.at(path);
+    if(result.ok && result.frames*BytesPerFrame<=decodeLimit_ &&
+        entry.pcm.open(QIODevice::ReadOnly)){
+        entry.frames=result.frames;entry.bytes=result.frames*BytesPerFrame;totalBytes_+=entry.bytes;
+        entry.peaks=result.peaks;entry.ready=true;
         emit waveformReady(path,entry.peaks);
         emit notice(tr("Audio cache ready: %1").arg(QFileInfo(path).fileName()));
         if(importPath_==path)completeImport(path,entry);
     }else{
-        totalBytes_-=entry.bytes;entry.bytes=0;entry.failed=true;entry.peaks.clear();
-        QFile::remove(entry.filename);
+        entry.failed=true;QFile::remove(entry.filename);
         const QString reason=tr("No readable audio, FFmpeg unavailable, or PCM cache limit exceeded: %1").arg(QFileInfo(path).fileName());
         if(importPath_==path){importPath_.clear();emit importFailed(reason);}
         else emit notice(reason);
     }
     QTimer::singleShot(0,this,[this]{startNext();});
+}
+QByteArray TimelineAudio::readFrames(Cache &entry,qint64 source,qint64 count)
+{
+    const qint64 offset=source*BytesPerFrame,bytes=qMin(count,entry.frames-source)*BytesPerFrame;
+    if(bytes<=0)return {};
+    if(entry.readAheadStart<0 || offset<entry.readAheadStart ||
+       offset+bytes>entry.readAheadStart+entry.readAhead.size()){
+        if(!entry.pcm.seek(offset))return {};
+        entry.readAhead=entry.pcm.read(qMax(bytes,qint64(SampleRate*BytesPerFrame)));
+        entry.readAheadStart=offset;
+    }
+    return entry.readAhead.mid(qsizetype(offset-entry.readAheadStart),qsizetype(bytes));
 }
 void TimelineAudio::completeImport(const QString &path,Cache &entry)
 {
@@ -148,8 +183,8 @@ QByteArray TimelineAudio::mix(qint64 startFrame,int frames)
         if(it==cache_.end() || !it->second->ready)continue;
         auto &entry=*it->second;
         const qint64 source=qint64(r.sourceIn*FramesPerMs)+begin-qint64(r.start*FramesPerMs);
-        if(source<0 || source>=entry.frames || !entry.pcm.seek(source*BytesPerFrame))continue;
-        const auto raw=entry.pcm.read((end-begin)*BytesPerFrame);
+        if(source<0 || source>=entry.frames)continue;
+        const auto raw=readFrames(entry,source,end-begin);
         const auto *data=reinterpret_cast<const uchar*>(raw.constData());
         const qint64 count=raw.size()/BytesPerFrame;
         for(qint64 i=0;i<count;++i){
@@ -167,7 +202,7 @@ QByteArray TimelineAudio::mix(qint64 startFrame,int frames)
 void TimelineAudio::suspend()
 {
     if(sink_)sink_->reset();
-    output_=nullptr;sink_.reset();pending_.clear();
+    output_=nullptr;sink_.reset();pending_.clear();driftClock_.invalidate();
 }
 bool TimelineAudio::startSink(qint64 position,float volume)
 {
@@ -179,7 +214,7 @@ bool TimelineAudio::startSink(qint64 position,float volume)
         deviceFailed_=true;emit notice(tr("Timeline mixer requires a 48 kHz stereo Int16 audio output."));return false;
     }
     sink_=std::make_unique<QAudioSink>(device,format);
-    sink_->setBufferSize(4*ChunkFrames*BytesPerFrame);
+    sink_->setBufferSize(10*ChunkFrames*BytesPerFrame);
     sink_->setVolume(volume);
     output_=sink_->start();
     if(!output_){suspend();deviceFailed_=true;emit notice(tr("Cannot start Timeline audio output."));return false;}
@@ -196,12 +231,20 @@ void TimelineAudio::sync(qint64 position,bool playing,float volume)
     sink_->setVolume(volume);
     const qint64 target=position*FramesPerMs;
     const qint64 audible=anchor_+sink_->processedUSecs()*SampleRate/1000000;
-    if(qAbs(audible-target)>FramesPerMs*180){
-        suspend();if(!startSink(position,volume))return;
-    }
-    for(int attempt=0;attempt<4;++attempt){
+    // QMediaPlayer position notifications are coarse on some backends. Never starve
+    // the sink just because the last reported video position has not advanced.
+    // Only restart for a large *sustained* clock error, not a transient callback delay.
+    if(qAbs(audible-target)>FramesPerMs*350){
+        if(!driftClock_.isValid())driftClock_.start();
+        else if(driftClock_.elapsed()>1000){
+            suspend();if(!startSink(position,volume))return;
+        }
+    }else driftClock_.invalidate();
+    for(int attempt=0;attempt<10;++attempt){
         if(pending_.isEmpty()){
-            if(cursor_>=target+FramesPerMs*80 || sink_->bytesFree()<ChunkFrames*BytesPerFrame)break;
+            const qint64 free=sink_->bytesFree();
+            const qint64 queued=qMax<qint64>(0,qint64(sink_->bufferSize())-free);
+            if(free<ChunkFrames*BytesPerFrame || queued>=8*ChunkFrames*BytesPerFrame)break;
             pending_=mix(cursor_,ChunkFrames);cursor_+=ChunkFrames;
         }
         const qint64 count=output_->write(pending_);

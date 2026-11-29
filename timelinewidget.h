@@ -54,6 +54,10 @@ public:
     bool toggleTrackSolo(int track);
     bool setSelectedAudioFades(qint64 fadeIn, qint64 fadeOut);
     bool detachSelectedAudio();
+    bool canUnlinkSelected() const;
+    bool unlinkSelected();
+    bool insertDroppedMedia(const QString &kind,const QString &path,const QString &name,qint64 length,
+                            bool hasAudio,int target,qint64 start);
     bool addEffectClip(const QString &type,const QString &name,const QJsonObject &properties,
                        qint64 start,qint64 length,int target=-1);
     bool setEffectClipProperties(quint64 id,const QJsonObject &properties);
@@ -85,6 +89,7 @@ public:
 
 signals:
     void seekRequested(qint64 position);
+    void mediaDropRequested(const QString &path,int track,qint64 start);
     void historyChanged(bool canUndo, bool canRedo);
     void selectedClipChanged();
     void editRejected(const QString &reason);
@@ -116,6 +121,7 @@ private:
         QString effectType;
         QJsonObject effectProperties;
         WfsAnimation::Settings animation;
+        quint64 linkedId=0;
     };
     struct Track {
         QString name, kind;
@@ -144,6 +150,7 @@ private:
     void commitEdit();
     bool canAllocateClip() const;
     bool insertClipCopy(int track, Clip clip);
+    bool insertLinkedCopies(int target,Clip primary,Clip partner,const QString &kind,int preferred=-1);
     void snapDrag();
     bool insertMedia(int track, const QString &path, const QString &name, qint64 duration,
                      bool sourceKnown);
@@ -152,6 +159,10 @@ private:
     bool selectId(quint64 id);
     ClipProperties propertiesFor(const Clip &clip, int track) const;
     bool validPlacement(const Clip &clip, int track, quint64 excludeId, QString *error) const;
+    bool locateClip(quint64 id,int &track,int &index) const;
+    bool linkedPlacement(const Clip &clip,int track,QString *error) const;
+    void applyLinkedTiming(const Clip &clip);
+    bool hasRoomFor(int count) const;
     void updateDrag(const QPointF &position, Qt::KeyboardModifiers modifiers);
     void endDrag(bool commit);
     void resetDrag();
@@ -177,7 +188,8 @@ private:
     QHash<QString,QVector<float>> waveforms;
     bool snapEnabled = false; // Opt-in; exact numeric edits never snap.
     qint64 snapGuide = -1;
-    Clip clipboardClip;
+    Clip clipboardClip,clipboardPartner;
+    QString clipboardKind;
     bool clipboardValid = false;
 };
 #endif

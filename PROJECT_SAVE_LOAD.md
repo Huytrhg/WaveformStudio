@@ -1,4 +1,4 @@
-# Project Save/Load (Timeline + Media + Effects + Audio + Animation, schema v6)
+# Project Save/Load (Timeline + Media + Effects + Audio + Animation, schema v7)
 
 Based on confirmed Clip Properties commit `63e686ef7aef0688bc681e82ea6c5b4e6635c07b`.
 
@@ -232,6 +232,46 @@ No Timeline Export yet. The existing GPU compositing path can still consume
 the transformed CPU background; animated transforms force background refresh
 and may increase Preview cost. Tests cover interpolation, limits, transition
 envelopes, Undo/Redo and v6 round-trip.
+
+## Media workflow and linked A/V (before Package 6)
+
+Import Video probes metadata using a separate silent QMediaPlayer, without
+changing the current source or playback state. Import Audio prepares the
+audio cache but does not place a clip. Both imports add only a Project Media
+asset. Drag the asset onto a matching Timeline track at the desired time.
+The old Add to Timeline button/double click and placeholder Add Clip UI
+are replaced by drag-only insertion and the Import Media menu.
+
+A Video with an audio stream creates a Video clip and an Audio clip with
+identical timing/source and reciprocal IDs. The first compatible unlocked
+Audio track with space is used, or a new Audio track is created. Embedded
+video audio is suppressed so the mixer only hears the Audio clip. Silent
+videos create no Audio clip. After drop Timeline Preview seeks to the clip
+start and remains paused until Play. If a legacy Media asset lacks audio
+metadata, the first drop requests inspection; drag it again once ready.
+
+Linked clips highlight together. Move/trim either clip changes both at the
+same time; vertical moves must retain media type and the partner stays on
+its own track. Both tracks must be unlocked and placements valid. Split,
+duplicate, copy/cut/paste and Delete operate on both clips. The Unlink
+toolbar button and context action remove only the linkage, keeping the
+original audio suppressed. Undo/Redo restore both clips together. For
+single-track ripple delete or track deletion, unlink affected pairs first
+to prevent accidental desynchronization. Schema v7 persists reciprocal
+links and inspected Media audio metadata; v1-v6 remain readable.
+
+Audio optimization: FFmpeg writes temporary PCM directly to disk with
+one decoder/filter thread, instead of pumping raw samples into GUI events.
+Waveform peak scanning runs on QtConcurrent; the mixer reads ahead roughly
+one second per source. The audio queue requests a 200-ms device buffer and
+feeds up to roughly 160 ms without gating on stale video position callbacks.
+Drift resync requires more than 350 ms error for over one second. The
+playhead repaints only dirty strips and Timeline painting skips off-region
+clips/ticks. These changes reduce likely CPU/IO and audio queue pressure;
+actual Windows playback and hardware latency need measurement. Existing
+audio-reactive effects still react to the combined signal, and PCM mixing
+and FFT remain on the GUI thread. Cache limits remain 512 MiB per source,
+2 GiB total. Source file content is untouched. Qt Concurrent is required.
 
 ## Media Relink (on Open Project)
 

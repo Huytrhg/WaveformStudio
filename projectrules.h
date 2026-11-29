@@ -7,6 +7,8 @@
 #include <cmath>
 #include <limits>
 #include <set>
+#include <map>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -21,6 +23,7 @@ constexpr int TrackSchemaVersion = 3;
 constexpr int AudioSchemaVersion = 4;
 constexpr int EffectClipSchemaVersion = 5;
 constexpr int AnimationSchemaVersion = 6;
+constexpr int LinkedMediaSchemaVersion = 7;
 struct Clip {
     std::uint64_t id = 0;
     std::string name, path, color;
@@ -29,6 +32,7 @@ struct Clip {
     bool audioDetached=false;
     std::string effectType, effectJson;
     WfsAnimation::Settings animation;
+    std::uint64_t linkedId=0;
 };
 struct Track {
     std::string name, color;
@@ -45,7 +49,7 @@ struct Timeline {
     std::uint64_t selectedId = 0;
     int scrollX = 0, scrollY = 0;
 };
-struct Media { std::string name, path, kind = "Video"; Time duration = 0; };
+struct Media { std::string name, path, kind = "Video"; Time duration = 0; int hasAudio=-1; };
 struct Document {
     Timeline timeline;
     std::vector<Media> media;
@@ -103,6 +107,7 @@ inline bool validate(const Document &doc, std::string *error = nullptr)
     if (!validText(doc.previewPath, true) || doc.previewPosition < 0 || doc.previewPosition > MaxTime)
         return fail("Invalid Preview source or position.");
     std::set<std::uint64_t> ids;
+    std::map<std::uint64_t,std::pair<const Clip*,std::string>> links;
     std::size_t count = 0;
     for (const auto &track : t.tracks) {
         if (!validText(track.name) || !validColor(track.color) || (!track.kind.empty() && !validTrackKind(track.kind)))
@@ -147,6 +152,7 @@ inline bool validate(const Document &doc, std::string *error = nullptr)
                 return fail("Invalid or unsupported source timing metadata.");
             if (clip.timing.start + clip.timing.duration > t.duration)
                 return fail("A clip ends beyond the saved Timeline duration.");
+            if(clip.linkedId)links.emplace(clip.id,std::make_pair(&clip,effectiveTrackKind(track)));
             sorted.push_back(clip.timing);
         }
         // O(n log n), not quadratic, even for an untrusted file with many clips.
@@ -155,11 +161,26 @@ inline bool validate(const Document &doc, std::string *error = nullptr)
             if (sorted[i].start < sorted[i-1].start + sorted[i-1].duration)
                 return fail("Saved clips overlap on the same track.");
     }
+    for(const auto &entry:links){
+        const auto &a=*entry.second.first;const auto it=links.find(a.linkedId);
+        if(it==links.end() || a.id==a.linkedId)return fail("Missing linked media partner.");
+        const auto &b=*it->second.first;
+        const auto &kind=entry.second.second;
+        if(b.linkedId!=a.id || a.path.empty() || a.path!=b.path ||
+            !a.effectType.empty() || !b.effectType.empty() ||
+            a.timing.start!=b.timing.start || a.timing.duration!=b.timing.duration ||
+            a.timing.sourceIn!=b.timing.sourceIn || a.timing.sourceDuration!=b.timing.sourceDuration ||
+            a.timing.sourceDuration<=0 ||
+            !((kind=="Video" && it->second.second=="Audio" && a.audioDetached && !b.audioDetached) ||
+              (kind=="Audio" && it->second.second=="Video" && !a.audioDetached && b.audioDetached)))
+            return fail("Invalid linked Video/Audio pair.");
+    }
     if (t.selectedId && ids.count(t.selectedId) == 0) return fail("Selected clip ID does not exist.");
     std::set<std::string> mediaPaths;
     for (const auto &media : doc.media) {
         if (!validText(media.name) || !validText(media.path) ||
-            (media.kind != "Video" && media.kind != "Audio") || media.duration < 0 || media.duration > MaxTime)
+            (media.kind != "Video" && media.kind != "Audio") || media.duration < 0 || media.duration > MaxTime ||
+            media.hasAudio < -1 || media.hasAudio > 1)
             return fail("Invalid Media asset or duration.");
         if (!mediaPaths.insert(media.path).second) return fail("Duplicate Media source path.");
     }

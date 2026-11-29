@@ -299,6 +299,45 @@ private slots:
         QVERIFY(!decode(QJsonDocument(bad).toJson(),path,&loaded,&error));
         QCOMPARE(encode(loaded,path),before);
     }
+    void linkedMediaEditingAndSaveLoad() {
+        QTemporaryDir dir;QVERIFY(dir.isValid());QString error;
+        TimelineWidget w;const QString source=dir.filePath("video.mp4");put(source);
+        QVERIFY(w.insertDroppedMedia("Video",source,"Video",10000,true,0,0));
+        auto t=w.projectTimeline();QCOMPARE(w.clipCount(0),1);QCOMPARE(w.clipCount(1),1);
+        QVERIFY(t.tracks[0].clips[0].audioDetached);
+        QCOMPARE(t.tracks[0].clips[0].linkedId,t.tracks[1].clips[0].id);
+        QCOMPARE(t.tracks[1].clips[0].linkedId,t.tracks[0].clips[0].id);
+        QVERIFY(w.canUnlinkSelected());
+        QVERIFY(w.setSelectedClipTiming(2000,8000,&error));
+        QCOMPARE(w.clipProperties(1,0).start,qint64(2000));QCOMPARE(w.clipProperties(1,0).duration,qint64(8000));
+        w.undo();QCOMPARE(w.clipProperties(1,0).start,qint64(0));w.redo();
+        w.selectClip(1,0);QVERIFY(w.setSelectedClipTiming(3000,7000,&error));
+        QCOMPARE(w.clipProperties(0,0).start,qint64(3000));QCOMPARE(w.clipProperties(0,0).duration,qint64(7000));
+        w.setPlayhead(6000);QVERIFY(w.splitSelectedClip());
+        QCOMPARE(w.clipCount(0),2);QCOMPARE(w.clipCount(1),2);
+        QCOMPARE(w.clipProperties(0,1).sourceIn,qint64(3000));
+        auto doc=emptyDocument();doc.timeline=w.projectTimeline();doc.media.push_back({"Video",source.toStdString(),"Video",10000,1});
+        const QString path=dir.filePath("linked.wfsproject");Document loaded;
+        QVERIFY2(write(path,doc,&error),qPrintable(error));QVERIFY2(read(path,&loaded,&error),qPrintable(error));
+        QCOMPARE(root(loaded,path).value("version").toInt(),LinkedMediaSchemaVersion);
+        QCOMPARE(contentFingerprint(doc),contentFingerprint(loaded));QCOMPARE(loaded.media[0].hasAudio,1);
+        QVERIFY(w.restoreProjectTimeline(loaded.timeline,&error));QVERIFY(w.canUnlinkSelected());
+        QVERIFY(w.duplicateSelectedClip());QCOMPARE(w.clipCount(0),3);QCOMPARE(w.clipCount(1),3);
+        QVERIFY(w.copySelectedClip());w.setPlayhead(30000);QVERIFY(w.pasteClip());
+        QCOMPARE(w.clipCount(0),4);QCOMPARE(w.clipCount(1),4);
+        QVERIFY(w.unlinkSelected());QVERIFY(!w.canUnlinkSelected());
+        const auto before=w.clipProperties(0,3).start;
+        w.selectClip(1,3);QVERIFY(w.setSelectedClipTiming(40000,4000,&error));
+        QCOMPARE(w.clipProperties(0,3).start,before);
+        w.undo();w.undo();QVERIFY(w.canUnlinkSelected());
+        auto locked=w.projectTimeline();locked.tracks[0].locked=true;
+        QVERIFY(w.restoreProjectTimeline(locked,&error));w.selectClip(1,3);
+        QVERIFY(!w.setSelectedClipTiming(50000,4000,&error));QVERIFY(!w.unlinkSelected());
+        auto bad=loaded;bad.timeline.tracks[0].clips[0].linkedId=9999;
+        QVERIFY(!decode(encode(bad,path),path,&loaded,&error));
+        TimelineWidget silent;QVERIFY(silent.insertDroppedMedia("Video",source,"Silent",10000,false,0,0));
+        QCOMPARE(silent.clipCount(1),0);QVERIFY(!silent.canUnlinkSelected());
+    }
     void idsAndNavigationFingerprint() {
         QTemporaryDir dir;auto doc=sample(dir.path());doc.timeline.tracks[0].clips[0].id=9007199254740993ULL;
         doc.timeline.selectedId=9007199254740993ULL;Document loaded;QString error;

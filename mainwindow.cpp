@@ -11,6 +11,9 @@
 #include "timelineaudio.h"
 #include "timelineeffectplan.h"
 #include "effectclipeditor.h"
+#include <QDrag>
+#include <QMimeData>
+#include <QListWidget>
 #include "effectprojectstate.h"
 
 #include <QPainter>
@@ -2673,30 +2676,39 @@ MainWindow::MainWindow(QWidget *parent)
     projectTitle->setObjectName("sectionTitle");
     projectLayout->addWidget(projectTitle);
 
-    QListWidget *projectMediaList = new QListWidget(projectPage);
+    class ProjectMediaList final : public QListWidget {
+    public:
+        explicit ProjectMediaList(QWidget *parent):QListWidget(parent){
+            setDragEnabled(true);setDragDropMode(QAbstractItemView::DragOnly);setDefaultDropAction(Qt::CopyAction);
+        }
+    protected:
+        void startDrag(Qt::DropActions) override {
+            const auto *item=currentItem();
+            if(!item || item->data(Qt::UserRole).toString().isEmpty() ||
+                item->data(Qt::UserRole+1).toLongLong()<=0)return;
+            auto *mime=new QMimeData;mime->setData("application/x-wfs-media",item->data(Qt::UserRole).toString().toUtf8());
+            auto *drag=new QDrag(this);drag->setMimeData(mime);drag->exec(Qt::CopyAction);drag->deleteLater();
+        }
+    };
+    QListWidget *projectMediaList = new ProjectMediaList(projectPage);
     projectMediaList->setObjectName("projectMediaList");
     projectMediaList->setSelectionMode(QAbstractItemView::SingleSelection);
     projectMediaList->addItem("No media imported yet");
     projectMediaList->item(0)->setFlags(Qt::NoItemFlags);
-    projectMediaList->setToolTip("Imported video and audio assets appear here.");
+    projectMediaList->setToolTip("Drag imported media onto the matching Timeline track.");
     projectLayout->addWidget(projectMediaList, 1);
 
     QPushButton *projectImportVideoButton = new QPushButton("+ Import Video", projectPage);
     projectLayout->addWidget(projectImportVideoButton);
     QHBoxLayout *mediaActionsLayout = new QHBoxLayout;
-    QPushButton *addMediaToTimelineButton = new QPushButton("Add to Timeline", projectPage);
-    addMediaToTimelineButton->setObjectName("addMediaToTimelineButton");
     QPushButton *removeProjectMediaButton = new QPushButton("Remove", projectPage);
-    addMediaToTimelineButton->setEnabled(false);
     removeProjectMediaButton->setEnabled(false);
-    mediaActionsLayout->addWidget(addMediaToTimelineButton);
     mediaActionsLayout->addWidget(removeProjectMediaButton);
     projectLayout->addLayout(mediaActionsLayout);
-    auto updateMediaActionState = [projectMediaList, addMediaToTimelineButton, removeProjectMediaButton]() {
+    auto updateMediaActionState = [projectMediaList, removeProjectMediaButton]() {
         QListWidgetItem *item = projectMediaList->currentItem();
         const bool valid = item && item->data(Qt::UserRole).isValid();
         removeProjectMediaButton->setEnabled(valid);
-        addMediaToTimelineButton->setEnabled(valid && item->data(Qt::UserRole + 1).toLongLong() > 0);
     };
     connect(projectMediaList, &QListWidget::currentRowChanged, this,
             [updateMediaActionState](int) { updateMediaActionState(); });
@@ -2737,29 +2749,6 @@ MainWindow::MainWindow(QWidget *parent)
 
     connect(projectImportVideoButton, &QPushButton::clicked,
             this, &MainWindow::openVideo);
-    const auto addSelectedProjectMediaToTimeline = [this, projectMediaList, updateMediaActionState]() {
-        QListWidgetItem *item = projectMediaList->currentItem();
-        if (!item || !item->data(Qt::UserRole).isValid()) return;
-        const QString path = item->data(Qt::UserRole).toString();
-        const qint64 mediaDuration = item->data(Qt::UserRole + 1).toLongLong();
-        if (mediaDuration <= 0) {
-            QMessageBox::warning(this, "Media not ready",
-                                 "The media duration is not available yet. Finish importing the media first.");
-            return;
-        }
-        const QString kind=item->data(Qt::UserRole+2).toString();
-        if (!timelineWidget->addMediaClip(kind=="Audio"?"Audio":"Video", path, item->text(), mediaDuration)) {
-            QMessageBox::warning(this, "Media not added",
-                                 "Check that the destination track is unlocked and the clip fits within the Timeline limits.");
-            return;
-        }
-        statusBar()->showMessage("Added to Timeline: " + item->text(), 4000);
-        updateMediaActionState();
-    };
-    connect(addMediaToTimelineButton, &QPushButton::clicked,
-            this, addSelectedProjectMediaToTimeline);
-    connect(projectMediaList, &QListWidget::itemDoubleClicked, this,
-            [addSelectedProjectMediaToTimeline](QListWidgetItem *) { addSelectedProjectMediaToTimeline(); });
     connect(removeProjectMediaButton, &QPushButton::clicked, this,
             [this, projectMediaList, updateMediaActionState]() {
         QListWidgetItem *item = projectMediaList->currentItem();
@@ -2771,7 +2760,7 @@ MainWindow::MainWindow(QWidget *parent)
                 "Files on disk and existing Timeline clips will not be deleted.",
                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
             return;
-        if (pendingTimelineVideoPath == path) pendingTimelineVideoPath.clear();
+        if (pendingTimelineVideoPath == path) cancelVideoProbe();
         delete projectMediaList->takeItem(projectMediaList->row(item));
         if (projectMediaList->count() == 0) {
             auto *placeholder = new QListWidgetItem("No media imported yet", projectMediaList);
@@ -3836,6 +3825,8 @@ MainWindow::MainWindow(QWidget *parent)
     QLabel *timelineTitle=new QLabel("TIMELINE");timelineTitle->setObjectName("sectionTitle");
     QPushButton *addTrackButton=new QPushButton("+ Add Track"),*addClipButton=new QPushButton("+ Add Clip");
     QPushButton *undoTimelineButton=new QPushButton("Undo"),*redoTimelineButton=new QPushButton("Redo");
+    QPushButton *unlinkButton=new QPushButton("Unlink");unlinkButton->setEnabled(false);
+    unlinkButton->setToolTip("Separate the selected linked video/audio pair.");
     QPushButton *timelinePreviewButton=new QPushButton("Timeline Preview");timelinePreviewButton->setCheckable(true);
     timelinePreviewButton->setToolTip("Switch between Timeline playback and the original single-source Preview.");
     QPushButton *snapTimelineButton=new QPushButton("Snap");snapTimelineButton->setCheckable(true);
@@ -3843,6 +3834,7 @@ MainWindow::MainWindow(QWidget *parent)
     QPushButton *zoomOutButton=new QPushButton("−"),*zoomInButton=new QPushButton("+");
     timelineHeader->addWidget(timelineTitle);timelineHeader->addStretch();
     timelineHeader->addWidget(undoTimelineButton);timelineHeader->addWidget(redoTimelineButton);timelineHeader->addWidget(addClipButton);timelineHeader->addWidget(addTrackButton);
+    timelineHeader->addWidget(unlinkButton);
     timelineHeader->addWidget(timelinePreviewButton);timelineHeader->addWidget(snapTimelineButton);timelineHeader->addWidget(zoomOutButton);timelineHeader->addWidget(zoomInButton);
     timelineLayout->addLayout(timelineHeader);
     timelineWidget=new TimelineWidget;timelineScrollArea=new QScrollArea;
@@ -3860,7 +3852,18 @@ MainWindow::MainWindow(QWidget *parent)
     }
     addTrackButton->setMenu(addTrackMenu);
     connect(snapTimelineButton,&QPushButton::toggled,timelineWidget,&TimelineWidget::setSnappingEnabled);
-    connect(addClipButton,&QPushButton::clicked,this,[this](){QString path=QFileDialog::getOpenFileName(this,"Add Timeline Clip",QDir::homePath(),"Media Files (*.mp4 *.m4v *.mov *.mkv *.avi *.wmv *.mp3 *.wav *.aac);;All Files (*.*)");if(path.isEmpty())return;QString t=(path.endsWith(".mp3",Qt::CaseInsensitive)||path.endsWith(".wav",Qt::CaseInsensitive)||path.endsWith(".aac",Qt::CaseInsensitive))?"Audio":"Video";timelineWidget->addClip(t,QFileInfo(path).fileName(),player->duration()>0?player->duration():10000);});
+    addClipButton->setText("Import Media");
+    auto *importMediaMenu=new QMenu(addClipButton);
+    connect(importMediaMenu->addAction("Import Video"),&QAction::triggered,this,&MainWindow::openVideo);
+    connect(importMediaMenu->addAction("Import Audio"),&QAction::triggered,this,&MainWindow::importAudio);
+    addClipButton->setMenu(importMediaMenu);
+    connect(unlinkButton,&QPushButton::clicked,timelineWidget,&TimelineWidget::unlinkSelected);
+    connect(timelineWidget,&TimelineWidget::selectedClipChanged,this,[this,unlinkButton]{
+        unlinkButton->setEnabled(timelineWidget->canUnlinkSelected());
+    });
+    connect(timelineWidget,&TimelineWidget::historyChanged,this,[this,unlinkButton]{
+        unlinkButton->setEnabled(timelineWidget->canUnlinkSelected());
+    });
     undoTimelineButton->setEnabled(false);redoTimelineButton->setEnabled(false);
     connect(undoTimelineButton,&QPushButton::clicked,timelineWidget,&TimelineWidget::undo);
     connect(redoTimelineButton,&QPushButton::clicked,timelineWidget,&TimelineWidget::redo);
@@ -3885,12 +3888,28 @@ MainWindow::MainWindow(QWidget *parent)
         item->setData(Qt::UserRole,path);item->setData(Qt::UserRole+1,length);
         item->setData(Qt::UserRole+2,QStringLiteral("Audio"));item->setToolTip(path);
         projectMediaList->setCurrentItem(item);updateMediaActionState();
-        if(!timelineWidget->addMediaClip("Audio",path,item->text(),length))
-            statusBar()->showMessage("Audio imported to Media; unlock an Audio track to add the clip.",7000);
-        else statusBar()->showMessage("Audio imported to Media and Timeline.",5000);
-        if(player->source().isEmpty() && !timelinePlayback->active())timelinePlayback->enter();
+        statusBar()->showMessage("Audio imported. Drag it onto an Audio track.",5000);
     });
     timelinePlayback=new TimelinePlayback(this);
+    connect(timelineWidget,&TimelineWidget::mediaDropRequested,this,[this,projectMediaList](const QString &path,int track,qint64 start){
+        for(int i=0;i<projectMediaList->count();++i){
+            auto *item=projectMediaList->item(i);
+            if(item->data(Qt::UserRole).toString()!=path)continue;
+            const QString kind=item->data(Qt::UserRole+2).toString();
+            if(kind!=timelineWidget->trackKind(track)){
+                statusBar()->showMessage("Drop media on a matching Video or Audio track.",5000);return;
+            }
+            if(kind=="Video" && !item->data(Qt::UserRole+3).isValid()){
+                probeVideo(path);return; // Old projects lack audio metadata; retry the drop after probe.
+            }
+            if(timelineWidget->insertDroppedMedia(kind,path,item->text(),item->data(Qt::UserRole+1).toLongLong(),
+                item->data(Qt::UserRole+3).toBool(),track,start)){
+                timelinePlayback->seek(start); // Pause, seek and display the new clip; never auto-play.
+                statusBar()->showMessage("Added to Timeline: "+item->text(),4000);
+            }
+            return;
+        }
+    });
     connect(timelineWidget,&TimelineWidget::editRejected,this,[this](const QString &reason){statusBar()->showMessage(reason,5000);});
     connect(timelineWidget,&TimelineWidget::historyChanged,this,[this]{
         if(!timelineWidget->hasActiveGesture() && !timelinePlayback->active())
@@ -5050,6 +5069,7 @@ MainWindow::MainWindow(QWidget *parent)
 
 MainWindow::~MainWindow()
 {
+    cancelVideoProbe();
     if(timelinePlayback)timelinePlayback->leave(false);
     if(timelineAudio)timelineAudio->reset();
     spectrumTimer->stop();
@@ -5076,61 +5096,71 @@ void MainWindow::openVideo()
         return;
     }
 
-    if(timelinePlayback)timelinePlayback->leave(false);
-    player->stop();
-    setTimelinePreviewBlank(false,QString());
-
-    videoInfoLabel->setText(
-        QFileInfo(fileName).fileName()
-        );
-
-    if (QListWidget *mediaList = findChild<QListWidget *>("projectMediaList")) {
-        if (mediaList->count() == 1 &&
-            mediaList->item(0)->flags() == Qt::NoItemFlags) {
-            mediaList->clear();
-        }
-        const QString mediaName = QFileInfo(fileName).fileName();
-        bool alreadyListed = false;
-        for (int i = 0; i < mediaList->count(); ++i) {
-            if (mediaList->item(i)->data(Qt::UserRole).toString() == fileName) {
-                mediaList->setCurrentRow(i);
-                mediaList->item(i)->setData(Qt::UserRole + 2, QString("Video"));
-                alreadyListed = true;
-                break;
-            }
-        }
-        if (!alreadyListed) {
-            auto *item = new QListWidgetItem(mediaName, mediaList);
-            item->setData(Qt::UserRole, fileName);
-            item->setData(Qt::UserRole + 1, qint64(0));
-            item->setData(Qt::UserRole + 2, QString("Video"));
-            item->setToolTip(fileName);
-            mediaList->setCurrentItem(item);
-        }
-    }
-
-    pendingTimelineVideoPath = fileName;
-    player->setSource(QUrl::fromLocalFile(fileName));
-
-    spectrumTimer->stop();
-    spectrumAnalyzer->analyzeFile(fileName);
-
-    positionSlider->setValue(0);
-    positionSlider->setEnabled(true);
-
-    updateTimeLabel(0, 0);
-
-    statusBar()->showMessage(
-        "Loading video: " + QFileInfo(fileName).fileName(),
-        5000
-        );
-
-    player->play();
+    probeVideo(fileName);
 }
 
 // =============================================================
 // PLAY / PAUSE
 // =============================================================
+
+void MainWindow::cancelVideoProbe()
+{
+    pendingTimelineVideoPath.clear();
+    if(mediaProbe){
+        auto *probe=mediaProbe;mediaProbe=nullptr;
+        probe->disconnect(this);probe->stop();probe->deleteLater();
+    }
+}
+void MainWindow::probeVideo(const QString &path)
+{
+    if(!pendingTimelineVideoPath.isEmpty()){
+        statusBar()->showMessage("A video is being inspected. Please retry after metadata is ready.",5000);return;
+    }
+    auto *list=findChild<QListWidget *>("projectMediaList");
+    if(!list)return;
+    for(int i=0;i<list->count();++i){
+        auto *item=list->item(i);
+        if(item->data(Qt::UserRole).toString()==path && item->data(Qt::UserRole+2).toString()=="Video" &&
+            item->data(Qt::UserRole+3).isValid()){
+            list->setCurrentItem(item);statusBar()->showMessage("Media already imported. Drag it onto a Video track.",5000);return;
+        }
+    }
+    pendingTimelineVideoPath=path;
+    auto *probe=new QMediaPlayer(this);mediaProbe=probe;
+    const auto finish=[this,probe,path](bool success){
+        if(mediaProbe!=probe)return;
+        const qint64 length=probe->duration();const bool hasAudio=probe->hasAudio();
+        success=success && probe->hasVideo() && length>0 && length<=WfsProject::MaxTime;
+        cancelVideoProbe();
+        if(!success){statusBar()->showMessage("Cannot read video metadata: "+QFileInfo(path).fileName(),7000);return;}
+        auto *list=findChild<QListWidget *>("projectMediaList");if(!list)return;
+        QListWidgetItem *item=nullptr;
+        for(int i=0;i<list->count();++i)if(list->item(i)->data(Qt::UserRole).toString()==path){item=list->item(i);break;}
+        if(!item){
+            if(list->count()==1 && list->item(0)->flags()==Qt::NoItemFlags)list->clear();
+            item=new QListWidgetItem(QFileInfo(path).fileName(),list);
+        }
+        item->setData(Qt::UserRole,path);item->setData(Qt::UserRole+1,length);
+        item->setData(Qt::UserRole+2,QStringLiteral("Video"));item->setData(Qt::UserRole+3,hasAudio);item->setToolTip(path);
+        list->setCurrentItem(item);
+        statusBar()->showMessage("Video ready. Drag it onto a Video track.",5000);
+    };
+    const auto check=[this,probe,finish]{
+        if(mediaProbe!=probe)return;
+        const auto status=probe->mediaStatus();
+        if(status==QMediaPlayer::InvalidMedia){finish(false);return;}
+        if((status==QMediaPlayer::LoadedMedia || status==QMediaPlayer::BufferedMedia) &&
+            probe->duration()>0 && probe->hasVideo())finish(true);
+    };
+    connect(probe,&QMediaPlayer::mediaStatusChanged,this,[check]{check();},Qt::QueuedConnection);
+    connect(probe,&QMediaPlayer::durationChanged,this,[check]{check();},Qt::QueuedConnection);
+    connect(probe,&QMediaPlayer::hasVideoChanged,this,[check]{check();},Qt::QueuedConnection);
+    connect(probe,&QMediaPlayer::hasAudioChanged,this,[check]{check();},Qt::QueuedConnection);
+    connect(probe,&QMediaPlayer::errorOccurred,this,[finish]{finish(false);},Qt::QueuedConnection);
+    QTimer::singleShot(15000,probe,[finish]{finish(false);});
+    statusBar()->showMessage("Inspecting video: "+QFileInfo(path).fileName());
+    probe->setSource(QUrl::fromLocalFile(path)); // No audio/video output, no play().
+}
 
 void MainWindow::importAudio()
 {
@@ -5201,31 +5231,7 @@ void MainWindow::updateDuration(qint64 duration)
 
     updateTimeLabel(player->position(), duration);
 
-    // Cache the source duration on its Project Media item for later Timeline insertion.
-    if (QListWidget *mediaList = findChild<QListWidget *>("projectMediaList")) {
-        const QString currentPath = player->source().toLocalFile();
-        for (int i = 0; i < mediaList->count(); ++i) {
-            QListWidgetItem *item = mediaList->item(i);
-            if (item->data(Qt::UserRole).toString() == currentPath) {
-                item->setData(Qt::UserRole + 1, duration);
-                if (item == mediaList->currentItem()) {
-                    if (QPushButton *addButton = findChild<QPushButton *>("addMediaToTimelineButton"))
-                        addButton->setEnabled(duration > 0);
-                }
-                break;
-            }
-        }
-    }
-    // Add each imported source to Video 1 only after Qt reports its real duration.
-    if (timelineWidget && duration > 0 && !pendingTimelineVideoPath.isEmpty() &&
-        player->source().toLocalFile() == pendingTimelineVideoPath) {
-        timelineWidget->addImportedVideoClip(
-            pendingTimelineVideoPath,
-            QFileInfo(pendingTimelineVideoPath).fileName(),
-            duration);
-        pendingTimelineVideoPath.clear();
-    }
-    if (timelineWidget) timelineWidget->setTimelineDuration(duration);
+
 }
 
 // =============================================================

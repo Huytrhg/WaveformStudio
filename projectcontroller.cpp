@@ -136,6 +136,7 @@ WfsProject::Document ProjectController::snapshot() const
         m.duration = item->data(Qt::UserRole+1).toLongLong();
         const QString kind = item->data(Qt::UserRole+2).toString();
         m.kind = text(kind.isEmpty() ? QStringLiteral("Video") : kind);
+        if(item->data(Qt::UserRole+3).isValid())m.hasAudio=item->data(Qt::UserRole+3).toBool()?1:0;
         doc.media.push_back(std::move(m));
     }
     const QString source = window_->player->source().toLocalFile();
@@ -169,6 +170,9 @@ void ProjectController::report(const QString &title, const QString &message)
 bool ProjectController::canReplaceProject()
 {
     if (applying_ || prompting_) return false;
+    if(!window_->pendingTimelineVideoPath.isEmpty()){
+        report(tr("Video import in progress"),tr("Finish inspecting the video before changing projects."));return false;
+    }
     if(window_->timelineAudio && window_->timelineAudio->importPending()){
         report(tr("Audio import in progress"),tr("Finish the import or click Import Audio again to cancel it."));return false;
     }
@@ -200,15 +204,8 @@ bool ProjectController::saveProject(bool saveAs)
     if(window_->timelineAudio && window_->timelineAudio->importPending()){
         report(tr("Audio import in progress"),tr("Finish or cancel the audio import before saving."));return false;
     }
-    if (!window_->pendingTimelineVideoPath.isEmpty()) {
-        const auto status = window_->player->mediaStatus();
-        if (status != QMediaPlayer::LoadingMedia && status != QMediaPlayer::InvalidMedia &&
-            window_->player->duration() > 0 &&
-            window_->player->source().toLocalFile() == window_->pendingTimelineVideoPath)
-            window_->updateDuration(window_->player->duration());
-        if (!window_->pendingTimelineVideoPath.isEmpty()) {
-            report(tr("Media still loading"), tr("Wait until the imported video's duration is available, then save again.")); return false;
-        }
+    if(!window_->pendingTimelineVideoPath.isEmpty()){
+        report(tr("Media still loading"),tr("Finish inspecting the video before saving."));return false;
     }
     QString path = projectPath_;
     if (saveAs || path.isEmpty()) {
@@ -298,7 +295,7 @@ void ProjectController::applyDocument(const WfsProject::Document &doc, const QSt
     QScopedValueRollback<bool> guard(applying_, true);
     ++generation_; restoreTimeout_.stop(); positionPending_ = false;
     if(window_->timelinePlayback)window_->timelinePlayback->leave(false);
-    window_->pendingTimelineVideoPath.clear(); window_->spectrumTimer->stop();
+    window_->cancelVideoProbe(); window_->spectrumTimer->stop();
     originalNew_->trigger(); // The exact, existing renderer/analyzer reset code remains unchanged.
     window_->isSeeking = false;
     QString error;
@@ -311,6 +308,7 @@ void ProjectController::applyDocument(const WfsProject::Document &doc, const QSt
         auto *item = new QListWidgetItem(qtext(m.name), media_);
         item->setData(Qt::UserRole, qtext(m.path)); item->setData(Qt::UserRole+1, qlonglong(m.duration));
         item->setData(Qt::UserRole+2, qtext(m.kind)); item->setToolTip(qtext(m.path));
+        if(m.hasAudio>=0)item->setData(Qt::UserRole+3,m.hasAudio!=0);
     }
     if (media_->count() == 0) {
         auto *placeholder = new QListWidgetItem("No media imported yet", media_); placeholder->setFlags(Qt::NoItemFlags);

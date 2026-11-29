@@ -29,7 +29,7 @@ TimelinePlayback::TimelinePlayback(MainWindow *window) : QObject(window),window_
     connect(window_->timelineWidget,&TimelineWidget::historyChanged,this,[this]{
         if(!active_ || refreshQueued_)return;
         refreshQueued_=true;
-        QTimer::singleShot(0,this,[this]{refreshQueued_=false;refreshPlan();});
+        QTimer::singleShot(0,this,[this]{if(!refreshQueued_)return;refreshQueued_=false;refreshPlan();});
     });
 }
 
@@ -42,10 +42,6 @@ void TimelinePlayback::refreshVideoAnimations(const WfsProject::Timeline &timeli
 bool TimelinePlayback::activate()
 {
     if(active_)return true;
-    if(!window_->pendingTimelineVideoPath.isEmpty()) {
-        window_->statusBar()->showMessage(tr("Wait for Import Video to finish before using Timeline Preview."),5000);
-        return false;
-    }
     const auto timeline=window_->timelineWidget->projectTimeline();
     plan_=WfsVideoPlan::build(timeline);effectPlan_=WfsEffectPlan::build(timeline);
     refreshVideoAnimations(timeline);
@@ -114,6 +110,8 @@ void TimelinePlayback::refreshPlan()
 void TimelinePlayback::seek(qint64 position)
 {
     if(!activate())return;
+    running_=false;window_->player->pause();window_->timelineAudio->suspend();
+    if(refreshQueued_){refreshQueued_=false;refreshPlan();}
     // Scrubbing coalesces rapid mouse moves and always pauses. Exact target
     // time is maintained while Qt loads/seeks the chosen media.
     running_=false;window_->player->pause();window_->timelineAudio->suspend();
@@ -232,6 +230,7 @@ void TimelinePlayback::tick()
         if(!seekIssued_){
             if(!player->isSeekable() && targetSource_!=0)return;
             seekIssued_=true;
+            player->pause(); // Request the paused state before decoding the initial seek frame.
             if(player->position()!=targetSource_)player->setPosition(targetSource_);
         }
         if(qAbs(player->position()-targetSource_)>seekToleranceMs)return;

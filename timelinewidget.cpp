@@ -147,6 +147,7 @@ bool TimelineWidget::removeTrack(int track)
     if (mode!=Idle || track<0 || track>=tracks.size()) return rejectEdit(tr("Select a track first."));
     if (tracks[track].locked) return rejectEdit(tr("Unlock the track before deleting."));
     if (tracks.size()<=1) return rejectEdit(tr("Keep at least one track."));
+    for(const auto &clip:tracks[track].clips)if(clip.linkedId)return rejectEdit(tr("Unlink the clips before deleting this track."));
     const quint64 id=selectionId();
     const int previousTrack=selectedTrack;
     tracks.removeAt(track);
@@ -184,9 +185,121 @@ bool TimelineWidget::canAllocateClip() const
     return count<WfsProject::MaxClips;
 }
 
+bool TimelineWidget::hasRoomFor(int count) const
+{
+    std::size_t used=0;
+    for(const auto &t:tracks)used+=std::size_t(t.clips.size());
+    return count>0 && used+std::size_t(count)<=WfsProject::MaxClips && nextClipId>0 &&
+        nextClipId<=quint64((std::numeric_limits<qint64>::max)())-quint64(count-1);
+}
+bool TimelineWidget::locateClip(quint64 id,int &track,int &index) const
+{
+    if(id)for(int t=0;t<tracks.size();++t)for(int i=0;i<tracks[t].clips.size();++i)
+        if(tracks[t].clips[i].id==id){track=t;index=i;return true;}
+    return false;
+}
+bool TimelineWidget::linkedPlacement(const Clip &clip,int track,QString *error) const
+{
+    if(!clip.linkedId)return true;
+    int pt=-1,pc=-1,st=-1,sc=-1;
+    if(!locateClip(clip.linkedId,pt,pc) || !locateClip(clip.id,st,sc) ||
+        track<0 || track>=tracks.size() || tracks[track].kind!=tracks[st].kind ||
+        tracks[st].locked || tracks[pt].locked){
+        setError(error,tr("Linked clips require unlocked matching tracks. Unlink to edit separately."));return false;
+    }
+    Clip partner=tracks[pt].clips[pc];
+    partner.start=clip.start;partner.duration=clip.duration;partner.sourceIn=clip.sourceIn;
+    return validPlacement(partner,pt,partner.id,error);
+}
+void TimelineWidget::applyLinkedTiming(const Clip &clip)
+{
+    int t=-1,i=-1;
+    if(locateClip(clip.linkedId,t,i)){
+        auto &p=tracks[t].clips[i];p.start=clip.start;p.duration=clip.duration;p.sourceIn=clip.sourceIn;
+    }
+}
+bool TimelineWidget::canUnlinkSelected() const
+{
+    if(mode!=Idle || !selectionValid() || tracks[selectedTrack].locked)return false;
+    int t=-1,i=-1;
+    return locateClip(tracks[selectedTrack].clips[selectedClip].linkedId,t,i) && !tracks[t].locked;
+}
+bool TimelineWidget::unlinkSelected()
+{
+    if(!canUnlinkSelected())return rejectEdit(tr("Select a linked clip and unlock both tracks."));
+    auto &clip=tracks[selectedTrack].clips[selectedClip];int t=-1,i=-1;
+    locateClip(clip.linkedId,t,i);
+    tracks[t].clips[i].linkedId=0;clip.linkedId=0;
+    commitEdit();return true;
+}
+bool TimelineWidget::insertDroppedMedia(const QString &kind,const QString &path,const QString &name,qint64 length,
+                                        bool hasAudio,int target,qint64 start)
+{
+    const bool pair=kind=="Video" && hasAudio;
+    if(mode!=Idle || !hasRoomFor(pair?2:1) || path.isEmpty() || length<=0 ||
+        !WfsProject::validText(path.toUtf8().toStdString()) || !WfsProject::validText(name.toUtf8().toStdString()) ||
+        target<0 || target>=tracks.size() || (kind!="Audio" && kind!="Video") || tracks[target].kind!=kind)
+        return rejectEdit(tr("Drop media onto a compatible unlocked track."));
+    Clip c;c.name=name;c.sourcePath=path;c.start=start;c.duration=length;c.sourceDuration=length;
+    QString error;
+    if(!validPlacement(c,target,0,&error))return rejectEdit(error);
+    int audioTrack=-1;
+    Clip audio=c;
+    if(pair){
+        audio.name+=tr(" (Audio)");
+        for(int i=0;i<tracks.size();++i)if(tracks[i].kind=="Audio" && validPlacement(audio,i,0,nullptr)){
+            audioTrack=i;break;
+        }
+        if(audioTrack<0){
+            if(std::size_t(tracks.size())>=WfsProject::MaxTracks)return rejectEdit(tr("No available Audio track."));
+            QString label;int n=1;do{label=QString("Audio %1").arg(n++);}while(!trackNameAvailable(label));
+            audioTrack=appendTrack(label,"Audio");
+        }
+        c.audioDetached=true;
+    }
+    c.id=nextClipId++;c.color=tracks[target].color;
+    if(pair){
+        audio.id=nextClipId++;audio.color=tracks[audioTrack].color;
+        c.linkedId=audio.id;audio.linkedId=c.id;
+        tracks[audioTrack].clips.append(audio);
+    }
+    tracks[target].clips.append(c);selectedTrack=target;selectedClip=int(tracks[target].clips.size())-1;
+    duration=qMax(duration,qMin(maxTime,start+length+10000));
+    commitEdit();
+    return true;
+}
+
+bool TimelineWidget::insertLinkedCopies(int target,Clip primary,Clip partner,const QString &kind,int preferred)
+{
+    if(!hasRoomFor(2) || target<0 || target>=tracks.size() || tracks[target].kind!=kind ||
+        (kind!="Video" && kind!="Audio"))return rejectEdit(tr("Choose a matching track with room for the linked pair."));
+    QString error;
+    if(!validPlacement(primary,target,0,&error))return rejectEdit(error);
+    const QString other=kind=="Video"?QStringLiteral("Audio"):QStringLiteral("Video");
+    partner.start=primary.start;partner.duration=primary.duration;partner.sourceIn=primary.sourceIn;
+    int destination=-1;
+    if(preferred>=0 && preferred<tracks.size() && tracks[preferred].kind==other &&
+        validPlacement(partner,preferred,0,nullptr))destination=preferred;
+    if(destination<0)for(int i=0;i<tracks.size();++i)
+        if(tracks[i].kind==other && validPlacement(partner,i,0,nullptr)){destination=i;break;}
+    if(destination<0){
+        if(std::size_t(tracks.size())>=WfsProject::MaxTracks)return rejectEdit(tr("No space for linked partner."));
+        QString label;int n=1;do{label=QString("%1 %2").arg(other).arg(n++);}while(!trackNameAvailable(label));
+        destination=appendTrack(label,other);
+    }
+    primary.id=nextClipId++;partner.id=nextClipId++;
+    primary.linkedId=partner.id;partner.linkedId=primary.id;
+    primary.color=tracks[target].color;partner.color=tracks[destination].color;
+    tracks[target].clips.append(primary);tracks[destination].clips.append(partner);
+    selectedTrack=target;selectedClip=int(tracks[target].clips.size())-1;
+    duration=qMax(duration,qMin(maxTime,primary.start+primary.duration+10000));
+    commitEdit();return true;
+}
+
 bool TimelineWidget::insertClipCopy(int track, Clip clip)
 {
     if (!canAllocateClip()) return rejectEdit(tr("Clip limit reached."));
+    clip.linkedId=0;
     QString error;
     if (!validPlacement(clip,track,0,&error)) return rejectEdit(error);
     clip.id=nextClipId++; clip.color=tracks[track].color;
@@ -205,6 +318,9 @@ bool TimelineWidget::splitSelectedClip()
     TimelineClipRules::Range left,right;
     if (!TimelineClipRules::split({original.start,original.duration,original.sourceIn,original.sourceDuration},playhead,left,right))
         return rejectEdit(tr("The Playhead must be strictly inside the selected clip."));
+    int pt=-1,pc=-1;
+    if(original.linkedId && (!hasRoomFor(2) || !locateClip(original.linkedId,pt,pc) || tracks[pt].locked))
+        return rejectEdit(tr("Unlock both linked tracks before splitting."));
     Clip a=original,b=original;
     a.duration=left.duration;
     a.animation.fadeOut=0;b.animation.fadeIn=0;
@@ -214,6 +330,16 @@ bool TimelineWidget::splitSelectedClip()
     a.fadeIn=qMin(a.fadeIn,a.duration);
     b.start=right.start; b.duration=right.duration; b.sourceIn=right.sourceIn; b.id=nextClipId++;
     b.fadeOut=qMin(b.fadeOut,b.duration);
+    if(original.linkedId){
+        Clip pa=tracks[pt].clips[pc],pb=pa;
+        pa.duration=left.duration;pa.fadeOut=0;pa.fadeIn=qMin(pa.fadeIn,pa.duration);
+        pa.animation.fadeOut=0;if(!pa.animation.fadeIn)pa.animation.transition=0;
+        pb.start=right.start;pb.duration=right.duration;pb.sourceIn=right.sourceIn;pb.id=nextClipId++;
+        pb.fadeIn=0;pb.fadeOut=qMin(pb.fadeOut,pb.duration);
+        pb.animation.fadeIn=0;if(!pb.animation.fadeOut)pb.animation.transition=0;
+        b.linkedId=pb.id;pb.linkedId=b.id;
+        tracks[pt].clips[pc]=pa;tracks[pt].clips.insert(pc+1,pb);
+    }
     auto &clips=tracks[selectedTrack].clips;
     clips[selectedClip]=a; clips.insert(selectedClip+1,b); ++selectedClip;
     commitEdit(); return true;
@@ -224,26 +350,39 @@ bool TimelineWidget::duplicateSelectedClip()
     if (mode!=Idle || !selectionValid()) return rejectEdit(tr("Select a clip first."));
     if (tracks[selectedTrack].locked) return rejectEdit(tr("Unlock the track before duplicating."));
     Clip copy=tracks[selectedTrack].clips[selectedClip];
+    int pt=-1,pc=-1;
+    if(copy.linkedId && (!locateClip(copy.linkedId,pt,pc) || tracks[pt].locked))
+        return rejectEdit(tr("Unlock both linked tracks before duplicating."));
     std::vector<TimelineClipRules::Range> occupied;
     for (const auto &c : tracks[selectedTrack].clips)
         occupied.push_back({c.start,c.duration,c.sourceIn,c.sourceDuration});
+    if(pt>=0)for(const auto &c:tracks[pt].clips)occupied.push_back({c.start,c.duration,c.sourceIn,c.sourceDuration});
     TimelineClipRules::Time start=0;
     if (!TimelineClipRules::firstFreeStart(copy.start+copy.duration,copy.duration,std::move(occupied),start))
         return rejectEdit(tr("No space remains for a duplicate within the Timeline limit."));
-    copy.start=start; return insertClipCopy(selectedTrack,copy);
+    copy.start=start;
+    if(pt>=0)return insertLinkedCopies(selectedTrack,copy,tracks[pt].clips[pc],tracks[selectedTrack].kind,pt);
+    return insertClipCopy(selectedTrack,copy);
 }
 
 bool TimelineWidget::copySelectedClip()
 {
     if (mode!=Idle || !selectionValid()) return rejectEdit(tr("Select a clip first."));
-    clipboardClip=tracks[selectedTrack].clips[selectedClip]; clipboardValid=true;
+    const Clip selected=tracks[selectedTrack].clips[selectedClip];
+    Clip partner;int t=-1,i=-1;
+    if(selected.linkedId){
+        if(!locateClip(selected.linkedId,t,i))return rejectEdit(tr("Linked partner is missing."));
+        partner=tracks[t].clips[i];
+    }
+    clipboardClip=selected;clipboardPartner=partner;clipboardKind=tracks[selectedTrack].kind;clipboardValid=true;
     return true;
 }
 
 bool TimelineWidget::cutSelectedClip()
 {
     if (mode!=Idle || !selectionValid()) return rejectEdit(tr("Select a clip first."));
-    if (tracks[selectedTrack].locked) return rejectEdit(tr("Unlock the track before cutting."));
+    if (tracks[selectedTrack].locked || (tracks[selectedTrack].clips[selectedClip].linkedId && !canUnlinkSelected()))
+        return rejectEdit(tr("Unlock both affected tracks before cutting."));
     if (!copySelectedClip()) return false;
     deleteSelectedClip(); return true;
 }
@@ -253,6 +392,7 @@ bool TimelineWidget::pasteClip()
     if (mode!=Idle || !clipboardValid) return rejectEdit(tr("Copy or cut a clip first."));
     if (selectedTrack<0 || selectedTrack>=tracks.size()) return rejectEdit(tr("Select a destination track first."));
     Clip copy=clipboardClip; copy.start=playhead;
+    if(copy.linkedId)return insertLinkedCopies(selectedTrack,copy,clipboardPartner,clipboardKind);
     return insertClipCopy(selectedTrack,copy);
 }
 
@@ -262,6 +402,8 @@ bool TimelineWidget::rippleDeleteSelectedClip()
     if (tracks[selectedTrack].locked) return rejectEdit(tr("Unlock the track before ripple deleting."));
     auto &clips=tracks[selectedTrack].clips;
     const Clip removed=clips[selectedClip];
+    for(const auto &c:clips)if(c.linkedId && (c.id==removed.id || c.start>=removed.start+removed.duration))
+        return rejectEdit(tr("Unlink affected clips before ripple delete."));
     clips.removeAt(selectedClip); selectedClip=-1;
     for (auto &c : clips)
         if (c.start>=removed.start+removed.duration) c.start-=removed.duration;
@@ -312,11 +454,13 @@ bool TimelineWidget::setEffectClipProperties(quint64 id,const QJsonObject &prope
 }
 void TimelineWidget::dragEnterEvent(QDragEnterEvent *event)
 {
-    if(event->mimeData()->hasFormat("application/x-wfs-effect"))event->acceptProposedAction();
+    if(event->mimeData()->hasFormat("application/x-wfs-effect") || event->mimeData()->hasFormat("application/x-wfs-media"))event->acceptProposedAction();
 }
 void TimelineWidget::dragMoveEvent(QDragMoveEvent *event)
 {
     const int track=trackAt(int(event->position().y()));
+    if(event->mimeData()->hasFormat("application/x-wfs-media") && track>=0 && !tracks[track].locked &&
+        (tracks[track].kind=="Video" || tracks[track].kind=="Audio") && event->position().x()>=labelW){event->acceptProposedAction();return;}
     if(event->mimeData()->hasFormat("application/x-wfs-effect") && track>=0 &&
        (tracks[track].kind=="Spectrum" || tracks[track].kind=="Overlay") &&
        !tracks[track].locked && event->position().x()>=labelW)event->acceptProposedAction();
@@ -324,6 +468,14 @@ void TimelineWidget::dragMoveEvent(QDragMoveEvent *event)
 }
 void TimelineWidget::dropEvent(QDropEvent *event)
 {
+    if(event->mimeData()->hasFormat("application/x-wfs-media")){
+        const auto bytes=event->mimeData()->data("application/x-wfs-media");
+        const int track=trackAt(int(event->position().y()));
+        if(bytes.size()<=131072 && track>=0 && event->position().x()>=labelW){
+            emit mediaDropRequested(QString::fromUtf8(bytes),track,xToTime(event->position().x()));event->acceptProposedAction();
+        }
+        return;
+    }
     const auto bytes=event->mimeData()->data("application/x-wfs-effect");
     if(bytes.size()>1024*1024 || event->position().x()<labelW)return;
     const auto obj=QJsonDocument::fromJson(bytes).object();
@@ -643,7 +795,7 @@ bool TimelineWidget::validateSelectedClipTiming(qint64 start, qint64 length, QSt
     candidate.start = start;
     candidate.duration = length;
     // Start moves the clip in the project, not within its source. Duration trims the tail.
-    return validPlacement(candidate, selectedTrack, candidate.id, error);
+    return validPlacement(candidate, selectedTrack, candidate.id, error) && linkedPlacement(candidate,selectedTrack,error);
 }
 
 bool TimelineWidget::setSelectedClipTiming(qint64 start, qint64 length, QString *error)
@@ -657,6 +809,7 @@ bool TimelineWidget::setSelectedClipTiming(qint64 start, qint64 length, QString 
     if (clip.start == start && clip.duration == length) return true;
     clip.start = start;
     clip.duration = length;
+    applyLinkedTiming(clip);
     duration = qMax(duration, qMin(maxTime, start + length + 10000));
     recordHistory();
     resizeContent();
@@ -678,7 +831,7 @@ bool TimelineWidget::modelMatches(const State &state) const
                 x.start != y.start || x.duration != y.duration || x.color != y.color ||
                 x.sourceIn != y.sourceIn || x.sourceDuration != y.sourceDuration || x.fadeIn!=y.fadeIn ||
                 x.fadeOut!=y.fadeOut || x.audioDetached!=y.audioDetached || x.effectType!=y.effectType ||
-                x.effectProperties!=y.effectProperties || x.animation!=y.animation) return false;
+                x.effectProperties!=y.effectProperties || x.animation!=y.animation || x.linkedId!=y.linkedId) return false;
         }
     }
     return true;
@@ -724,8 +877,12 @@ void TimelineWidget::redo() { if (canRedo()) { ++historyIndex; restoreHistorySta
 void TimelineWidget::setPlayhead(qint64 position)
 {
     if (mode == Scrub) return;
-    playhead = qBound<qint64>(0, position, duration);
-    update();
+    const qint64 next=qBound<qint64>(0,position,duration);
+    if(next==playhead)return;
+    const int oldX=qRound(timeToX(playhead)),newX=qRound(timeToX(next));
+    playhead=next;
+    update(QRect(oldX-9,0,19,height()));
+    update(QRect(newX-9,0,19,height()));
 }
 void TimelineWidget::setTimelineDuration(qint64 length)
 {
@@ -779,8 +936,10 @@ void TimelineWidget::paintEvent(QPaintEvent *event)
     painter.fillRect(QRect(0, 0, width(), rulerH), QColor("#22252B"));
     painter.setFont(QFont("Segoe UI", 8));
     const qint64 step = scale < 28 ? 10000 : 5000;
-    const qint64 visibleEnd = qMin(maxTime, duration + 30000);
-    for (qint64 time = 0; time <= visibleEnd; time += step) {
+    const QRect dirtyBounds=event->region().boundingRect();
+    const qint64 firstTick=(xToTime(dirtyBounds.left()-100)/step)*step;
+    const qint64 visibleEnd=qMin(qMin(maxTime,duration+30000),xToTime(dirtyBounds.right()+100)+step);
+    for (qint64 time = firstTick; time <= visibleEnd; time += step) {
         const int x = qRound(timeToX(time));
         painter.setPen(QColor("#AAB1BC"));
         painter.drawText(x + 4, 18, QString("%1s").arg(time / 1000));
@@ -790,6 +949,7 @@ void TimelineWidget::paintEvent(QPaintEvent *event)
         const int y = rulerH + track * rowH;
         const QRect box(qRound(timeToX(clip.start)), y + 5,
                         qMax(8, qRound(clip.duration / 1000.0 * scale)), rowH - 10);
+        if(!event->region().intersects(box.adjusted(-2,-2,2,2)))return;
         painter.save(); painter.setOpacity(opacity);
         painter.setPen(QPen(ghost && !dragValid ? QColor("#FF5D67") :
                            (selected ? QColor(Qt::white) : clip.color.lighter(140)),
@@ -822,9 +982,10 @@ void TimelineWidget::paintEvent(QPaintEvent *event)
             painter.drawText(box.adjusted(6,0,-6,-(rowH-25)),Qt::AlignLeft|Qt::AlignVCenter,
                 QFontMetrics(painter.font()).elidedText(clip.name,Qt::ElideRight,qMax(0,box.width()-12)));
         }else{
-            const QString label=clip.audioDetached?clip.name+tr(" [Audio detached]"):clip.name;
+            const QString label=clip.linkedId?clip.name+tr(" [Linked]"):(clip.audioDetached?clip.name+tr(" [Audio detached]"):clip.name);
             painter.drawText(box.adjusted(6,0,-6,0),Qt::AlignVCenter|Qt::AlignLeft,label);
         }
+        if(clip.linkedId){painter.setPen(QColor("#d3f2ff"));painter.drawText(box.adjusted(4,0,-6,-2),Qt::AlignRight|Qt::AlignBottom,QStringLiteral("AV"));}
         if(!clip.animation.empty()){
             painter.setPen(Qt::NoPen);painter.setBrush(QColor("#ffd86b"));
             std::set<int> positions;
@@ -846,10 +1007,11 @@ void TimelineWidget::paintEvent(QPaintEvent *event)
     };
     for (int r = 0; r < tracks.size(); ++r) {
         const Track &track = tracks[r]; const int y = rulerH + r * rowH;
+        if(y+rowH<dirtyBounds.top() || y>dirtyBounds.bottom())continue;
         painter.fillRect(QRect(0, y, labelW, rowH), r==selectedTrack ? QColor("#343e4c") : QColor("#22262D"));
         painter.fillRect(QRect(labelW, y, width()-labelW, rowH), QColor("#191C22"));
         painter.setPen(QColor("#30343D"));
-        for (qint64 time = 0; time <= visibleEnd; time += step) {
+        for (qint64 time = firstTick; time <= visibleEnd; time += step) {
             const int x = qRound(timeToX(time)); painter.drawLine(x, y, x, y+rowH);
         }
         painter.setPen(QColor("#D9DEE7"));
@@ -873,13 +1035,17 @@ void TimelineWidget::paintEvent(QPaintEvent *event)
         painter.setPen(QColor("#30343D")); painter.drawLine(0,y+rowH-1,width(),y+rowH-1);
         for (int j = 0; j < track.clips.size(); ++j) {
             qreal opacity = !track.visible || !track.enabled ? 0.32 : 1.0;
-            const bool selected = r == selectedTrack && j == selectedClip;
+            const bool selected = (r == selectedTrack && j == selectedClip) ||
+                (selectionValid() && tracks[selectedTrack].clips[selectedClip].linkedId==track.clips[j].id);
             if (editing && selected) opacity *= 0.35;
             drawClip(track.clips[j], r, selected, opacity, false);
         }
     }
     if (editing && dragTargetTrack >= 0 && dragTargetTrack < tracks.size())
         drawClip(dragPreview, dragTargetTrack, true, 0.72, true);
+    if(editing && dragOriginal.linkedId){int t=-1,i=-1;if(locateClip(dragOriginal.linkedId,t,i)){
+        Clip ghost=tracks[t].clips[i];ghost.start=dragPreview.start;ghost.duration=dragPreview.duration;ghost.sourceIn=dragPreview.sourceIn;
+        drawClip(ghost,t,true,0.72,true);}}
     if (editing && dragValid && snapGuide>=0) {
         const int guide=qRound(timeToX(snapGuide));
         painter.setPen(QPen(QColor("#72d7bd"),1,Qt::DashLine));
@@ -897,7 +1063,7 @@ void TimelineWidget::mousePressEvent(QMouseEvent *event)
     if (mode != Idle) endDrag(false);
     setFocus(Qt::MouseFocusReason);
     const qreal x = event->position().x(), y = event->position().y();
-    if (x >= labelW && (y < rulerH || qAbs(x-timeToX(playhead)) <= 8)) {
+    if (x >= labelW && (y < rulerH || (qAbs(x-timeToX(playhead)) <= 8 && clipAt(qRound(x),qRound(y))<0))) {
         mode = Scrub; playhead = qMin(duration, xToTime(x));
         emit seekRequested(playhead); emit historyChanged(false,false); update(); event->accept(); return;
     }
@@ -957,7 +1123,8 @@ void TimelineWidget::updateDrag(const QPointF &position, Qt::KeyboardModifiers m
     snapGuide=-1;
     if (delta!=0 && snapEnabled && !(modifiers & Qt::ShiftModifier)) snapDrag();
     dragValid = !tracks[selectedTrack].locked &&
-                validPlacement(dragPreview, dragTargetTrack, dragOriginal.id, &dragError);
+                validPlacement(dragPreview, dragTargetTrack, dragOriginal.id, &dragError) &&
+                linkedPlacement(dragPreview,dragTargetTrack,&dragError);
     if (tracks[selectedTrack].locked) dragError = tr("The source track is locked.");
     update(); emit selectedClipChanged();
 }
@@ -991,7 +1158,7 @@ void TimelineWidget::snapDrag()
             adjusted.start+=snap.offset; adjusted.duration-=snap.offset;
             if (adjusted.sourceDuration>0) adjusted.sourceIn+=snap.offset;
         } else if (mode==TrimEnd) adjusted.duration+=snap.offset;
-        if (validPlacement(adjusted,dragTargetTrack,dragOriginal.id,nullptr)) {
+        if (validPlacement(adjusted,dragTargetTrack,dragOriginal.id,nullptr) && linkedPlacement(adjusted,dragTargetTrack,nullptr)) {
             dragPreview=adjusted; snapGuide=snap.edge; return;
         }
     }
@@ -1021,12 +1188,14 @@ void TimelineWidget::endDrag(bool commit)
         QString error;
         if (tracks[selectedTrack].clips[selectedClip].id != dragOriginal.id)
             rejection = tr("The selected clip changed during the drag.");
-        else if (!dragValid || !validPlacement(dragPreview, dragTargetTrack, dragOriginal.id, &error))
+        else if (!dragValid || !validPlacement(dragPreview, dragTargetTrack, dragOriginal.id, &error) ||
+                 !linkedPlacement(dragPreview,dragTargetTrack,&error))
             rejection = !dragError.isEmpty() ? dragError : error;
         else {
             changed = selectedTrack != dragTargetTrack || dragPreview.start != dragOriginal.start ||
                       dragPreview.duration != dragOriginal.duration || dragPreview.sourceIn != dragOriginal.sourceIn;
             if (changed) {
+                applyLinkedTiming(dragPreview);
                 if (selectedTrack != dragTargetTrack) {
                     tracks[selectedTrack].clips.removeAt(selectedClip);
                     tracks[dragTargetTrack].clips.append(dragPreview);
@@ -1058,6 +1227,9 @@ void TimelineWidget::deleteSelectedClip()
 {
     if (mode != Idle || !selectionValid()) return;
     if (tracks[selectedTrack].locked) { emit editRejected(tr("Unlock this track before deleting its clip.")); return; }
+    const auto id=tracks[selectedTrack].clips[selectedClip].linkedId;
+    if(id){int t=-1,i=-1;if(!locateClip(id,t,i) || tracks[t].locked){emit editRejected(tr("Unlock both linked tracks before deleting."));return;}
+        tracks[t].clips.removeAt(i);}
     tracks[selectedTrack].clips.removeAt(selectedClip);
     selectedClip = -1;
     recordHistory(); update(); notifySelection();
@@ -1176,8 +1348,10 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent *event)
     }else if(tracks[track].kind=="Video"){
         detachAction=menu.addAction(tr("Detach Audio"));
         detachAction->setEnabled(unlocked && !c.audioDetached && !c.sourcePath.isEmpty() && c.sourceDuration>0);
-        if(c.audioDetached){restoreAudioAction=menu.addAction(tr("Restore Embedded Audio"));restoreAudioAction->setEnabled(unlocked);}
+        if(c.audioDetached && !c.linkedId){restoreAudioAction=menu.addAction(tr("Restore Embedded Audio"));restoreAudioAction->setEnabled(unlocked);}
     }
+    QAction *unlinkAction=nullptr;
+    if(c.linkedId){unlinkAction=menu.addAction(tr("Unlink Video / Audio"));unlinkAction->setEnabled(canUnlinkSelected());}
     QAction *animationAction=nullptr;
     if(!c.effectType.isEmpty() || (tracks[track].kind=="Video" && !c.sourcePath.isEmpty())){
         animationAction=menu.addAction(c.effectType.isEmpty()?tr("Video Transform / Transition / Keyframes..."):tr("Effect Keyframes..."));
@@ -1185,7 +1359,8 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent *event)
     }
     const auto selectedId=selectionId();
     auto *chosen=menu.exec(event->globalPos());
-    if(chosen && chosen==animationAction && selectionId()==selectedId){
+    if(chosen && chosen==unlinkAction && selectionId()==selectedId)unlinkSelected();
+    else if(chosen && chosen==animationAction && selectionId()==selectedId){
         auto draft=c.animation;
         const int local=int(std::lround(WfsAnimation::fraction(playhead-c.start,c.duration)*WfsAnimation::PositionMax));
         if(WfsAnimationUi::edit(this,c.name,c.effectType.isEmpty()?QStringLiteral("Video"):c.effectType,

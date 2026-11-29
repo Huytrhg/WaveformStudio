@@ -7,6 +7,7 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS
     Widgets
     Multimedia
     MultimediaWidgets
+    Concurrent
 )
 
 qt_standard_project_setup()
@@ -55,6 +56,7 @@ target_link_libraries(WaveformStudio
         Qt6::Widgets
         Qt6::Multimedia
         Qt6::MultimediaWidgets
+        Qt6::Concurrent
 )
 
 install(TARGETS WaveformStudio

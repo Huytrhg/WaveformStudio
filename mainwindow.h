@@ -86,6 +86,9 @@ private:
 
     bool isSeeking;
 
+    QMediaPlayer *mediaProbe=nullptr;
+    void probeVideo(const QString &path);
+    void cancelVideoProbe();
     void openVideo();
     void togglePlayback();
     void updatePosition(qint64 position);

@@ -26,7 +26,7 @@ WfsProject::Timeline TimelineWidget::projectTimeline() const
             c.color = projectText(clip.color.name(QColor::HexArgb));
             c.timing = {clip.start, clip.duration, clip.sourceIn, clip.sourceDuration};
             c.fadeIn=clip.fadeIn;c.fadeOut=clip.fadeOut;c.audioDetached=clip.audioDetached;
-            c.effectType=projectText(clip.effectType);c.animation=clip.animation;
+            c.effectType=projectText(clip.effectType);c.animation=clip.animation;c.linkedId=clip.linkedId;
             if(!clip.effectType.isEmpty())c.effectJson=QJsonDocument(clip.effectProperties).toJson(QJsonDocument::Compact).toStdString();
             t.clips.push_back(std::move(c));
         }
@@ -64,7 +64,7 @@ bool TimelineWidget::restoreProjectTimeline(const WfsProject::Timeline &saved, Q
             clip.sourceIn = c.timing.sourceIn; clip.sourceDuration = c.timing.sourceDuration;
             clip.color = QColor(qtText(c.color));
             clip.fadeIn=c.fadeIn;clip.fadeOut=c.fadeOut;clip.audioDetached=c.audioDetached;
-            clip.effectType=qtText(c.effectType);clip.animation=c.animation;
+            clip.effectType=qtText(c.effectType);clip.animation=c.animation;clip.linkedId=c.linkedId;
             if(!WfsEffects::validateAnimation(clip.effectType.isEmpty()?QStringLiteral("Video"):clip.effectType,clip.animation)){
                 if(error)*error=tr("Invalid animation data.");return false;
             }
@@ -78,7 +78,7 @@ bool TimelineWidget::restoreProjectTimeline(const WfsProject::Timeline &saved, Q
     }
     // Commit only after validation/construction. Never merge a loaded project into the current one.
     resetDrag(); tracks.swap(replacement); nextClipId = next;
-    clipboardValid=false; clipboardClip=Clip();waveforms.clear();
+    clipboardValid=false; clipboardClip=Clip();clipboardPartner=Clip();clipboardKind.clear();waveforms.clear();
     duration = saved.duration; playhead = saved.playhead; scale = saved.zoom;
     selectId(saved.selectedId);
     history.clear(); historyIndex = -1;
