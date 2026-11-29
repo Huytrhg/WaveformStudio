@@ -3,12 +3,14 @@
 
 #include "timelinevideoplan.h"
 #include "timelineeffectplan.h"
+#include "timelinepreviewseek.h"
 #include <QObject>
 #include <QTimer>
 #include <QElapsedTimer>
 #include <QString>
 
 class MainWindow;
+class QUrl;
 
 // Timeline transport owns the existing single QMediaPlayer only in Timeline
 // mode. Source mode retains the old import/preview/export behavior.
@@ -37,6 +39,10 @@ private:
     void updateUi();
     void failSegment(const QString &reason);
     void advance();
+    void cancelFrameWait();
+    void watchSeekFrames(const QUrl &source,bool allowCachedFrame);
+    WfsPreviewSeek::Gate seekFrameGate_;
+    QMetaObject::Connection seekFrameConnection_;
     MainWindow *window_;
     QTimer tickTimer_, seekTimer_;
     QElapsedTimer waitClock_, gapClock_;

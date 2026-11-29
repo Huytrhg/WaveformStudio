@@ -10,7 +10,7 @@ Development branch: feature/b4.3.3-gaussian-glow-filled
 | Phase | Agreed name | Agreed scope | Current status |
 |---|---|---|---|
 | OPT-1 | Core Performance & Profiling | Optimize FFT, clip lookup and Export; add performance statistics. | Accepted as the working baseline for the reported tests; hotfix published. |
-| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | Started: initial source audit and comparison criteria. Renderer changes are not yet delivered. |
+| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a seek-frame handoff patch delivered for Windows validation; Spectrum timing/state and renderer consistency remain pending. |
 | OPT-3 | GPU Export Acceleration | Accelerate compositing, reduce CPU/GPU transfers, leverage Intel Quick Sync. | Planned, after OPT-2. |
 | OPT-4 | Long Project Optimization | Manage cache, RAM, Timeline and Audio for long projects. | Planned. |
 | OPT-5 | Stability & Release | Stress testing, error handling, project recovery and release preparation. | Planned. |
@@ -50,3 +50,11 @@ old Phase 6F snapshots must not replace it blindly.
   package records. Their creation-time statements are superseded by the dated
   acceptance record and the published hotfix commit, not silently rewritten.
 - OPT-2 begins from this hotfix, not from the pre-hotfix exporter.
+
+## OPT-2 implementation checkpoint
+
+- OPT-2.1a implements received-frame gating for Timeline seeks. See
+  OPT2_1A_SEEK_FRAME_READINESS.md for scope, tests, limits and Windows checks.
+- This patch is not yet user-accepted. OPT-1 acceptance remains unchanged.
+- Shared Spectrum timing/smoothing, per-clip state, Peak Hold and remaining
+  visual consistency work are not completed by this seek-only patch.

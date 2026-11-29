@@ -11,10 +11,12 @@
 #include <QSlider>
 #include <QStatusBar>
 #include <QUrl>
+#include <QVideoFrame>
+#include <QVideoSink>
+#include <QDebug>
 
 namespace {
 constexpr qint64 loadTimeoutMs=15000;
-constexpr qint64 seekToleranceMs=100;
 }
 
 TimelinePlayback::TimelinePlayback(MainWindow *window) : QObject(window),window_(window)
@@ -73,7 +75,7 @@ void TimelinePlayback::enter()
 void TimelinePlayback::leave(bool restoreSource)
 {
     if(!active_)return;
-    running_=false;tickTimer_.stop();seekTimer_.stop();
+    running_=false;tickTimer_.stop();seekTimer_.stop();cancelFrameWait();
     window_->player->pause();
     active_=false;phase_=Phase::End;analyzedPath_.clear();
     window_->leaveTimelineEffects();
@@ -117,7 +119,18 @@ void TimelinePlayback::seek(qint64 position)
     // Scrubbing coalesces rapid mouse moves and always pauses. Exact target
     // time is maintained while Qt loads/seeks the chosen media.
     running_=false;window_->player->pause();window_->timelineAudio->suspend();
-    position_=qBound<qint64>(qint64(0),position,qint64(plan_.end));
+    const qint64 target=qBound<qint64>(qint64(0),position,qint64(plan_.end));
+    // A no-op seek must not discard an already paused frame: Qt may not send
+    // another callback for an unchanged position.
+    if(target==position_ && phase_==Phase::Media && !seekTimer_.isActive()){
+        updateUi();return;
+    }
+    cancelFrameWait();position_=target;
+    // Hide the old scene now, not after the coalescing timer fires. Keep its
+    // cached pixels for the unchanged-position case in beginAt(). Empty bands
+    // keep SpectrumDisplay in its blank/loading path during this interval.
+    window_->showTimelineSpectrum(QVector<float>());
+    window_->setTimelinePreviewBlank(true,tr("Seeking Timeline frame"),false);
     seekTimer_.start();spectrumClock_.invalidate();updateUi();
 }
 
@@ -156,6 +169,7 @@ qint64 TimelinePlayback::sourcePosition() const
 void TimelinePlayback::beginAt(qint64 position)
 {
     if(!active_)return;
+    cancelFrameWait();
     window_->timelineAudio->suspend();spectrumClock_.invalidate();
     position_=qBound<qint64>(qint64(0),position,qint64(plan_.end));
     const auto *chosen=plan_.at(position_);
@@ -183,6 +197,7 @@ void TimelinePlayback::beginAt(qint64 position)
     // Keep that valid image rather than clearing it and waiting indefinitely.
     const bool resetFrame=differentSource || window_->player->position()!=targetSource_;
     window_->setTimelinePreviewBlank(true,tr("Loading Timeline clip"),resetFrame);
+    watchSeekFrames(source,!resetFrame);
     if(differentSource){
         window_->player->stop();window_->player->setSource(source);
     }
@@ -193,6 +208,7 @@ void TimelinePlayback::beginAt(qint64 position)
 
 void TimelinePlayback::beginGap(const QString &reason)
 {
+    cancelFrameWait();
     phase_=Phase::Gap;gapStart_=position_;gapClock_.restart();
     window_->player->stop();window_->player->setSource(QUrl());
     analyzedPath_.clear();
@@ -203,6 +219,7 @@ void TimelinePlayback::beginGap(const QString &reason)
 
 void TimelinePlayback::failSegment(const QString &reason)
 {
+    qWarning().noquote()<<"Timeline Preview:"<<reason;
     window_->statusBar()->showMessage(reason,6000);
     beginGap(reason);
 }
@@ -214,14 +231,45 @@ void TimelinePlayback::advance()
     beginAt(qint64(segment_.end));
 }
 
+void TimelinePlayback::cancelFrameWait()
+{
+    QObject::disconnect(seekFrameConnection_);seekFrameConnection_={};
+    seekFrameGate_.cancel();
+}
+
+void TimelinePlayback::watchSeekFrames(const QUrl &source,bool allowCachedFrame)
+{
+    const auto token=seekFrameGate_.begin(targetSource_);
+    auto *sink=window_->player->videoSink();
+    if(!sink)return; // The existing bounded load timeout reports the failure.
+    seekFrameConnection_=connect(sink,&QVideoSink::videoFrameChanged,this,
+        [this,source,token](const QVideoFrame &frame){
+            if(!active_ || phase_!=Phase::Waiting || seekTimer_.isActive() ||
+               window_->player->source()!=source)return;
+            seekFrameGate_.observe(token,frame.isValid(),frame.startTime(),
+                                   frame.endTime(),frame.streamFrameRate());
+        });
+    if(allowCachedFrame && window_->player->source()==source){
+        const auto frame=sink->videoFrame();
+        seekFrameGate_.observe(token,frame.isValid(),frame.startTime(),
+                               frame.endTime(),frame.streamFrameRate());
+    }
+}
+
 void TimelinePlayback::tick()
 {
     if(!active_ || seekTimer_.isActive())return;
     auto *player=window_->player;
     if(phase_==Phase::Waiting){
         const auto status=player->mediaStatus();
-        if(status==QMediaPlayer::InvalidMedia || waitClock_.elapsed()>loadTimeoutMs){
-            failSegment(tr("Video unavailable or seek timed out"));return;
+        if(status==QMediaPlayer::InvalidMedia){
+            failSegment(tr("Video unavailable"));return;
+        }
+        if(waitClock_.elapsed()>loadTimeoutMs){
+            const auto pts=seekFrameGate_.lastFramePtsUs();
+            failSegment(tr("Video seek timed out. Target: %1 ms; last received frame PTS: %2.")
+                .arg(targetSource_).arg(pts>=0?QString::number(qint64(pts)/1000)+" ms":tr("unavailable")));
+            return;
         }
         const bool ready=status==QMediaPlayer::LoadedMedia || status==QMediaPlayer::BufferedMedia ||
             status==QMediaPlayer::BufferingMedia || status==QMediaPlayer::EndOfMedia;
@@ -233,10 +281,16 @@ void TimelinePlayback::tick()
             if(!player->isSeekable() && targetSource_!=0)return;
             seekIssued_=true;
             player->pause(); // Request the paused state before decoding the initial seek frame.
-            if(player->position()!=targetSource_)player->setPosition(targetSource_);
+            const bool unchanged=player->position()==targetSource_;
+            // Arm before setPosition(): a backend can deliver a frame synchronously.
+            seekFrameGate_.issue(unchanged);
+            if(!unchanged)player->setPosition(targetSource_);
         }
-        if(qAbs(player->position()-targetSource_)>seekToleranceMs)return;
-        phase_=Phase::Media;
+        // A position callback is not evidence that the requested frame arrived.
+        if(!seekFrameGate_.ready(player->position()))return;
+        if(seekFrameGate_.timestampFallback())
+            qWarning()<<"Timeline Preview: seek frame has no PTS; using frame-receipt fallback.";
+        cancelFrameWait();phase_=Phase::Media;
         window_->setTimelinePreviewBlank(false,QString());
         if(running_)player->play();
         updateUi();return;
@@ -276,7 +330,7 @@ void TimelinePlayback::updateUi()
         (phase_==Phase::Media && window_->player->playbackState()==QMediaPlayer::PlayingState &&
          window_->player->mediaStatus()!=QMediaPlayer::StalledMedia));
     window_->timelineAudio->sync(position_,playing,sourceMuted_?0.0f:window_->audioOutput->volume());
-    if(!effectPlan_.items.empty() && phase_!=Phase::Waiting && phase_!=Phase::End && (!spectrumClock_.isValid() || (running_ && spectrumClock_.elapsed()>=50))){
+    if(!seekTimer_.isActive() && !effectPlan_.items.empty() && phase_!=Phase::Waiting && phase_!=Phase::End && (!spectrumClock_.isValid() || (running_ && spectrumClock_.elapsed()>=50))){
         spectrumClock_.restart();window_->showTimelineSpectrum(window_->timelineAudio->spectrum(position_));
     }
     window_->timelineWidget->setPlayhead(position_);
