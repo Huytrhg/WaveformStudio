@@ -14,6 +14,7 @@
 #include <QDebug>
 #include <QVideoSink>
 #include <QVideoFrame>
+#include <QImage>
 
 namespace {
 constexpr qint64 loadTimeoutMs=15000;
@@ -204,6 +205,7 @@ void TimelinePlayback::beginAt(qint64 position)
     if(!QFileInfo(path).isFile()){beginGap(tr("Missing video source: %1").arg(QFileInfo(path).fileName()));return;}
     phase_=Phase::Waiting;seekIssued_=false;targetSource_=qint64(segment_.sourceAt(position_));
     issuedSeekClock_.invalidate();
+    imageConvertFailures_=0;imageCandidateChecks_=0;
     nextWaitTraceMs_=0;nextFrameTraceMs_=0;
     window_->showTimelineSpectrum(QVector<float>());
     waitClock_.restart();
@@ -299,7 +301,7 @@ void TimelinePlayback::tick()
             return;
         }
         if(seekPriming_ && !running_)player->pause();
-        traceSeek("sink-frame-accepted");
+        traceSeek("sink-frame-image-ready");
         stopSeekFrameWatch();
         phase_=Phase::Media;
         window_->setTimelinePreviewBlank(false,QString());
@@ -375,7 +377,30 @@ void TimelinePlayback::startSeekFrameWatch(const QUrl &source,bool reuseExisting
         [this,source,token](const QVideoFrame &frame){
             if(!active_ || phase_!=Phase::Waiting || seekTimer_.isActive() ||
                 window_->player->source()!=source)return;
-            seekGate_.observe(token,frame.isValid(),frame.startTime(),
+            // A valid QVideoFrame can still fail conversion in SpectrumDisplay.
+            // Only inspect candidate frames that could satisfy this seek, then
+            // demand a non-null QImage before releasing the Loading overlay.
+            // Do not map or convert unrelated frames while scrubbing.
+            const bool candidate=frame.isValid() &&
+                (frame.startTime()<0 ||
+                 WfsPreviewSeek::frameCovers(targetSource_,frame.startTime(),
+                    frame.endTime(),frame.streamFrameRate()) ||
+                 WfsPreviewSeek::nextFrameNearSeek(targetSource_,frame.startTime(),
+                    frame.streamFrameRate()));
+            bool imageReady=false;
+            if(candidate){
+                ++imageCandidateChecks_;
+                imageReady=!frame.toImage().isNull();
+                if(!imageReady){
+                    ++imageConvertFailures_;
+                    if(imageConvertFailures_<=3 || imageConvertFailures_%20==0)
+                        qWarning().noquote()<<"WFS-SEEK frame-image-conversion-failed"
+                            <<"targetMs="<<targetSource_
+                            <<"ptsUs="<<frame.startTime()
+                            <<"failures="<<imageConvertFailures_;
+                }
+            }
+            seekGate_.observe(token,imageReady,frame.startTime(),
                               frame.endTime(),frame.streamFrameRate());
             if(seekGate_.ready(window_->player->position())){
                 // This connection was registered after SpectrumDisplay's own
@@ -389,7 +414,12 @@ void TimelinePlayback::startSeekFrameWatch(const QUrl &source,bool reuseExisting
     if(reuseExisting && window_->player->source()==source){
         // Only valid when the player was already at the requested source time.
         const auto frame=sink->videoFrame();
-        seekGate_.observe(token,frame.isValid(),frame.startTime(),
+        // Cached frame is usable only if it can be converted as well.
+        const bool imageReady=frame.isValid() && !frame.toImage().isNull();
+        if(frame.isValid() && !imageReady)
+            qWarning()<<"WFS-SEEK cached-frame-image-conversion-failed"
+                <<"targetMs="<<targetSource_;
+        seekGate_.observe(token,imageReady,frame.startTime(),
                           frame.endTime(),frame.streamFrameRate());
     }
 }
@@ -406,5 +436,7 @@ void TimelinePlayback::traceSeek(const char *event) const
         <<"playbackState="<<int(p->playbackState())
         <<"seekable="<<p->isSeekable()<<"hasVideo="<<p->hasVideo()
         <<"seekIssued="<<seekIssued_<<"running="<<running_
-        <<"waitMs="<<(waitClock_.isValid()?waitClock_.elapsed():-1);
+        <<"waitMs="<<(waitClock_.isValid()?waitClock_.elapsed():-1)
+        <<"imageCandidates="<<imageCandidateChecks_
+        <<"imageFailures="<<imageConvertFailures_;
 }
