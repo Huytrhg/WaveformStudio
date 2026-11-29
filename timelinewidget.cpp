@@ -1,5 +1,11 @@
 #include "timelinewidget.h"
 #include "timelinecliprules.h"
+#include "effectprojectstate.h"
+#include <QJsonDocument>
+#include <QDragEnterEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
+#include <QMimeData>
 
 #include <QAction>
 #include <QBoxLayout>
@@ -32,6 +38,7 @@ void setError(QString *out, const QString &text) { if (out) *out = text; }
 TimelineWidget::TimelineWidget(QWidget *parent) : QWidget(parent)
 {
     setMouseTracking(true);
+    setAcceptDrops(true);
     setFocusPolicy(Qt::StrongFocus);
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Minimum);
     appendTrack(QStringLiteral("Video 1"));
@@ -256,6 +263,81 @@ bool TimelineWidget::rippleDeleteSelectedClip()
         if (c.start>=removed.start+removed.duration) c.start-=removed.duration;
     // Keep other tracks, project canvas length and Playhead unchanged.
     commitEdit(); return true;
+}
+
+bool TimelineWidget::addEffectClip(const QString &type,const QString &name,const QJsonObject &properties,
+                                   qint64 start,qint64 length,int target)
+{
+    if(mode!=Idle || !canAllocateClip())return rejectEdit(tr("Timeline busy or clip limit reached."));
+    const QString kind=QString::fromStdString(WfsProject::effectTrackKind(type.toStdString()));
+    QString error;
+    if(kind.isEmpty() || !WfsProject::validText(name.toUtf8().toStdString()) || !WfsEffects::validate(properties,&error) ||
+        QJsonDocument(properties).toJson(QJsonDocument::Compact).size()>1024*1024 ||
+        TimelineClipRules::validate({start,length,0,0})!=TimelineClipRules::Error::None)
+        return rejectEdit(tr("Invalid effect properties or timing."));
+    Clip clip;clip.name=name;clip.start=start;clip.duration=length;
+    clip.effectType=type;clip.effectProperties=properties;
+    bool created=false;
+    if(target<0){
+        if(selectedTrack>=0 && selectedTrack<tracks.size() && tracks[selectedTrack].kind==kind &&
+            validPlacement(clip,selectedTrack,0,nullptr))target=selectedTrack;
+        else for(int i=0;i<tracks.size();++i)
+            if(tracks[i].kind==kind && validPlacement(clip,i,0,nullptr)){target=i;break;}
+        if(target<0){
+            if(std::size_t(tracks.size())>=WfsProject::MaxTracks)return rejectEdit(tr("Track limit reached."));
+            QString label;int n=1;do{label=QString("%1 %2").arg(kind).arg(n++);}while(!trackNameAvailable(label));
+            target=appendTrack(label,kind);created=true;
+        }
+    }
+    if(!insertClipCopy(target,clip)){if(created)tracks.removeLast();return false;}
+    return true;
+}
+bool TimelineWidget::setEffectClipProperties(quint64 id,const QJsonObject &properties)
+{
+    if(mode!=Idle)return rejectEdit(tr("Finish the mouse gesture first."));
+    QString error;
+    if(!WfsEffects::validate(properties,&error) ||
+       QJsonDocument(properties).toJson(QJsonDocument::Compact).size()>1024*1024)
+        return rejectEdit(tr("Invalid effect properties."));
+    for(auto &track:tracks)for(auto &clip:track.clips)if(clip.id==id){
+        if(track.locked || clip.effectType.isEmpty())return rejectEdit(tr("Select an unlocked Effect Clip."));
+        if(clip.effectProperties==properties)return true;
+        clip.effectProperties=properties;commitEdit();return true;
+    }
+    return rejectEdit(tr("Effect clip no longer exists."));
+}
+void TimelineWidget::dragEnterEvent(QDragEnterEvent *event)
+{
+    if(event->mimeData()->hasFormat("application/x-wfs-effect"))event->acceptProposedAction();
+}
+void TimelineWidget::dragMoveEvent(QDragMoveEvent *event)
+{
+    const int track=trackAt(int(event->position().y()));
+    if(event->mimeData()->hasFormat("application/x-wfs-effect") && track>=0 &&
+       (tracks[track].kind=="Spectrum" || tracks[track].kind=="Overlay") &&
+       !tracks[track].locked && event->position().x()>=labelW)event->acceptProposedAction();
+    else event->ignore();
+}
+void TimelineWidget::dropEvent(QDropEvent *event)
+{
+    const auto bytes=event->mimeData()->data("application/x-wfs-effect");
+    if(bytes.size()>1024*1024 || event->position().x()<labelW)return;
+    const auto obj=QJsonDocument::fromJson(bytes).object();
+    const int track=trackAt(int(event->position().y()));
+    const qint64 start=xToTime(event->position().x());
+    const qint64 length=qMin<qint64>(10000,maxTime-start);
+    if(track>=0 && addEffectClip(obj.value("type").toString(),obj.value("name").toString(),
+        obj.value("properties").toObject(),start,length,track))event->acceptProposedAction();
+}
+void TimelineWidget::mouseDoubleClickEvent(QMouseEvent *event)
+{
+    if(mode!=Idle)endDrag(false);
+    const int track=trackAt(int(event->position().y())),clip=clipAt(int(event->position().x()),int(event->position().y()));
+    if(track>=0 && clip>=0 && !tracks[track].locked && !tracks[track].clips[clip].effectType.isEmpty()){
+        selectClip(track,clip);const auto c=tracks[track].clips[clip];
+        emit editEffectRequested(c.id,c.effectType,c.name,c.effectProperties);event->accept();return;
+    }
+    QWidget::mouseDoubleClickEvent(event);
 }
 
 bool TimelineWidget::setTrackVolume(int track,int volume)
@@ -513,6 +595,10 @@ bool TimelineWidget::validPlacement(const Clip &clip, int track, quint64 exclude
     if (tracks[track].locked) {
         setError(error, tr("This track is locked. Unlock it before editing.")); return false;
     }
+    if(!clip.effectType.isEmpty() &&
+       QString::fromStdString(WfsProject::effectTrackKind(clip.effectType.toStdString()))!=tracks[track].kind){
+        setError(error,tr("Effect clips require a matching Spectrum or Overlay track."));return false;
+    }
     std::vector<TimelineClipRules::Range> others;
     others.reserve(static_cast<std::size_t>(tracks[track].clips.size()));
     for (const Clip &other : tracks[track].clips) {
@@ -569,7 +655,8 @@ bool TimelineWidget::modelMatches(const State &state) const
             if (x.id != y.id || x.name != y.name || x.sourcePath != y.sourcePath ||
                 x.start != y.start || x.duration != y.duration || x.color != y.color ||
                 x.sourceIn != y.sourceIn || x.sourceDuration != y.sourceDuration || x.fadeIn!=y.fadeIn ||
-                x.fadeOut!=y.fadeOut || x.audioDetached!=y.audioDetached) return false;
+                x.fadeOut!=y.fadeOut || x.audioDetached!=y.audioDetached || x.effectType!=y.effectType ||
+                x.effectProperties!=y.effectProperties) return false;
         }
     }
     return true;
@@ -1043,7 +1130,10 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent *event)
     split->setEnabled(unlocked && playhead>c.start && playhead<c.start+c.duration);
     duplicate->setEnabled(unlocked); cut->setEnabled(unlocked); paste->setEnabled(unlocked && clipboardValid);
     remove->setEnabled(unlocked); ripple->setEnabled(unlocked);
-    QAction *fadeAction=nullptr,*detachAction=nullptr,*restoreAudioAction=nullptr;
+    QAction *fadeAction=nullptr,*detachAction=nullptr,*restoreAudioAction=nullptr,*effectAction=nullptr;
+    if(!c.effectType.isEmpty()){
+        effectAction=menu.addAction(tr("Edit Effect Properties..."));effectAction->setEnabled(unlocked);
+    }
     if(tracks[track].kind=="Audio"){
         fadeAction=menu.addAction(tr("Audio Fade In / Out..."));fadeAction->setEnabled(unlocked);
     }else if(tracks[track].kind=="Video"){
@@ -1053,7 +1143,9 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent *event)
     }
     const auto selectedId=selectionId();
     auto *chosen=menu.exec(event->globalPos());
-    if(chosen && chosen==fadeAction && selectionId()==selectedId && selectionValid()){
+    if(chosen && chosen==effectAction && selectionId()==selectedId){
+        emit editEffectRequested(c.id,c.effectType,c.name,c.effectProperties);
+    }else if(chosen && chosen==fadeAction && selectionId()==selectedId && selectionValid()){
         bool ok=false;const int limit=int(c.duration);
         const int in=QInputDialog::getInt(this,tr("Audio Fade In"),tr("Fade in (ms)"),
             int(qMin(c.fadeIn,c.duration)),0,limit,1,&ok);

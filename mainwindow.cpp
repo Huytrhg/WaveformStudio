@@ -9,6 +9,8 @@
 #include "timelinewidget.h"
 #include "timelineplayback.h"
 #include "timelineaudio.h"
+#include "timelineeffectplan.h"
+#include "effectclipeditor.h"
 #include "effectprojectstate.h"
 
 #include <QPainter>
@@ -600,6 +602,16 @@ public:
     QVideoSink *getVideoSink() const { return videoSink; }
     // A Timeline discontinuity must not display a cached frame from the
     // previous clip or leave the native swap-chain child covering a gap.
+    void setTimelineEffectLayers(bool scheduled,bool spectrumVisible,const QVector<SpectrumRenderSettings> &layers)
+    {
+        const bool changed=scheduledEffects!=scheduled || timelineSpectrumVisible!=spectrumVisible ||
+            timelineSpectrumLayers.size()!=layers.size();
+        scheduledEffects=scheduled;timelineSpectrumVisible=spectrumVisible;timelineSpectrumLayers=layers;
+        if(scheduled && layers.size()==1){
+            gradientPhase=layers.first().gradientPhase;curvePhase=layers.first().curvePhase;
+        }
+        if(changed || (scheduled && layers.size()>1))update();
+    }
     void setTimelineBlank(bool blank, const QString &reason, bool resetFrame)
     {
         if(timelineBlank!=blank)gpuBackgroundDirty=true;
@@ -919,6 +931,7 @@ public:
     void setGradientSpeed(int value) { gradientSpeed = qBound(0, value, 100); update(); }
     void advanceGradient(qreal seconds)
     {
+        if(scheduledEffects){update();return;}
         bool changed = false;
         if (useGradient && gradientSpeed > 0) {
             gradientPhase = std::fmod(gradientPhase + seconds * gradientSpeed / 100.0 * 0.45, 2.0);
@@ -1251,7 +1264,17 @@ private:
 
     void paintVideoBackground(QPainter &painter, const QRectF &canvas, bool includeGlow = true)
     {
-        if(timelineBlank){painter.fillRect(canvas,Qt::black);return;}
+        if(timelineBlank){
+            painter.fillRect(canvas,Qt::black);
+            if(!scheduledEffects || bands.isEmpty())return;
+            const auto settings=currentEffectOverlaySettings();
+            const qreal t=effectClock.isValid()?effectClock.elapsed()/1000.0:0.0;
+            paintBokeh(painter,canvas);
+            effectOverlayRenderer.paintRainGlass(painter,canvas,settings,t,framePulseEnergy);
+            effectOverlayRenderer.paintParticles(painter,canvas,settings,t,framePulseEnergy);
+            if(includeGlow)EffectOverlayRenderer::paintGlow(painter,canvas,settings,frameGradientEnergy,t);
+            return;
+        }
         painter.fillRect(canvas, QColor("#101114"));
         if (videoImage.isNull() || canvas.width() < 2 || canvas.height() < 2)
             return;
@@ -1437,7 +1460,20 @@ protected:
         }
         // Paint the video frame and the audio visualization in the SAME widget.
         // This avoids QVideoWidget's native surface covering the overlay.
-        paintVideoBackground(p, QRectF(rect()), !((visualMode == 0 || visualMode == 4) && !forceCpuFallback));
+        const bool specialSpectrum=scheduledEffects && (!timelineSpectrumVisible || timelineSpectrumLayers.size()>1);
+        paintVideoBackground(p, QRectF(rect()), specialSpectrum || !((visualMode == 0 || visualMode == 4) && !forceCpuFallback));
+        if(specialSpectrum){
+#ifdef Q_OS_WIN
+            hideNativePreviewSurfaces();
+#endif
+            // Multi-Spectrum composition uses the existing offscreen CPU renderer.
+            // Top track is painted last. Single-layer rendering retains the GPU path.
+            if(timelineSpectrumVisible && !bands.isEmpty())
+                for(auto it=timelineSpectrumLayers.crbegin();it!=timelineSpectrumLayers.crend();++it)
+                    SpectrumRenderer::paint(p,QRectF(rect()),bands,*it,peakLevels);
+            recordPhase6fTiming(paintTimer.nsecsElapsed(),paintLastMs,paintAverageMs,paintMaxMs,paintSamples);
+            return;
+        }
         if (!timelineBlank && !message.isEmpty()) {
             p.setPen(QColor(235, 238, 242, 210));
             p.drawText(rect().adjusted(10, 10, -10, -10), Qt::AlignCenter, message);
@@ -2077,6 +2113,8 @@ private:
     bool nativeGpuReady = false;
 #endif
     bool timelineBlank=false;
+    bool scheduledEffects=false,timelineSpectrumVisible=true;
+    QVector<SpectrumRenderSettings> timelineSpectrumLayers;
     QString timelineBlankReason;
     QImage videoImage;
     QImage cachedGpuBackground;
@@ -2655,11 +2693,13 @@ MainWindow::MainWindow(QWidget *parent)
     effectsTitle->setObjectName("sectionTitle");
     effectsPageLayout->addWidget(effectsTitle);
 
-    QListWidget *effectsList = new QListWidget(effectsPage);
+    auto *effectsList = new WfsEffects::LibraryList(effectsPage);
     effectsList->addItem("Audio Waveform");
     effectsList->addItem("Spectrum Analyzer");
     effectsList->addItem("Circular Waveform");
     effectsList->addItem("Audio Bars");
+    effectsList->addItem("Filled Waveform");
+    effectsList->addItem("Dancing Particles");
     effectsList->addItem("Bokeh Overlay");
     effectsList->addItem("Rain Glass");
     effectsList->addItem("Glow");
@@ -3630,7 +3670,7 @@ MainWindow::MainWindow(QWidget *parent)
     propertiesStack->addWidget(unavailablePropertiesPage);
 
     connect(effectsList, &QListWidget::currentTextChanged, this,
-            [propertiesStack, selectedEffectLabel, visualModeCombo](const QString &name) {
+            [this, propertiesStack, selectedEffectLabel, visualModeCombo](const QString &name) {
         selectedEffectLabel->setText(name);
         if (name == "Bokeh Overlay") {
             propertiesStack->setCurrentIndex(1);
@@ -3649,10 +3689,13 @@ MainWindow::MainWindow(QWidget *parent)
         } else if (name == "Audio Waveform" ||
                    name == "Spectrum Analyzer" ||
                    name == "Circular Waveform" ||
-                   name == "Audio Bars") {
+                   name == "Audio Bars" || name=="Filled Waveform" || name=="Dancing Particles") {
             propertiesStack->setCurrentIndex(0);
+            if(timelineEffectsActive)return;
             if (name == "Audio Waveform") visualModeCombo->setCurrentIndex(1);
             else if (name == "Circular Waveform") visualModeCombo->setCurrentIndex(2);
+            else if (name=="Filled Waveform")visualModeCombo->setCurrentIndex(3);
+            else if (name=="Dancing Particles")visualModeCombo->setCurrentIndex(4);
             else visualModeCombo->setCurrentIndex(0);
         } else {
             propertiesStack->setCurrentIndex(8);
@@ -3740,7 +3783,8 @@ MainWindow::MainWindow(QWidget *parent)
         glowGradientEditor->setStops(gradientFromJson(v));
     });
     const QJsonObject effectDefaults = effectBindings->capture();
-    captureEffectProperties = [effectBindings] { return effectBindings->capture(); };
+    captureEffectProperties = [this,effectBindings] { return timelineEffectsActive?sourceEffectState:effectBindings->capture(); };
+    effectsList->payload=[this](const QString &name){return WfsEffects::makeClip(name,captureEffectProperties());};
     restoreEffectProperties = [effectBindings,effectDefaults](const QJsonObject &state) {
         effectBindings->restore(state.isEmpty()?effectDefaults:state);
     };
@@ -3751,6 +3795,7 @@ MainWindow::MainWindow(QWidget *parent)
     propertiesScroll->setMinimumWidth(230);
     propertiesScroll->setMaximumWidth(340);
     propertiesScroll->setWidget(propertiesPanel);
+    globalEffectPanel=propertiesPanel;
     workspaceSplitter->addWidget(propertiesScroll);
 
     workspaceSplitter->setStretchFactor(0, 0);
@@ -4949,24 +4994,20 @@ MainWindow::MainWindow(QWidget *parent)
         }
         );
 
-    connect(
-        addEffectButton,
-        &QPushButton::clicked,
-        this,
-        [this, effectsList]() {
-            const QString effectName =
-                effectsList->currentItem()
-                    ? effectsList->currentItem()->text()
-                    : QString("Audio Waveform");
-
-            statusBar()->showMessage(
-                effectName +
-                    " selected. Effect processing "
-                    "will be implemented next.",
-                4000
-                );
-        }
-        );
+    connect(addEffectButton,&QPushButton::clicked,this,[this,effectsList]{
+        if(!effectsList->currentItem())return;
+        const auto obj=effectsList->payload(effectsList->currentItem()->text());
+        const qint64 start=timelineWidget->playheadPosition();
+        const qint64 length=qMin<qint64>(10000,qint64(WfsProject::MaxTime)-start);
+        if(timelineWidget->addEffectClip(obj.value("type").toString(),obj.value("name").toString(),
+            obj.value("properties").toObject(),start,length))
+            statusBar()->showMessage("Effect Clip added. Double-click it to edit its own properties.",5000);
+    });
+    connect(timelineWidget,&TimelineWidget::editEffectRequested,this,
+        [this](quint64 id,const QString &type,const QString &name,const QJsonObject &properties){
+            auto draft=properties;
+            if(WfsEffects::editClip(this,type,name,draft))timelineWidget->setEffectClipProperties(id,draft);
+        });
 
     Q_UNUSED(addTrackButton);
     Q_UNUSED(zoomOutButton);
@@ -5196,6 +5237,184 @@ void MainWindow::clearTimelineAudio()
     spectrumOverlay->setBands(QVector<float>());
     analyzerStatusLabel->setText("Timeline | No active video audio");
 }
+
+namespace {
+QVector<QPair<qreal,QColor>> effectStops(const QJsonValue &value)
+{
+    QVector<QPair<qreal,QColor>> stops;
+    for(const auto v:value.toArray()){
+        const auto s=v.toObject();stops.append({s.value("position").toDouble(),QColor(s.value("color").toString())});
+    }
+    return stops;
+}
+SpectrumRenderSettings spectrumClipSettings(const QJsonObject &o,qint64 time)
+{
+    const auto n=[&](const char *key){return o.value(QString::fromLatin1(key)).toInt();};
+    SpectrumRenderSettings s;
+    s.mode=n("VisualMode");s.positionX=n("PositionX");s.positionY=n("PositionY");
+    s.opacity=n("OpacityPercent");s.scale=n("ScalePercent");s.columns=n("ColumnCount");
+    s.height=n("HeightPercent");s.thickness=n("ThicknessPercent");s.particleSize=n("SpectrumParticleSize");
+    s.glow=n("GlowPercent");s.glowRadius=n("GlowRadius");s.glowIntensity=n("GlowIntensity");
+    s.peakHold=n("PeakHoldEnabled")!=0;s.gradient=n("ColorMode")==0;s.interpolation=n("Interpolation");
+    s.curveTravelSpeed=n("CurveTravelSpeed");s.curveReleaseSpeed=n("CurveReleaseSpeed");
+    s.gradientPhase=std::fmod(time/1000.0*n("GradientSpeed")/100.0*0.45,2.0);
+    s.curvePhase=std::fmod(time/1000.0*n("CurveTravelSpeed")/100.0*0.42,1.0);
+    s.solidColor=QColor(o.value("SolidColor").toString());s.stops=effectStops(o.value("SpectrumGradient"));
+    return s;
+}
+void applyEffectState(SpectrumDisplay *display,const QJsonObject &state,const QJsonObject &previous)
+{
+    const auto changed=[&](const char *key){const QString k=QString::fromLatin1(key);return state.value(k)!=previous.value(k);};
+        if(changed("ColumnCount"))display->setColumnCount(state.value("ColumnCount").toInt());
+        if(changed("HeightPercent"))display->setHeightPercent(state.value("HeightPercent").toInt());
+        if(changed("ThicknessPercent"))display->setThicknessPercent(state.value("ThicknessPercent").toInt());
+        if(changed("SpectrumParticleSize"))display->setSpectrumParticleSize(state.value("SpectrumParticleSize").toInt());
+        if(changed("GlowPercent"))display->setGlowPercent(state.value("GlowPercent").toInt());
+        if(changed("GlowRadius"))display->setGlowRadius(state.value("GlowRadius").toInt());
+        if(changed("GlowIntensity"))display->setGlowIntensity(state.value("GlowIntensity").toInt());
+        if(changed("GradientSpeed"))display->setGradientSpeed(state.value("GradientSpeed").toInt());
+        if(changed("CurveTravelSpeed"))display->setCurveTravelSpeed(state.value("CurveTravelSpeed").toInt());
+        if(changed("CurveReleaseSpeed"))display->setCurveReleaseSpeed(state.value("CurveReleaseSpeed").toInt());
+        if(changed("BokehCount"))display->setBokehCount(state.value("BokehCount").toInt());
+        if(changed("BokehSize"))display->setBokehSize(state.value("BokehSize").toInt());
+        if(changed("BokehSpeed"))display->setBokehSpeed(state.value("BokehSpeed").toInt());
+        if(changed("BokehOpacity"))display->setBokehOpacity(state.value("BokehOpacity").toInt());
+        if(changed("BokehBlur"))display->setBokehBlur(state.value("BokehBlur").toInt());
+        if(changed("BokehGlow"))display->setBokehGlow(state.value("BokehGlow").toInt());
+        if(changed("BokehDepth"))display->setBokehDepth(state.value("BokehDepth").toInt());
+        if(changed("BokehTwinkle"))display->setBokehTwinkle(state.value("BokehTwinkle").toInt());
+        if(changed("BokehAudioSmoothing"))display->setBokehAudioSmoothing(state.value("BokehAudioSmoothing").toInt());
+        if(changed("BokehSensitivity"))display->setBokehSensitivity(state.value("BokehSensitivity").toInt());
+        if(changed("AudioZoomAmount"))display->setAudioZoomAmount(state.value("AudioZoomAmount").toInt());
+        if(changed("AudioZoomSensitivity"))display->setAudioZoomSensitivity(state.value("AudioZoomSensitivity").toInt());
+        if(changed("AudioZoomSmoothing"))display->setAudioZoomSmoothing(state.value("AudioZoomSmoothing").toInt());
+        if(changed("AudioShakeAmount"))display->setAudioShakeAmount(state.value("AudioShakeAmount").toInt());
+        if(changed("AudioShakeSpeed"))display->setAudioShakeSpeed(state.value("AudioShakeSpeed").toInt());
+        if(changed("AudioShakeHorizontal"))display->setAudioShakeHorizontal(state.value("AudioShakeHorizontal").toInt());
+        if(changed("AudioShakeVertical"))display->setAudioShakeVertical(state.value("AudioShakeVertical").toInt());
+        if(changed("AudioShakeSensitivity"))display->setAudioShakeSensitivity(state.value("AudioShakeSensitivity").toInt());
+        if(changed("AudioShakeSmoothing"))display->setAudioShakeSmoothing(state.value("AudioShakeSmoothing").toInt());
+        if(changed("ExposureZoomAmount"))display->setExposureZoomAmount(state.value("ExposureZoomAmount").toInt());
+        if(changed("ExposureBrightnessAmount"))display->setExposureBrightnessAmount(state.value("ExposureBrightnessAmount").toInt());
+        if(changed("ExposureSensitivity"))display->setExposureSensitivity(state.value("ExposureSensitivity").toInt());
+        if(changed("ExposureSmoothing"))display->setExposureSmoothing(state.value("ExposureSmoothing").toInt());
+        if(changed("EdgeGlowOpacity"))display->setEdgeGlowOpacity(state.value("EdgeGlowOpacity").toInt());
+        if(changed("EdgeGlowSpread"))display->setEdgeGlowSpread(state.value("EdgeGlowSpread").toInt());
+        if(changed("EdgeGlowGradientSpeed"))display->setEdgeGlowGradientSpeed(state.value("EdgeGlowGradientSpeed").toInt());
+        if(changed("EdgeGlowSensitivity"))display->setEdgeGlowSensitivity(state.value("EdgeGlowSensitivity").toInt());
+        if(changed("EdgeGlowSmoothing"))display->setEdgeGlowSmoothing(state.value("EdgeGlowSmoothing").toInt());
+        if(changed("RainGlassCount"))display->setRainGlassCount(state.value("RainGlassCount").toInt());
+        if(changed("RainGlassSize"))display->setRainGlassSize(state.value("RainGlassSize").toInt());
+        if(changed("RainGlassSpeed"))display->setRainGlassSpeed(state.value("RainGlassSpeed").toInt());
+        if(changed("RainGlassOpacity"))display->setRainGlassOpacity(state.value("RainGlassOpacity").toInt());
+        if(changed("RainGlassStreakLength"))display->setRainGlassStreakLength(state.value("RainGlassStreakLength").toInt());
+        if(changed("RainGlassSensitivity"))display->setRainGlassSensitivity(state.value("RainGlassSensitivity").toInt());
+        if(changed("ParticleCount"))display->setParticleCount(state.value("ParticleCount").toInt());
+        if(changed("ParticleSize"))display->setParticleSize(state.value("ParticleSize").toInt());
+        if(changed("ParticleSpeed"))display->setParticleSpeed(state.value("ParticleSpeed").toInt());
+        if(changed("ParticleOpacity"))display->setParticleOpacity(state.value("ParticleOpacity").toInt());
+        if(changed("ParticleGlow"))display->setParticleGlow(state.value("ParticleGlow").toInt());
+        if(changed("ParticleTwinkle"))display->setParticleTwinkle(state.value("ParticleTwinkle").toInt());
+        if(changed("ParticleSensitivity"))display->setParticleSensitivity(state.value("ParticleSensitivity").toInt());
+        if(changed("ScalePercent"))display->setScalePercent(state.value("ScalePercent").toInt());
+        if(changed("OpacityPercent"))display->setOpacityPercent(state.value("OpacityPercent").toInt());
+        if(changed("VisualMode"))display->setVisualMode(state.value("VisualMode").toInt());
+        if(changed("Interpolation"))display->setInterpolation(state.value("Interpolation").toInt());
+        if(changed("BokehShape"))display->setBokehShape(state.value("BokehShape").toInt());
+        if(changed("BokehDirection"))display->setBokehDirection(state.value("BokehDirection").toInt());
+        if(changed("PeakHoldEnabled"))display->setPeakHoldEnabled(state.value("PeakHoldEnabled").toInt()!=0);
+        if(changed("BokehEnabled"))display->setBokehEnabled(state.value("BokehEnabled").toInt()!=0);
+        if(changed("BokehGradientEnabled"))display->setBokehGradientEnabled(state.value("BokehGradientEnabled").toInt()!=0);
+        if(changed("BokehAudioReactive"))display->setBokehAudioReactive(state.value("BokehAudioReactive").toInt()!=0);
+        if(changed("AudioZoomEnabled"))display->setAudioZoomEnabled(state.value("AudioZoomEnabled").toInt()!=0);
+        if(changed("AudioShakeEnabled"))display->setAudioShakeEnabled(state.value("AudioShakeEnabled").toInt()!=0);
+        if(changed("ExposurePulseEnabled"))display->setExposurePulseEnabled(state.value("ExposurePulseEnabled").toInt()!=0);
+        if(changed("EdgeGlowEnabled"))display->setEdgeGlowEnabled(state.value("EdgeGlowEnabled").toInt()!=0);
+        if(changed("RainGlassEnabled"))display->setRainGlassEnabled(state.value("RainGlassEnabled").toInt()!=0);
+        if(changed("RainGlassAudioReactive"))display->setRainGlassAudioReactive(state.value("RainGlassAudioReactive").toInt()!=0);
+        if(changed("ParticlesEnabled"))display->setParticlesEnabled(state.value("ParticlesEnabled").toInt()!=0);
+        if(changed("ParticleRandomMotion"))display->setParticleRandomMotion(state.value("ParticleRandomMotion").toInt()!=0);
+        if(changed("ParticlesAudioReactive"))display->setParticlesAudioReactive(state.value("ParticlesAudioReactive").toInt()!=0);
+    if(changed("PositionX")||changed("PositionY"))display->setPosition(state.value("PositionX").toInt(),state.value("PositionY").toInt());
+    if(changed("ColorMode"))display->setUseGradient(state.value("ColorMode").toInt()==0);
+    if(changed("SolidColor"))display->setSolidColor(QColor(state.value("SolidColor").toString()));
+    if(changed("BokehColor"))display->setBokehColor(QColor(state.value("BokehColor").toString()));
+    if(changed("BokehSecondaryColor"))display->setBokehSecondaryColor(QColor(state.value("BokehSecondaryColor").toString()));
+    if(changed("SpectrumGradient"))display->setGradientStops(effectStops(state.value("SpectrumGradient")));
+    if(changed("EdgeGlowGradient"))display->setEdgeGlowGradientStops(effectStops(state.value("EdgeGlowGradient")));
+}
+}
+void MainWindow::enterTimelineEffects()
+{
+    if(timelineEffectsActive)return;
+    sourceEffectState=captureEffectProperties();
+    appliedEffectState=sourceEffectState;timelineEffectsActive=true;
+    effectSelectionValid=false;
+    if(globalEffectPanel)globalEffectPanel->setEnabled(false);
+}
+void MainWindow::leaveTimelineEffects()
+{
+    if(!timelineEffectsActive)return;
+    applyEffectState(spectrumOverlay,sourceEffectState,appliedEffectState);
+    applyEffectState(spectrumDisplay,sourceEffectState,appliedEffectState);
+    spectrumOverlay->setTimelineEffectLayers(false,true,{});
+    spectrumDisplay->setTimelineEffectLayers(false,true,{});
+    timelineEffectsActive=false;appliedEffectState=QJsonObject();sourceEffectState=QJsonObject();
+    timelineEffectCache.clear();appliedEffectIds.clear();effectSelectionValid=false;
+    if(globalEffectPanel)globalEffectPanel->setEnabled(true);
+}
+void MainWindow::refreshTimelineEffectCache(const WfsEffectPlan::Plan &plan)
+{
+    // Decode only when the Timeline model changes, not on every transport tick.
+    timelineEffectCache.clear();
+    for(const auto &item:plan.items)
+        timelineEffectCache.insert(quint64(item.id),QJsonDocument::fromJson(QByteArray::fromStdString(item.properties)).object());
+    appliedEffectIds.clear();effectSelectionValid=false;
+}
+void MainWindow::applyTimelineEffects(const WfsEffectPlan::Plan &plan,qint64 position)
+{
+    if(!timelineEffectsActive)return;
+    const auto active=plan.at(position);
+    QVector<quint64> ids;ids.reserve(qsizetype(active.size()));
+    for(const auto *item:active)ids.append(quint64(item->id));
+    const bool selectionChanged=!effectSelectionValid || ids!=appliedEffectIds;
+    QVector<SpectrumRenderSettings> layers;
+    if(selectionChanged){
+        QJsonObject state=sourceEffectState;
+        if(plan.scheduled){
+            for(const auto *key:{"BokehEnabled","RainGlassEnabled","EdgeGlowEnabled","AudioZoomEnabled",
+                "AudioShakeEnabled","ExposurePulseEnabled","ParticlesEnabled","PeakHoldEnabled"})state.insert(key,0);
+            bool primary=false;
+            for(const auto *item:active){
+                const QString type=QString::fromStdString(item->type);
+                const auto props=timelineEffectCache.value(quint64(item->id));
+                if(type=="Spectrum"){
+                    if(!primary){
+                        for(auto it=props.begin();it!=props.end();++it)
+                            if(WfsEffects::groupForKey(it.key())==type)state.insert(it.key(),it.value());
+                        primary=true;
+                    }
+                    if(props.value("PeakHoldEnabled").toInt())state.insert("PeakHoldEnabled",1);
+                }else{
+                    for(auto it=props.begin();it!=props.end();++it)
+                        if(WfsEffects::groupForKey(it.key())==type)state.insert(it.key(),it.value());
+                    state.insert(WfsEffects::enableKey(type),1);
+                }
+            }
+        }
+        if(state!=appliedEffectState){
+            applyEffectState(spectrumOverlay,state,appliedEffectState);
+            applyEffectState(spectrumDisplay,state,appliedEffectState);
+            appliedEffectState=state;
+        }
+        appliedEffectIds=ids;effectSelectionValid=true;
+    }
+    for(const auto *item:active)if(item->type=="Spectrum")
+        layers.append(spectrumClipSettings(timelineEffectCache.value(quint64(item->id)),position-item->start));
+    spectrumOverlay->setTimelineEffectLayers(plan.scheduled,!layers.isEmpty(),layers);
+    spectrumDisplay->setTimelineEffectLayers(plan.scheduled,!layers.isEmpty(),layers);
+}
+
 void MainWindow::showTimelineSpectrum(const QVector<float> &bands)
 {
     spectrumDisplay->setMessage(QString());spectrumOverlay->setMessage(QString());

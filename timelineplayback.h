@@ -2,6 +2,7 @@
 #define WFSTIMELINEPLAYBACK_H
 
 #include "timelinevideoplan.h"
+#include "timelineeffectplan.h"
 #include <QObject>
 #include <QTimer>
 #include <QElapsedTimer>
@@ -40,6 +41,7 @@ private:
     QTimer tickTimer_, seekTimer_;
     QElapsedTimer waitClock_, gapClock_;
     WfsVideoPlan::Plan plan_;
+    WfsEffectPlan::Plan effectPlan_;
     WfsVideoPlan::Segment segment_;
     Phase phase_=Phase::End;
     qint64 position_=0, targetSource_=0, gapStart_=0;

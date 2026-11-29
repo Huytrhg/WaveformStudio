@@ -70,7 +70,7 @@ struct Reader {
         return true;
     }
 };
-QJsonObject clipJson(const Clip &c, const QString &path, bool audio)
+QJsonObject clipJson(const Clip &c, const QString &path, bool audio, bool effects)
 {
     const auto &r = c.timing;
     QJsonObject result{{"id", QString::number(qulonglong(c.id))}, {"name", q(c.name)}, {"source", pathJson(c.path,path)},
@@ -79,6 +79,10 @@ QJsonObject clipJson(const Clip &c, const QString &path, bool audio)
     if (audio) {
         result.insert("fadeIn",double(c.fadeIn));result.insert("fadeOut",double(c.fadeOut));
         result.insert("audioDetached",c.audioDetached);
+    }
+    if(effects && !c.effectType.empty()){
+        result.insert("effectType",q(c.effectType));
+        result.insert("effectProperties",QJsonDocument::fromJson(QByteArray::fromStdString(c.effectJson)).object());
     }
     return result;
 }
@@ -97,13 +101,16 @@ QByteArray encode(const Document &doc, const QString &projectPath)
     QJsonArray tracks, media;
     const bool typed = std::any_of(doc.timeline.tracks.begin(),doc.timeline.tracks.end(),
         [](const auto &track){ return !track.kind.empty(); });
-    const bool audio = std::any_of(doc.timeline.tracks.begin(),doc.timeline.tracks.end(),
+    const bool effectClips=std::any_of(doc.timeline.tracks.begin(),doc.timeline.tracks.end(),[](const auto &t){
+        return std::any_of(t.clips.begin(),t.clips.end(),[](const auto &c){return !c.effectType.empty();});
+    });
+    const bool audio = effectClips || std::any_of(doc.timeline.tracks.begin(),doc.timeline.tracks.end(),
         [](const auto &t){
             return t.volume!=100 || t.solo || std::any_of(t.clips.begin(),t.clips.end(),
                 [](const auto &c){return c.fadeIn!=0 || c.fadeOut!=0 || c.audioDetached;});
         });
     for (const auto &t : doc.timeline.tracks) {
-        QJsonArray clips; for (const auto &c : t.clips) clips.append(clipJson(c,projectPath,audio));
+        QJsonArray clips; for (const auto &c : t.clips) clips.append(clipJson(c,projectPath,audio,effectClips));
         QJsonObject track{{"name",q(t.name)}, {"color",q(t.color)}, {"locked",t.locked},
             {"visible",t.visible}, {"enabled",t.enabled}, {"clips",clips}};
         if (typed || audio) track.insert("kind",q(effectiveTrackKind(t)));
@@ -118,7 +125,7 @@ QByteArray encode(const Document &doc, const QString &projectPath)
         {"playhead",double(t.playhead)}, {"zoom",t.zoom}, {"selectedId",QString::number(qulonglong(t.selectedId))},
         {"scrollX",t.scrollX}, {"scrollY",t.scrollY}};
     const bool hasEffects = !doc.effectsJson.empty();
-    QJsonObject root{{"format","WaveformStudio.Project"}, {"version",audio?AudioSchemaVersion:(typed?TrackSchemaVersion:(hasEffects?EffectSchemaVersion:SchemaVersion))},
+    QJsonObject root{{"format","WaveformStudio.Project"}, {"version",effectClips?EffectClipSchemaVersion:(audio?AudioSchemaVersion:(typed?TrackSchemaVersion:(hasEffects?EffectSchemaVersion:SchemaVersion)))},
         {"scope",hasEffects?"timeline-media-effects":"timeline-media"}, {"media",media}, {"timeline",timeline},
         {"preview",QJsonObject{{"source",pathJson(doc.previewPath,projectPath)},
                                {"position",double(doc.previewPosition)}}}};
@@ -138,7 +145,8 @@ bool decode(const QByteArray &json, const QString &path, Document *out, QString 
     const QJsonObject root = parsed.object();
     const bool legacy = root.value("version")==QJsonValue(SchemaVersion) &&
         root.value("scope")==QJsonValue("timeline-media") && !root.contains("effects");
-    const bool audio = root.value("version")==QJsonValue(AudioSchemaVersion);
+    const bool effectClips=root.value("version")==QJsonValue(EffectClipSchemaVersion);
+    const bool audio = effectClips || root.value("version")==QJsonValue(AudioSchemaVersion);
     const bool typed = audio || root.value("version")==QJsonValue(TrackSchemaVersion);
     const bool withEffects = (typed || root.value("version")==QJsonValue(EffectSchemaVersion)) &&
         root.value("scope")==QJsonValue("timeline-media-effects");
@@ -200,6 +208,14 @@ bool decode(const QByteArray &json, const QString &path, Document *out, QString 
             if (audio && (!r.number(co.value("fadeIn"),clip.fadeIn) ||
                 !r.number(co.value("fadeOut"),clip.fadeOut) ||
                 !r.boolean(co.value("audioDetached"),clip.audioDetached))) return fail(error,r.error);
+            if(co.contains("effectType") || co.contains("effectProperties")){
+                if(!effectClips || !r.text(co.value("effectType"),clip.effectType) ||
+                    clip.effectType.empty() || !co.value("effectProperties").isObject())
+                    return fail(error,"Invalid effect clip configuration.");
+                const auto properties=co.value("effectProperties").toObject();
+                if(!WfsEffects::validate(properties,error))return false;
+                clip.effectJson=QJsonDocument(properties).toJson(QJsonDocument::Compact).toStdString();
+            }
             track.clips.push_back(std::move(clip));
         }
         doc.timeline.tracks.push_back(std::move(track));
@@ -240,6 +256,11 @@ bool write(const QString &path, const Document &doc, QString *error)
         if (parse.error!=QJsonParseError::NoError || !effects.isObject())
             return fail(error,"Invalid effect configuration.");
         if (!WfsEffects::validate(effects.object(),error)) return false;
+    }
+    for(const auto &t:doc.timeline.tracks)for(const auto &c:t.clips)if(!c.effectType.empty()){
+        QJsonParseError parse;const auto state=QJsonDocument::fromJson(QByteArray::fromStdString(c.effectJson),&parse);
+        if(parse.error!=QJsonParseError::NoError || !state.isObject())return fail(error,"Invalid effect clip JSON.");
+        if(!WfsEffects::validate(state.object(),error))return false;
     }
     const QString target=identity(path);
     const auto collision=[&](const std::string &p){ return !p.empty() && identity(q(p))==target; };

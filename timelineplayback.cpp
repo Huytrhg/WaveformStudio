@@ -40,14 +40,17 @@ bool TimelinePlayback::activate()
         window_->statusBar()->showMessage(tr("Wait for Import Video to finish before using Timeline Preview."),5000);
         return false;
     }
-    plan_=WfsVideoPlan::build(window_->timelineWidget->projectTimeline());
+    const auto timeline=window_->timelineWidget->projectTimeline();
+    plan_=WfsVideoPlan::build(timeline);effectPlan_=WfsEffectPlan::build(timeline);
     if(plan_.end<=0) {
-        window_->statusBar()->showMessage(tr("Add a Video or Audio clip to the Timeline first."),5000);
+        window_->statusBar()->showMessage(tr("Add a Video, Audio or Effect clip to the Timeline first."),5000);
         return false;
     }
     // Set mode before pausing/changing player: source metadata slots must not
     // treat Timeline switches as imports or reset the project playhead.
     active_=true;running_=false;phase_=Phase::End;
+    window_->enterTimelineEffects();
+    window_->refreshTimelineEffectCache(effectPlan_);
     sourceMuted_=window_->audioOutput->isMuted();window_->audioOutput->setMuted(true);
     window_->clearTimelineAudio();
     window_->timelineAudio->setTimeline(window_->timelineWidget->projectTimeline(),true);
@@ -70,6 +73,7 @@ void TimelinePlayback::leave(bool restoreSource)
     running_=false;tickTimer_.stop();seekTimer_.stop();
     window_->player->pause();
     active_=false;phase_=Phase::End;analyzedPath_.clear();
+    window_->leaveTimelineEffects();
     window_->timelineAudio->suspend();window_->audioOutput->setMuted(sourceMuted_);
     window_->timelineAudio->setTimeline(window_->timelineWidget->projectTimeline(),false);
     window_->setTimelinePreviewBlank(false,QString());
@@ -89,6 +93,8 @@ void TimelinePlayback::refreshPlan()
 {
     if(!active_ || window_->timelineWidget->hasActiveGesture())return;
     const auto timeline=window_->timelineWidget->projectTimeline();
+    effectPlan_=WfsEffectPlan::build(timeline);
+    window_->refreshTimelineEffectCache(effectPlan_);
     window_->timelineAudio->setTimeline(timeline,true);
     auto next=WfsVideoPlan::build(timeline);
     if(next==plan_){spectrumClock_.invalidate();updateUi();return;}
@@ -250,6 +256,7 @@ void TimelinePlayback::tick()
 void TimelinePlayback::updateUi()
 {
     if(!active_)return;
+    window_->applyTimelineEffects(effectPlan_,position_);
     const bool playing=running_ && !seekTimer_.isActive() && (phase_==Phase::Gap ||
         (phase_==Phase::Media && window_->player->playbackState()==QMediaPlayer::PlayingState &&
          window_->player->mediaStatus()!=QMediaPlayer::StalledMedia));

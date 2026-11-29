@@ -1,4 +1,4 @@
-# Project Save/Load (Timeline + Media + Effects + Audio, schema v4)
+# Project Save/Load (Timeline + Media + Effects + Audio, schema v5)
 
 Based on confirmed Clip Properties commit `63e686ef7aef0688bc681e82ea6c5b4e6635c07b`.
 
@@ -31,13 +31,13 @@ included. Bokeh colors and both editable gradients are saved as ARGB colors
 
 Open restores both the controls and existing effect setters. New Project and
 opening legacy schema v1 reset effects to startup defaults. Old files remain
-readable; saving in the updated app writes schema v3 with explicit track types or v4 with
-nondefault audio settings, which older app versions may not open. Changes to Effect Properties count as unsaved edits. Timeline
+readable; saving in the updated app writes schema v3 with explicit track types, v4 with
+nondefault audio settings, or v5 with typed Effect Clips. Older app versions may not open these. Changes to Effect Properties count as unsaved edits. Timeline
 Undo/Redo still covers Timeline edits only, not Effect Properties changes.
 
 Renderer selection (CPU/GPU), transient audio/animation phases, user preset
 library, selected Effects page and export settings are not project properties.
-No effect Track scheduling or per-clip effects are introduced here.
+The project-wide settings above remain separate from the scheduled Effect Clips introduced in Package 4.
 
 No media bytes are embedded/copied/deleted. Relative paths are resolved beside the
 project first, then the original absolute path if it still exists. Missing sources
@@ -88,7 +88,7 @@ tests/clipproperties and tests/project CMake targets with Qt for widget tests.
   advance for the remaining interval while playing. Missing foreground sources
   do not reveal lower layers. Playback stops at the last Video clip end,
   including hidden Video clips. Package 3 extends playback through Audio clips;
-  unused canvas, Spectrum and Overlay tracks do not extend playback. Lock is editing-only.
+  Package 4 also extends playback through typed Spectrum and Overlay clips; unused canvas and legacy effect placeholders do not extend it. Lock is editing-only.
 - Scrubbing pauses and coalesces source seeks. Track edits/Undo/Redo rebuild
   the schedule. No project schema change. Save retains the project Playhead;
   Open restores the original paused Source Preview, and Timeline mode can
@@ -148,6 +148,46 @@ Schema v4 is written when nondefault mixer/fade/detach data exists; legacy
 v1-v3 read with defaults. The fixed Clip Properties panel is removed; timing,
 trim, split and their validation remain internally. No permanent replacement
 panel is added.
+
+## Spectrum and Overlay Tracks (Package 4)
+
+Choose an effect in Effect Library and drag it to a compatible unlocked Track,
+or press + Add Effect Layer to insert at the Playhead. The button uses an available
+matching Track (creates one if necessary). New effect clips default to 10 seconds
+or the remaining project time limit. Trim, split, copy, duplicate and move as
+before. Source-less legacy placeholders are not automatically converted.
+
+Spectrum clips support Bars, Lines, Circular, Filled and Dancing Particles.
+Overlay clips support Bokeh, Rain Glass, Glow, Audio Zoom, Audio Shake,
+Exposure Pulse and Particles. Double-click or right-click Edit Effect Properties
+to edit that clip's own validated values, including colors/gradient stops.
+No fixed Clip Properties inspector is reintroduced. Changes are undoable.
+The editor is modal; apply changes before previewing them.
+
+Timeline Preview uses half-open clip ranges [Start, End) and respects track
+visibility and enabled state (lock affects editing only). As soon as any typed
+effect clip exists, the Timeline effect schedule is authoritative: effects
+are off outside their scheduled ranges. Projects with no typed effect clips
+retain the legacy project-wide effect behavior. Source Preview and Source
+Export retain the separate global configuration. Global Properties controls
+are disabled while Timeline Preview is active; turn it off to edit defaults.
+
+Multiple overlapping Spectrum clips are composited bottom-to-top with the
+existing CPU SpectrumRenderer. A single Spectrum retains the existing GPU
+path when its mode supports it. Different Overlay types can run together
+in the existing renderer's fixed order; if the same Overlay type overlaps,
+the uppermost visible Track wins. The renderer does not yet support multiple
+independent instances of the same Overlay type. Audio-reactive envelopes and
+peak history are shared; multi-Spectrum phases use clip-local project time.
+Effect-only clips extend Timeline playback; Bokeh/Rain/Particles/Glow may
+render on black gaps, while Zoom/Shake/Exposure require a video image.
+No new Timeline Export or keyframe implementation.
+
+Schema v5 stores typed clips and their full independent validated snapshots
+(including v4 Audio fields); older v1-v4 files still read. Legacy apps do not
+read v5. The Source configuration is saved separately and never overwritten
+by schedule changes. Tests cover timing, visibility, overlap priority, effect
+clip data validation, Undo/Redo and JSON round-trip.
 
 ## Media Relink (on Open Project)
 

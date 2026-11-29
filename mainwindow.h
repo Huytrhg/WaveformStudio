@@ -5,6 +5,7 @@
 #include <QMediaPlayer>
 #include <QVector>
 #include <QJsonObject>
+#include <QHash>
 #include <functional>
 
 class QAudioOutput;
@@ -18,6 +19,7 @@ class SpectrumAnalyzer;
 class TimelineWidget;
 class TimelinePlayback;
 class TimelineAudio;
+namespace WfsEffectPlan { struct Plan; }
 class QScrollArea;
 class SpectrumDisplay;
 
@@ -45,6 +47,16 @@ private:
     TimelineAudio *timelineAudio = nullptr;
     void importAudio();
     void showTimelineSpectrum(const QVector<float> &bands);
+    void enterTimelineEffects();
+    void leaveTimelineEffects();
+    void refreshTimelineEffectCache(const WfsEffectPlan::Plan &plan);
+    void applyTimelineEffects(const WfsEffectPlan::Plan &plan,qint64 position);
+    QJsonObject sourceEffectState, appliedEffectState;
+    QHash<quint64,QJsonObject> timelineEffectCache;
+    QVector<quint64> appliedEffectIds;
+    bool effectSelectionValid=false;
+    bool timelineEffectsActive=false;
+    QWidget *globalEffectPanel=nullptr;
     void setTimelinePreviewBlank(bool blank, const QString &reason, bool resetFrame = true);
     void clearTimelineAudio();
     void analyzeTimelineSource(const QString &path);

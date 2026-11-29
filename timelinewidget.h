@@ -7,6 +7,7 @@
 #include <QString>
 #include <QPoint>
 #include <QHash>
+#include <QJsonObject>
 #include "projectrules.h"
 
 class QMouseEvent;
@@ -14,6 +15,9 @@ class QKeyEvent;
 class QContextMenuEvent;
 class QPaintEvent;
 class QHideEvent;
+class QDragEnterEvent;
+class QDragMoveEvent;
+class QDropEvent;
 
 class TimelineWidget : public QWidget
 {
@@ -50,6 +54,9 @@ public:
     bool toggleTrackSolo(int track);
     bool setSelectedAudioFades(qint64 fadeIn, qint64 fadeOut);
     bool detachSelectedAudio();
+    bool addEffectClip(const QString &type,const QString &name,const QJsonObject &properties,
+                       qint64 start,qint64 length,int target=-1);
+    bool setEffectClipProperties(quint64 id,const QJsonObject &properties);
     void setWaveform(const QString &path, const QVector<float> &peaks);
     void clearWaveforms();
     void setSnappingEnabled(bool enabled);
@@ -80,6 +87,7 @@ signals:
     void historyChanged(bool canUndo, bool canRedo);
     void selectedClipChanged();
     void editRejected(const QString &reason);
+    void editEffectRequested(quint64 id,const QString &type,const QString &name,const QJsonObject &properties);
 
 protected:
     void paintEvent(QPaintEvent *) override;
@@ -89,6 +97,10 @@ protected:
     void keyPressEvent(QKeyEvent *) override;
     void contextMenuEvent(QContextMenuEvent *) override;
     void hideEvent(QHideEvent *) override;
+    void dragEnterEvent(QDragEnterEvent *) override;
+    void dragMoveEvent(QDragMoveEvent *) override;
+    void dropEvent(QDropEvent *) override;
+    void mouseDoubleClickEvent(QMouseEvent *) override;
     bool event(QEvent *) override;
 
 private:
@@ -100,6 +112,8 @@ private:
         QColor color;
         qint64 fadeIn=0, fadeOut=0;
         bool audioDetached=false;
+        QString effectType;
+        QJsonObject effectProperties;
     };
     struct Track {
         QString name, kind;

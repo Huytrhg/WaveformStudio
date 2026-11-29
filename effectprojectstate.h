@@ -160,6 +160,24 @@ inline bool validate(const QJsonObject &o, QString *error=nullptr)
             return fail(QStringLiteral("Invalid effect gradient: %1").arg(QString::fromLatin1(key)));
     return true;
 }
+// Each clip stores a full validated snapshot, but only its own group is applied.
+inline QString groupForKey(const QString &key)
+{
+    if(key.startsWith("Bokeh"))return "Bokeh";
+    if(key.startsWith("RainGlass"))return "RainGlass";
+    if(key.startsWith("EdgeGlow"))return "Glow";
+    if(key.startsWith("AudioZoom"))return "AudioZoom";
+    if(key.startsWith("AudioShake"))return "AudioShake";
+    if(key.startsWith("Exposure"))return "ExposurePulse";
+    if(key.startsWith("Particle"))return "Particles";
+    return "Spectrum";
+}
+inline QString enableKey(const QString &type)
+{
+    if(type=="Glow")return "EdgeGlowEnabled";
+    if(type=="Spectrum")return {};
+    return type+"Enabled";
+}
 // The UI adapter reads actual properties and restores them through the existing
 // setters/signals, so the saved configuration and Properties widgets agree.
 class Bindings {

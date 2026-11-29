@@ -41,8 +41,9 @@ inline Plan build(const WfsProject::Timeline &timeline)
     for (std::size_t i=0;i<timeline.tracks.size();++i) {
         const auto &track=timeline.tracks[i];
         const auto kind=WfsProject::effectiveTrackKind(track);
-        if (kind!="Video" && kind!="Audio") continue;
+        if (kind!="Video" && kind!="Audio" && kind!="Spectrum" && kind!="Overlay") continue;
         for (const auto &clip : track.clips) {
+            if(kind!="Video" && kind!="Audio" && clip.effectType.empty())continue;
             const auto &r=clip.timing;
             if (TimelineClipRules::validate(r)!=TimelineClipRules::Error::None) continue;
             plan.end=std::max(plan.end,r.start+r.duration);

@@ -18,12 +18,14 @@ constexpr int SchemaVersion = 1; // Legacy Timeline + Media format.
 constexpr int EffectSchemaVersion = 2;
 constexpr int TrackSchemaVersion = 3;
 constexpr int AudioSchemaVersion = 4;
+constexpr int EffectClipSchemaVersion = 5;
 struct Clip {
     std::uint64_t id = 0;
     std::string name, path, color;
     TimelineClipRules::Range timing;
     Time fadeIn=0, fadeOut=0;
     bool audioDetached=false;
+    std::string effectType, effectJson;
 };
 struct Track {
     std::string name, color;
@@ -49,6 +51,13 @@ struct Document {
     // Compact validated JSON object; empty means a legacy v1 document.
     std::string effectsJson;
 };
+inline std::string effectTrackKind(const std::string &type)
+{
+    if(type=="Spectrum")return "Spectrum";
+    if(type=="Bokeh" || type=="RainGlass" || type=="Glow" || type=="AudioZoom" ||
+        type=="AudioShake" || type=="ExposurePulse" || type=="Particles")return "Overlay";
+    return {};
+}
 inline bool validTrackKind(const std::string &kind)
 {
     return kind=="Video" || kind=="Audio" || kind=="Spectrum" || kind=="Overlay";
@@ -105,6 +114,11 @@ inline bool validate(const Document &doc, std::string *error = nullptr)
                 return fail("Clip IDs must be unique, nonzero, and leave room for a new ID.");
             if (!validText(clip.name) || !validText(clip.path, true) || !validColor(clip.color))
                 return fail("Invalid clip name, path or color.");
+            if(clip.effectType.empty()!=clip.effectJson.empty() ||
+                (!clip.effectType.empty() && (effectTrackKind(clip.effectType)!=effectiveTrackKind(track) ||
+                 !clip.path.empty() || clip.timing.sourceDuration!=0 || clip.timing.sourceIn!=0 ||
+                 clip.effectJson.size()>1024*1024 || clip.effectJson.find('\0')!=std::string::npos)))
+                return fail("Invalid effect clip type, track or properties.");
             if (clip.fadeIn<0 || clip.fadeOut<0 || clip.fadeIn>MaxTime || clip.fadeOut>MaxTime)
                 return fail("Invalid audio fade duration.");
             const auto result = TimelineClipRules::validate(clip.timing);

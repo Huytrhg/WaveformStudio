@@ -243,6 +243,34 @@ private slots:
         const auto before=encode(loaded,path);
         QVERIFY(!decode(QJsonDocument(bad).toJson(),path,&loaded,&error));QCOMPARE(encode(loaded,path),before);
     }
+    void effectClipsRoundTripAndEditing() {
+        QTemporaryDir dir;QVERIFY(dir.isValid());QString error;
+        auto doc=sample(dir.path());const QString path=dir.filePath("effects-v5.wfsproject");
+        TimelineWidget timeline;QVERIFY(timeline.restoreProjectTimeline(doc.timeline,&error));
+        auto state=WfsEffects::defaultProperties();state["VisualMode"]=4;
+        QVERIFY(timeline.addEffectClip("Spectrum","Dancing Particles",state,1000,4000));
+        const auto id=timeline.selectedClipProperties().id;
+        state["PositionY"]=25;QVERIFY(timeline.setEffectClipProperties(id,state));
+        auto changed=timeline.projectTimeline();timeline.undo();
+        QVERIFY(timeline.projectTimeline().tracks[2].clips[0].effectJson!=changed.tracks[2].clips[0].effectJson);
+        timeline.redo();QVERIFY(timeline.copySelectedClip());
+        timeline.selectTrack(0);timeline.setPlayhead(30000);QVERIFY(!timeline.pasteClip());
+        QVERIFY(timeline.addEffectClip("Glow","Glow",WfsEffects::defaultProperties(),2000,5000));
+        doc.timeline=timeline.projectTimeline();Document loaded;
+        QVERIFY2(write(path,doc,&error),qPrintable(error));
+        QVERIFY2(read(path,&loaded,&error),qPrintable(error));
+        QCOMPARE(root(loaded,path).value("version").toInt(),EffectClipSchemaVersion);
+        QCOMPARE(contentFingerprint(doc),contentFingerprint(loaded));
+        const auto &c=loaded.timeline.tracks[2].clips[0];
+        QCOMPARE(QString::fromStdString(c.effectType),QString("Spectrum"));
+        QVERIFY(QJsonDocument::fromJson(QByteArray::fromStdString(c.effectJson)).object()==state);
+        QVERIFY(timeline.restoreProjectTimeline(loaded.timeline,&error));QVERIFY(!timeline.canUndo());
+        auto bad=root(doc,path);auto t=bad["timeline"].toObject();auto tracks=t["tracks"].toArray();
+        auto track=tracks[2].toObject();auto clips=track["clips"].toArray();auto clip=clips[0].toObject();
+        clip["effectProperties"]=QJsonObject{};clips[0]=clip;track["clips"]=clips;tracks[2]=track;t["tracks"]=tracks;bad["timeline"]=t;
+        const auto before=encode(loaded,path);
+        QVERIFY(!decode(QJsonDocument(bad).toJson(),path,&loaded,&error));QCOMPARE(encode(loaded,path),before);
+    }
     void idsAndNavigationFingerprint() {
         QTemporaryDir dir;auto doc=sample(dir.path());doc.timeline.tracks[0].clips[0].id=9007199254740993ULL;
         doc.timeline.selectedId=9007199254740993ULL;Document loaded;QString error;
