@@ -1,4 +1,5 @@
 #include "timelinewidget.h"
+#include "timelinealignment.h"
 #include "timelinecliprules.h"
 #include "effectprojectstate.h"
 #include "animationeditor.h"
@@ -1054,10 +1055,19 @@ void TimelineWidget::paintEvent(QPaintEvent *event)
     if(editing && dragOriginal.linkedId){int t=-1,i=-1;if(locateClip(dragOriginal.linkedId,t,i)){
         Clip ghost=tracks[t].clips[i];ghost.start=dragPreview.start;ghost.duration=dragPreview.duration;ghost.sourceIn=dragPreview.sourceIn;
         drawClip(ghost,t,true,0.72,true);}}
-    if (editing && dragValid && snapGuide>=0) {
-        const int guide=qRound(timeToX(snapGuide));
-        painter.setPen(QPen(QColor("#72d7bd"),1,Qt::DashLine));
-        painter.drawLine(guide,0,guide,height());
+    if(editing && dragValid){
+        if(snapGuide>=0){
+            const int guide=qRound(timeToX(snapGuide));
+            painter.setPen(QPen(QColor("#72d7bd"),1,Qt::DashLine));
+            painter.drawLine(guide,0,guide,height());
+        }
+        // Draw both aligned edges, with a distinct Premiere-style vertical guide.
+        painter.setPen(QPen(QColor("#8AB4F8"),1,Qt::SolidLine));
+        for(const auto time:alignmentGuides){
+            const int guide=qRound(timeToX(time));
+            painter.drawLine(guide,rulerH,guide,height());
+            painter.drawLine(guide-4,rulerH,guide+4,rulerH);
+        }
     }
     const int x = qRound(timeToX(playhead));
     painter.setPen(QPen(QColor("#FF5D67"),2)); painter.drawLine(x,0,x,height());
@@ -1134,11 +1144,27 @@ void TimelineWidget::updateDrag(const QPointF &position, Qt::KeyboardModifiers m
                 validPlacement(dragPreview, dragTargetTrack, dragOriginal.id, &dragError) &&
                 linkedPlacement(dragPreview,dragTargetTrack,&dragError);
     if (tracks[selectedTrack].locked) dragError = tr("The source track is locked.");
+    updateAlignmentGuides();
     update(); emit selectedClipChanged();
 }
 
-// Snap a moving edge to the Playhead, zero, or an edge of another clip on
-// the destination track. Try closest candidates first; invalid snaps are skipped.
+void TimelineWidget::updateAlignmentGuides()
+{
+    alignmentGuides.clear();
+    if(!dragValid || dragTargetTrack<0 || dragTargetTrack>=tracks.size())return;
+    std::vector<WfsAlignment::Edge> edges;
+    for(int t=0;t<tracks.size();++t){
+        if(t==dragTargetTrack)continue;
+        for(const auto &clip:tracks[t].clips)
+            edges.push_back({t,std::uint64_t(clip.id),WfsAlignment::Time(clip.start),WfsAlignment::Time(clip.start+clip.duration)});
+    }
+    for(const auto time:WfsAlignment::matches(dragPreview.start,dragPreview.start+dragPreview.duration,
+        dragTargetTrack,dragOriginal.id,dragOriginal.linkedId,edges))
+        alignmentGuides.push_back(qint64(time));
+}
+
+// Snap a moving edge to the Playhead, zero, or another clip edge on any track.
+// Try closest candidates first; invalid snaps are skipped.
 void TimelineWidget::snapDrag()
 {
     if (dragTargetTrack<0 || dragTargetTrack>=tracks.size() || tracks[dragTargetTrack].locked) return;
@@ -1154,10 +1180,15 @@ void TimelineWidget::snapDrag()
         if (mode==MoveClip || mode==TrimEnd) consider(edge,dragPreview.start+dragPreview.duration);
     };
     target(0); target(playhead);
-    for (const auto &c : tracks[dragTargetTrack].clips) {
-        if (c.id==dragOriginal.id) continue;
-        target(c.start); target(c.start+c.duration);
-    }
+    // Keep the original destination-track priority on exact distance ties.
+    const auto considerTrack=[&](int track){
+        for(const auto &c:tracks[track].clips){
+            if(c.id==dragOriginal.id || c.id==dragOriginal.linkedId)continue;
+            target(c.start);target(c.start+c.duration);
+        }
+    };
+    considerTrack(dragTargetTrack);
+    for(int t=0;t<tracks.size();++t)if(t!=dragTargetTrack)considerTrack(t);
     std::stable_sort(candidates.begin(),candidates.end(),[](const Candidate &a,const Candidate &b){return a.distance<b.distance;});
     for (const auto &snap : candidates) {
         Clip adjusted=dragPreview;
@@ -1184,7 +1215,7 @@ void TimelineWidget::mouseMoveEvent(QMouseEvent *event)
 
 void TimelineWidget::resetDrag()
 {
-    mode = Idle; dragTargetTrack = -1; dragValid = false; dragError.clear(); snapGuide=-1;
+    mode = Idle; dragTargetTrack = -1; dragValid = false; dragError.clear(); snapGuide=-1; alignmentGuides.clear();
 }
 
 void TimelineWidget::endDrag(bool commit)

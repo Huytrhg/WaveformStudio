@@ -39,6 +39,7 @@ qt_add_executable(WaveformStudio
     timelineexport.cpp
     timelineexportframes.h
     timelineexportrules.h
+    timelinealignment.h
     effectclipeditor.h
     timelineanimation.h
     animationeditor.h

@@ -419,7 +419,25 @@ staged MP4 live in the output folder. Allow enough free disk space for both
 the staged and final MP4. Missing sources and decoder failures abort rather
 than silently producing a broken export. Silent legacy video streams are
 allowed; an explicit Audio clip without an audio stream is an error.
-A short/truncated video source may fail at the requested end frame.
+Clean video EOF is handled separately from decoder errors: hold the last
+valid frame for at most one second of unaccounted shortfall, plus any
+verified audio-only tail from stream metadata. If a trim begins near the
+end and CFR decoding returns no frame, retry a native frame at the seek,
+then a bounded preceding window. Partial raw frames, nonzero decoder exit
+and unexplained long shortages still fail. Successful export reports held
+frame count; failures include source path, source/project time and frame
+index. Cancel and atomic output behavior remain unchanged.
+
+## Cross-track alignment guides
+
+While moving or trimming a clip, exact start/end matches with any stationary
+clip edge on a different track show blue vertical guides, including both
+edges when both match. Linked partners and the original moving clip are
+excluded. Guides appear even with Snap disabled if times match exactly.
+With Snap enabled, all tracks contribute to the existing 8-pixel snap
+threshold; invalid placements are still rejected and Shift temporarily
+bypasses snapping. Locked/hidden clips may serve as alignment references.
+Guides disappear when the drag ends or is cancelled.
 
 Progress and Cancel are available while the worker runs. Playback pauses,
 project changes/close are blocked until cleanup. The destination is never

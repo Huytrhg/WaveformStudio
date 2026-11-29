@@ -40,7 +40,7 @@ using WfsExportRules::firstFrame;
 using WfsExportRules::sampleCount;
 struct Options {QSize size{1920,1080};int fps=30,crf=23;bool qsv=false,overwrite=false;QString output,ffmpeg,ffprobe;};
 struct Control {std::atomic_bool cancel{false};std::atomic_int stage{0},progress{0};};
-struct Result {bool ok=false,cancelled=false;QString error;};
+struct Result {bool ok=false,cancelled=false;QString error;qint64 heldFrames=0;};
 struct Cancelled {};
 void check(const Control &control){if(control.cancel.load())throw Cancelled{};}
 QString pathText(const std::string &s){return QString::fromUtf8(s.data(),int(s.size()));}
@@ -86,13 +86,19 @@ public:
         const auto detail=QString::fromLocal8Bit(error_).trimmed();
         throw detail.isEmpty()?message:message+"\n"+detail;
     }
-    QByteArray readExact(qint64 bytes){
+    // Empty means a clean EOF only. A partial raw frame or failed process is an error.
+    QByteArray readFrame(qint64 bytes){
         QByteArray out;out.reserve(qsizetype(bytes));QElapsedTimer idle;idle.start();
         while(out.size()<bytes){
             check(control_);drainError();
             const auto chunk=p_.read(bytes-out.size());
             if(!chunk.isEmpty()){out.append(chunk);idle.restart();continue;}
-            if(p_.state()==QProcess::NotRunning)fail(QStringLiteral("Video source ended before the scheduled frame."));
+            if(p_.state()==QProcess::NotRunning){
+                if(p_.exitStatus()!=QProcess::NormalExit || p_.exitCode()!=0)
+                    fail(QStringLiteral("Video decoder failed."));
+                if(!out.isEmpty())fail(QStringLiteral("Video decoder returned a partial raw frame."));
+                return {};
+            }
             if(idle.elapsed()>60000)fail(QStringLiteral("Video decoder timed out."));
             p_.waitForReadyRead(100);
         }
@@ -133,10 +139,10 @@ public:
 private:
     Control &control_;QProcess p_;QByteArray error_;
 };
-struct Source {int video=-1,audio=-1;QSize fit;QString pcmPath;std::unique_ptr<QFile> pcm;qint64 audioEnd=0;bool explicitAudio=false;};
+struct Source {int video=-1,audio=-1;QSize fit;QString pcmPath;std::unique_ptr<QFile> pcm;qint64 audioEnd=0,videoEnd=-1;bool explicitAudio=false;};
 Source probe(const Options &o,const QString &path,Control &c){
     if(!QFileInfo(path).isFile())throw QStringLiteral("Missing source: ")+path;
-    Process process(c);process.start(o.ffprobe,{"-v","error","-show_streams","-of","json",path});
+    Process process(c);process.start(o.ffprobe,{"-v","error","-show_streams","-show_format","-of","json",path});
     QJsonParseError err;const auto doc=QJsonDocument::fromJson(process.finish(60000,true),&err);
     if(err.error!=QJsonParseError::NoError || !doc.isObject())throw QStringLiteral("Cannot inspect source: ")+path;
     Source source;
@@ -156,7 +162,17 @@ Source probe(const Options &o,const QString &path,Control &c){
             rotation=side.toObject().value("rotation").toDouble();
         if(std::isfinite(rotation) && std::abs(std::remainder(rotation,180.0))>45.0)ratio=1/ratio;
         const auto fit=WfsExportRules::fit(o.size.width(),o.size.height(),ratio);
-        if(fit.w>0 && fit.h>0){source.video=index;source.fit=QSize(fit.w,fit.h);}
+        if(fit.w>0 && fit.h>0){
+            source.video=index;source.fit=QSize(fit.w,fit.h);
+            // Input -ss is relative to the container start, not stream zero.
+            bool durationOk=false,startOk=false,formatOk=false;
+            const double duration=s.value("duration").toString().toDouble(&durationOk);
+            const double start=s.value("start_time").toString().toDouble(&startOk);
+            const double formatStart=doc.object().value("format").toObject().value("start_time").toString().toDouble(&formatOk);
+            const double end=duration+(startOk?start:0)-(formatOk?formatStart:0);
+            if(durationOk && std::isfinite(end) && end>0 && end<=WfsProject::MaxTime/1000.0+1)
+                source.videoEnd=qRound64(end*1000);
+        }
     }
     return source;
 }
@@ -262,7 +278,7 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         else args<< "-c:v" << "libx264" << "-preset" << "medium" << "-crf" << QString::number(o.crf) << "-pix_fmt" << "yuv420p";
         args<< "-c:a" << "aac" << "-b:a" << "192k" << "-movflags" << "+faststart" << "-f" << "mp4" << staged;
         encoder.start(o.ffmpeg,args,true);
-        qint64 index=0;
+        qint64 index=0,heldFrames=0;
         for(const auto &segment:plan.segments){
             check(control);
             const qint64 first=firstFrame(segment.start,o.fps),last=firstFrame(segment.end,o.fps);
@@ -270,21 +286,63 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
             if(index!=first)throw QStringLiteral("Non-contiguous export frame schedule.");
             std::unique_ptr<Process> decoder;
             QSize fitted;
-            if(!segment.path.empty()){
-                const auto path=pathText(segment.path);const auto &source=sources.at(path);
-                fitted=source.fit;decoder=std::make_unique<Process>(control);
-                const auto filter=QString("fps=%1:start_time=0:round=near:eof_action=pass,scale=%2:%3:flags=bicubic,setsar=1")
-                    .arg(o.fps).arg(fitted.width()).arg(fitted.height());
-                decoder->start(o.ffmpeg,{"-hide_banner","-loglevel","error","-nostdin","-xerror","-threads","1",
-                    "-ss",seconds(segment.sourceAt(frameTime(first,o.fps))),"-i",path,"-map",QString("0:%1").arg(source.video),
-                    "-an","-sn","-dn","-vf",filter,"-frames:v",QString::number(last-first),
-                    "-pix_fmt","rgba","-threads:v","1","-f","rawvideo","pipe:1"});
+            QByteArray lastGoodFrame;
+            const QString sourcePath=pathText(segment.path);
+            const Source *source=sourcePath.isEmpty()?nullptr:&sources.at(sourcePath);
+            const qint64 sourceStart=segment.sourceAt(frameTime(first,o.fps));
+            const qint64 sourceEnd=segment.sourceAt(segment.end);
+            bool hold=false;
+            const auto launch=[&](qint64 seek,qint64 frames,bool resample){
+                auto process=std::make_unique<Process>(control);
+                QString filter=QString("scale=%1:%2:flags=bicubic,setsar=1").arg(fitted.width()).arg(fitted.height());
+                if(resample)filter=QString("fps=%1:start_time=0:round=near:eof_action=pass,").arg(o.fps)+filter;
+                QStringList args={"-hide_banner","-loglevel","error","-nostdin","-xerror","-threads","1",
+                    "-ss",seconds(seek),"-i",sourcePath,"-map",QString("0:%1").arg(source->video),
+                    "-an","-sn","-dn","-vf",filter,"-frames:v",QString::number(frames),
+                    "-pix_fmt","rgba","-threads:v","1"};
+                if(!resample)args<<"-fps_mode"<<"passthrough";
+                args<<"-f"<<"rawvideo"<<"pipe:1";
+                process->start(o.ffmpeg,args);return process;
+            };
+            try{
+            if(source){
+                fitted=source->fit;decoder=launch(sourceStart,last-first,true);
             }
             while(index<last){
                 check(control);const qint64 position=frameTime(index,o.fps);
                 QByteArray raw;QImage input;
-                if(decoder){
-                    raw=decoder->readExact(qint64(fitted.width())*fitted.height()*4);
+                if(source){
+                    const qint64 bytes=qint64(fitted.width())*fitted.height()*4;
+                    if(!hold){
+                        raw=decoder->readFrame(bytes);
+                        if(!raw.isEmpty())lastGoodFrame=raw;
+                        else{
+                            decoder->finish(60000);decoder.reset();
+                            if(!WfsExportRules::canHoldTail(last-index,o.fps,sourceEnd,source->videoEnd))
+                                throw QStringLiteral("Video ended substantially before the scheduled clip end.");
+                            if(lastGoodFrame.isEmpty()){
+                                // A trim may begin in the final partial frame or audio-only tail.
+                                // First try the native frame at the exact seek, without FPS rounding.
+                                auto native=launch(sourceStart,1,false);
+                                lastGoodFrame=native->readFrame(bytes);native->finish(60000);
+                                if(lastGoodFrame.isEmpty()){
+                                    // Recover the last available frame from a bounded preceding window.
+                                    // Reuse CFR decoding to limit memory and decode work.
+                                    const qint64 earlier=WfsExportRules::recoverySeek(sourceStart,source->videoEnd);
+                                    auto tail=launch(earlier,o.fps+2,true);
+                                    for(int i=0;i<o.fps+2;++i){
+                                        auto frame=tail->readFrame(bytes);
+                                        if(frame.isEmpty())break;
+                                        lastGoodFrame=std::move(frame);
+                                    }
+                                    tail->finish(60000);
+                                }
+                                if(lastGoodFrame.isEmpty())throw QStringLiteral("No decodable video frame near the scheduled trim.");
+                            }
+                            hold=true;raw=lastGoodFrame;
+                        }
+                    }else raw=lastGoodFrame;
+                    if(hold)++heldFrames;
                     input=QImage(reinterpret_cast<const uchar*>(raw.constData()),fitted.width(),fitted.height(),fitted.width()*4,QImage::Format_RGBA8888);
                 }
                 QVector<float> bands;
@@ -303,6 +361,12 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
                 ++index;progress(control,3,250+int(index*700/count));
             }
             if(decoder)decoder->finish(60000);
+            }catch(const QString &reason){
+                throw QStringLiteral("%1\nSource: %2\nTimeline: %3 ms | Source: %4 ms | Frame: %5/%6")
+                    .arg(reason,sourcePath.isEmpty()?QStringLiteral("(black gap)"):sourcePath)
+                    .arg(frameTime(index,o.fps)).arg(segment.sourceAt(frameTime(index,o.fps)))
+                    .arg(index-first).arg(last-first);
+            }
         }
         if(index!=count)throw QStringLiteral("Incorrect export frame count.");
         encoder.closeInput();progress(control,4,950);encoder.finish(1200000);
@@ -341,7 +405,7 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         }
         check(control);
         if(!final.commit())throw QStringLiteral("Cannot finalize output: ")+final.errorString();
-        progress(control,5,1000);return {true,false,{}};
+        progress(control,5,1000);return {true,false,{},heldFrames};
     }catch(const Cancelled &){return {false,true,{}};}
     catch(const QString &error){return {false,false,error};}
     catch(const std::exception &e){return {false,false,QString::fromLocal8Bit(e.what())};}
@@ -430,8 +494,12 @@ void runDialog(QWidget *parent,const Timeline &timeline,const QStringList &prote
     watcher.setFuture(QtConcurrent::run([o,timeline,protectedAll,control]{return execute(o,timeline,protectedAll,*control);}));
     if(!watcher.isFinished())progressDialog.exec();
     watcher.waitForFinished();const auto result=watcher.result();
-    if(result.ok)QMessageBox::information(parent,"Timeline Export","Export complete:\n"+o.output);
+    if(result.ok){
+        QString message="Export complete:\n"+o.output;
+        if(result.heldFrames>0)message+=QString("\n\nHeld the last valid video frame for %1 output frame(s) at source ends. Audio and effect timing were preserved.").arg(result.heldFrames);
+        QMessageBox::information(parent,"Timeline Export",message);
+    }
     else if(result.cancelled)QMessageBox::information(parent,"Timeline Export","Export cancelled. Destination was not replaced.");
-    else QMessageBox::critical(parent,"Timeline Export failed",result.error+(o.qsv?QStringLiteral("\nIf QSV is unavailable, retry with CPU H.264."):QString()));
+    else QMessageBox::critical(parent,"Timeline Export failed",result.error);
 }
 }

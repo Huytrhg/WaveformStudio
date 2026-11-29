@@ -160,6 +160,7 @@ private:
     bool insertClipCopy(int track, Clip clip);
     bool insertLinkedCopies(int target,Clip primary,Clip partner,const QString &kind,int preferred=-1);
     void snapDrag();
+    void updateAlignmentGuides();
     bool insertMedia(int track, const QString &path, const QString &name, qint64 duration,
                      bool sourceKnown);
     bool selectionValid() const;
@@ -196,6 +197,7 @@ private:
     QHash<QString,QVector<float>> waveforms;
     bool snapEnabled = false; // Opt-in; exact numeric edits never snap.
     qint64 snapGuide = -1;
+    std::vector<qint64> alignmentGuides;
     Clip clipboardClip,clipboardPartner;
     QString clipboardKind;
     bool clipboardValid = false;
