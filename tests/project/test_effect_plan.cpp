@@ -11,7 +11,7 @@ Clip effect(std::uint64_t id,const std::string &type,Time start,Time length){
 }
 int main(){
     auto doc=emptyDocument();auto &t=doc.timeline;
-    check(!WfsEffectPlan::build(t).scheduled,"legacy source effects");
+    check(WfsEffectPlan::build(t).scheduled && WfsEffectPlan::build(t).at(0).empty(),"empty timeline has no effects");
     t.tracks[2].clips={effect(1,"Spectrum",1000,4000)};
     t.tracks[3].clips={effect(2,"Bokeh",2000,5000)};
     auto second=t.tracks[2];second.clips={effect(3,"Spectrum",3000,4000)};

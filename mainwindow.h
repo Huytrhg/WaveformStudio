@@ -58,7 +58,10 @@ private:
     QVector<quint64> appliedEffectIds;
     bool effectSelectionValid=false;
     bool timelineEffectsActive=false;
-    QWidget *globalEffectPanel=nullptr;
+    std::function<void(bool)> refreshSelectedEffectProperties;
+    quint64 editingEffectId=0;
+    QJsonObject editingEffectState;
+    bool updatingEffectEditor=false;
     void setTimelinePreviewBlank(bool blank, const QString &reason, bool resetFrame = true);
     void clearTimelineAudio();
     void analyzeTimelineSource(const QString &path);

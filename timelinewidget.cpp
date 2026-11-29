@@ -436,7 +436,15 @@ bool TimelineWidget::addEffectClip(const QString &type,const QString &name,const
         }
     }
     if(!insertClipCopy(target,clip)){if(created)tracks.removeLast();return false;}
+    emit effectClipAdded(start);
     return true;
+}
+TimelineWidget::EffectSelection TimelineWidget::selectedEffectProperties() const
+{
+    if(!selectionValid())return {};
+    const auto &track=tracks[selectedTrack];const auto &clip=track.clips[selectedClip];
+    if(clip.effectType.isEmpty())return {};
+    return {true,track.locked,clip.id,clip.effectType,clip.name,clip.effectProperties};
 }
 bool TimelineWidget::setEffectClipProperties(quint64 id,const QJsonObject &properties)
 {
@@ -1351,7 +1359,9 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent *event)
         if(c.audioDetached && !c.linkedId){restoreAudioAction=menu.addAction(tr("Restore Embedded Audio"));restoreAudioAction->setEnabled(unlocked);}
     }
     QAction *unlinkAction=nullptr;
-    if(c.linkedId){unlinkAction=menu.addAction(tr("Unlink Video / Audio"));unlinkAction->setEnabled(canUnlinkSelected());}
+    if(tracks[track].kind=="Video" || tracks[track].kind=="Audio"){
+        unlinkAction=menu.addAction(tr("Unlink"));unlinkAction->setEnabled(canUnlinkSelected());
+    }
     QAction *animationAction=nullptr;
     if(!c.effectType.isEmpty() || (tracks[track].kind=="Video" && !c.sourcePath.isEmpty())){
         animationAction=menu.addAction(c.effectType.isEmpty()?tr("Video Transform / Transition / Keyframes..."):tr("Effect Keyframes..."));

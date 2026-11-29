@@ -151,26 +151,22 @@ panel is added.
 
 ## Spectrum and Overlay Tracks (Package 4)
 
-Choose an effect in Effect Library and drag it to a compatible unlocked Track,
-or press + Add Effect Layer to insert at the Playhead. The button uses an available
-matching Track (creates one if necessary). New effect clips default to 10 seconds
-or the remaining project time limit. Trim, split, copy, duplicate and move as
-before. Source-less legacy placeholders are not automatically converted.
+Choose an effect in Effect Library and drag it to a compatible unlocked Track.
+New effect clips default to 10 seconds or the remaining project time limit.
+Trim, split, copy, duplicate and move as before. Source-less legacy placeholders
+are not automatically converted.
 
 Spectrum clips support Bars, Lines, Circular, Filled and Dancing Particles.
 Overlay clips support Bokeh, Rain Glass, Glow, Audio Zoom, Audio Shake,
-Exposure Pulse and Particles. Double-click or right-click Edit Effect Properties
-to edit that clip's own validated values, including colors/gradient stops.
-No fixed Clip Properties inspector is reintroduced. Changes are undoable.
-The editor is modal; apply changes before previewing them.
+Exposure Pulse and Particles. Select an effect clip to edit its own validated
+values, including colors/gradient stops, in the existing Properties panel.
+No extra Clip Properties inspector is reintroduced. Changes are undoable.
 
 Timeline Preview uses half-open clip ranges [Start, End) and respects track
-visibility and enabled state (lock affects editing only). As soon as any typed
-effect clip exists, the Timeline effect schedule is authoritative: effects
-are off outside their scheduled ranges. Projects with no typed effect clips
-retain the legacy project-wide effect behavior. Source Preview and Source
-Export retain the separate global configuration. Global Properties controls
-are disabled while Timeline Preview is active; turn it off to edit defaults.
+visibility and enabled state (lock affects editing only). The Timeline effect
+schedule is always authoritative: effects are off outside their scheduled
+ranges, including projects with no typed effect clips. Source Preview hides
+Spectrum; the legacy Source Export retains its separate global configuration.
 
 Multiple overlapping Spectrum clips are composited bottom-to-top with the
 existing CPU SpectrumRenderer. A single Spectrum retains the existing GPU
@@ -233,6 +229,25 @@ the transformed CPU background; animated transforms force background refresh
 and may increase Preview cost. Tests cover interpolation, limits, transition
 envelopes, Undo/Redo and v6 round-trip.
 
+## Timeline-only effects and Properties (before Package 6)
+
+Preview no longer renders a default Spectrum. Timeline effects are opt-in:
+only visible/enabled typed clips active at the Playhead render. Drag effects
+from the library to the matching track; the Add Effect Layer button is removed.
+Select a clip to use the existing right-hand Properties panel. No effect
+selection shows a neutral instruction; locked tracks are read-only. The
+editor holds independent values/gradient colors rather than changing the
+active renderer directly. Slider changes commit on release; other controls
+commit their edits immediately. Keyframed values are evaluated separately
+and the panel edits the base snapshot, not the animated value. Undo/Redo and
+Save/Load continue to use the existing Effect Clip data. The Unlink toolbar
+button is removed; right-click either Video or Audio clip for Unlink.
+
+Legacy project-wide effect defaults are retained for new clips and the
+old Source Export configuration, but are not used as a fallback in Timeline
+Preview. Source Preview never displays Spectrum. Timeline Export remains
+Package 6. No project schema change.
+
 ## Media workflow and linked A/V (before Package 6)
 
 Import Video probes metadata using a separate silent QMediaPlayer, without
@@ -254,8 +269,7 @@ Linked clips highlight together. Move/trim either clip changes both at the
 same time; vertical moves must retain media type and the partner stays on
 its own track. Both tracks must be unlocked and placements valid. Split,
 duplicate, copy/cut/paste and Delete operate on both clips. The Unlink
-toolbar button and context action remove only the linkage, keeping the
-original audio suppressed. Undo/Redo restore both clips together. For
+context action removes only the linkage, keeping the original audio suppressed. Undo/Redo restore both clips together. For
 single-track ripple delete or track deletion, unlink affected pairs first
 to prevent accidental desynchronization. Schema v7 persists reciprocal
 links and inspected Media audio metadata; v1-v6 remain readable.

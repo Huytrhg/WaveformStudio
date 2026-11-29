@@ -60,6 +60,13 @@ public:
                             bool hasAudio,int target,qint64 start);
     bool addEffectClip(const QString &type,const QString &name,const QJsonObject &properties,
                        qint64 start,qint64 length,int target=-1);
+    struct EffectSelection {
+        bool valid=false,locked=false;
+        quint64 id=0;
+        QString type,name;
+        QJsonObject properties;
+    };
+    EffectSelection selectedEffectProperties() const;
     bool setEffectClipProperties(quint64 id,const QJsonObject &properties);
     bool setClipAnimation(quint64 id,const WfsAnimation::Settings &animation);
     void setWaveform(const QString &path, const QVector<float> &peaks);
@@ -90,6 +97,7 @@ public:
 signals:
     void seekRequested(qint64 position);
     void mediaDropRequested(const QString &path,int track,qint64 start);
+    void effectClipAdded(qint64 start);
     void historyChanged(bool canUndo, bool canRedo);
     void selectedClipChanged();
     void editRejected(const QString &reason);

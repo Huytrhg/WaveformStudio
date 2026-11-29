@@ -338,6 +338,20 @@ private slots:
         TimelineWidget silent;QVERIFY(silent.insertDroppedMedia("Video",source,"Silent",10000,false,0,0));
         QCOMPARE(silent.clipCount(1),0);QVERIFY(!silent.canUnlinkSelected());
     }
+    void effectPropertiesFollowSelection() {
+        TimelineWidget w;
+        auto a=WfsEffects::defaultProperties(),b=a;b["PositionY"]=15;
+        QVERIFY(w.addEffectClip("Spectrum","A",a,0,5000,2));
+        const auto first=w.selectedEffectProperties();QVERIFY(first.valid);
+        QVERIFY(w.addEffectClip("Spectrum","B",b,5000,5000,2));
+        const auto second=w.selectedEffectProperties();QVERIFY(second.valid);QVERIFY(first.id!=second.id);
+        QCOMPARE(second.properties.value("PositionY").toInt(),15);
+        w.selectClip(2,0);QVERIFY(w.selectedEffectProperties().properties==a);
+        a["OpacityPercent"]=40;QVERIFY(w.setEffectClipProperties(first.id,a));
+        w.selectClip(2,1);QVERIFY(w.selectedEffectProperties().properties==b);
+        w.undo();w.selectClip(2,0);QCOMPARE(w.selectedEffectProperties().properties.value("OpacityPercent").toInt(),92);
+        w.selectTrack(0);QVERIFY(!w.selectedEffectProperties().valid);
+    }
     void idsAndNavigationFingerprint() {
         QTemporaryDir dir;auto doc=sample(dir.path());doc.timeline.tracks[0].clips[0].id=9007199254740993ULL;
         doc.timeline.selectedId=9007199254740993ULL;Document loaded;QString error;

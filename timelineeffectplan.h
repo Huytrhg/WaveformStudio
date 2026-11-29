@@ -10,7 +10,8 @@ struct Item {
     WfsAnimation::Settings animation;
 };
 struct Plan {
-    bool scheduled=false;
+    // Timeline effects are always opt-in, even with an empty schedule.
+    bool scheduled=true;
     std::vector<Item> items;
     std::vector<const Item*> at(WfsProject::Time time) const {
         std::vector<const Item*> active;
@@ -25,7 +26,6 @@ inline Plan build(const WfsProject::Timeline &timeline){
     Plan out;
     for(const auto &t:timeline.tracks)for(const auto &c:t.clips){
         if(c.effectType.empty())continue;
-        out.scheduled=true;
         if(!t.visible || !t.enabled || WfsProject::effectTrackKind(c.effectType)!=WfsProject::effectiveTrackKind(t))continue;
         out.items.push_back({c.id,c.timing.start,c.timing.start+c.timing.duration,c.effectType,c.effectJson,c.animation});
     }
