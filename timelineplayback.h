@@ -37,9 +37,12 @@ private:
     void updateUi();
     void failSegment(const QString &reason);
     void advance();
+    void traceSeek(const char *event) const;
     MainWindow *window_;
     QTimer tickTimer_, seekTimer_;
     QElapsedTimer waitClock_, gapClock_;
+    QMetaObject::Connection frameTraceConnection_;
+    qint64 nextWaitTraceMs_=0,nextFrameTraceMs_=0;
     WfsVideoPlan::Plan plan_;
     WfsEffectPlan::Plan effectPlan_;
     std::map<std::uint64_t,WfsProject::Clip> videoAnimations_;

@@ -11,6 +11,9 @@
 #include <QSlider>
 #include <QStatusBar>
 #include <QUrl>
+#include <QDebug>
+#include <QVideoSink>
+#include <QVideoFrame>
 
 namespace {
 constexpr qint64 loadTimeoutMs=15000;
@@ -60,6 +63,19 @@ bool TimelinePlayback::activate()
     spectrumClock_.invalidate();
     window_->player->pause();
     emit modeChanged(true);
+    // Diagnostic only: inspect backend frame delivery without mapping pixels.
+    if(auto *sink=window_->player->videoSink()){
+        frameTraceConnection_=connect(sink,&QVideoSink::videoFrameChanged,this,
+            [this](const QVideoFrame &frame){
+                if(!active_ || phase_!=Phase::Waiting || !waitClock_.isValid())return;
+                const qint64 elapsed=waitClock_.elapsed();
+                if(elapsed<nextFrameTraceMs_)return;
+                nextFrameTraceMs_=elapsed+300;
+                qInfo().noquote()<<"WFS-SEEK frame valid="<<frame.isValid()
+                    <<"startUs="<<frame.startTime()<<"endUs="<<frame.endTime()
+                    <<"targetMs="<<targetSource_<<"playerMs="<<window_->player->position();
+            });
+    }
     tickTimer_.start();
     return true;
 }
@@ -74,6 +90,7 @@ void TimelinePlayback::leave(bool restoreSource)
 {
     if(!active_)return;
     running_=false;tickTimer_.stop();seekTimer_.stop();
+    QObject::disconnect(frameTraceConnection_);frameTraceConnection_={};
     window_->player->pause();
     active_=false;phase_=Phase::End;analyzedPath_.clear();
     window_->leaveTimelineEffects();
@@ -118,6 +135,7 @@ void TimelinePlayback::seek(qint64 position)
     // time is maintained while Qt loads/seeks the chosen media.
     running_=false;window_->player->pause();window_->timelineAudio->suspend();
     position_=qBound<qint64>(qint64(0),position,qint64(plan_.end));
+    traceSeek("seek-request");
     seekTimer_.start();spectrumClock_.invalidate();updateUi();
 }
 
@@ -131,7 +149,7 @@ void TimelinePlayback::toggle()
     if(!active_)return;
     if(running_){pause();return;}
     if(plan_.end<=0)return;
-    running_=true;
+    running_=true;traceSeek("play-request");
     if(seekTimer_.isActive()){seekTimer_.stop();beginAt(position_);}
     else if(position_>=plan_.end || phase_==Phase::End)beginAt(0);
     else if(phase_==Phase::Gap){gapStart_=position_;gapClock_.restart();}
@@ -142,7 +160,7 @@ void TimelinePlayback::toggle()
 void TimelinePlayback::pause()
 {
     running_=false;window_->player->pause();
-    gapStart_=position_;updateUi();
+    gapStart_=position_;traceSeek("pause-request");updateUi();
 }
 
 qint64 TimelinePlayback::sourcePosition() const
@@ -174,6 +192,7 @@ void TimelinePlayback::beginAt(qint64 position)
     const QString path=QString::fromUtf8(segment_.path.data(),int(segment_.path.size()));
     if(!QFileInfo(path).isFile()){beginGap(tr("Missing video source: %1").arg(QFileInfo(path).fileName()));return;}
     phase_=Phase::Waiting;seekIssued_=false;targetSource_=qint64(segment_.sourceAt(position_));
+    nextWaitTraceMs_=0;nextFrameTraceMs_=0;
     window_->showTimelineSpectrum(QVector<float>());
     waitClock_.restart();
     window_->player->pause();
@@ -183,6 +202,7 @@ void TimelinePlayback::beginAt(qint64 position)
     // Keep that valid image rather than clearing it and waiting indefinitely.
     const bool resetFrame=differentSource || window_->player->position()!=targetSource_;
     window_->setTimelinePreviewBlank(true,tr("Loading Timeline clip"),resetFrame);
+    traceSeek(differentSource?"begin-new-source":"begin-same-source");
     if(differentSource){
         window_->player->stop();window_->player->setSource(source);
     }
@@ -203,6 +223,8 @@ void TimelinePlayback::beginGap(const QString &reason)
 
 void TimelinePlayback::failSegment(const QString &reason)
 {
+    traceSeek("seek-failed");
+    qWarning().noquote()<<"WFS-SEEK failure:"<<reason;
     window_->statusBar()->showMessage(reason,6000);
     beginGap(reason);
 }
@@ -219,6 +241,11 @@ void TimelinePlayback::tick()
     if(!active_ || seekTimer_.isActive())return;
     auto *player=window_->player;
     if(phase_==Phase::Waiting){
+        const qint64 elapsed=waitClock_.elapsed();
+        if(elapsed>=nextWaitTraceMs_){
+            traceSeek("waiting");
+            nextWaitTraceMs_=elapsed+1000;
+        }
         const auto status=player->mediaStatus();
         if(status==QMediaPlayer::InvalidMedia || waitClock_.elapsed()>loadTimeoutMs){
             failSegment(tr("Video unavailable or seek timed out"));return;
@@ -231,12 +258,12 @@ void TimelinePlayback::tick()
         }
         if(!seekIssued_){
             if(!player->isSeekable() && targetSource_!=0)return;
-            seekIssued_=true;
+            seekIssued_=true;traceSeek("issuing-set-position");
             player->pause(); // Request the paused state before decoding the initial seek frame.
             if(player->position()!=targetSource_)player->setPosition(targetSource_);
         }
         if(qAbs(player->position()-targetSource_)>seekToleranceMs)return;
-        phase_=Phase::Media;
+        phase_=Phase::Media;traceSeek("frame-position-accepted");
         window_->setTimelinePreviewBlank(false,QString());
         if(running_)player->play();
         updateUi();return;
@@ -288,4 +315,19 @@ void TimelinePlayback::updateUi()
     }
     window_->updateTimeLabel(position_,qint64(plan_.end));
     window_->playButton->setText(running_?tr("Pause Timeline"):tr("Play Timeline"));
+}
+
+// Read-only, low-frequency playback trace for Qt Creator Application Output.
+// No source paths or user media content are printed.
+void TimelinePlayback::traceSeek(const char *event) const
+{
+    auto *p=window_->player;
+    qInfo().noquote()<<"WFS-SEEK"<<event
+        <<"timelineMs="<<position_<<"targetMs="<<targetSource_
+        <<"playerMs="<<p->position()<<"durationMs="<<p->duration()
+        <<"mediaStatus="<<int(p->mediaStatus())
+        <<"playbackState="<<int(p->playbackState())
+        <<"seekable="<<p->isSeekable()<<"hasVideo="<<p->hasVideo()
+        <<"seekIssued="<<seekIssued_<<"running="<<running_
+        <<"waitMs="<<(waitClock_.isValid()?waitClock_.elapsed():-1);
 }
