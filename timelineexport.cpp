@@ -1,6 +1,7 @@
 #include "timelineexport.h"
 #include "timelineexportframes.h"
 #include "timelineexportrules.h"
+#include "timelineexportprocess.h"
 #include <QApplication>
 #include <QComboBox>
 #include <QDialog>
@@ -68,77 +69,8 @@ void writeAll(QIODevice &device,const QByteArray &data){
         sent+=n;
     }
 }
-class Process {
-public:
-    explicit Process(Control &c):control_(c){p_.setProcessChannelMode(QProcess::SeparateChannels);}
-    ~Process(){if(p_.state()!=QProcess::NotRunning){p_.kill();p_.waitForFinished(3000);}}
-    void start(const QString &program,const QStringList &args,bool input=false){
-        check(control_);p_.start(program,args);
-        if(!p_.waitForStarted(5000))throw QStringLiteral("Cannot start ")+QFileInfo(program).fileName()+": "+p_.errorString();
-        if(!input)p_.closeWriteChannel();
-    }
-    void drainError(){
-        error_+=p_.readAllStandardError();
-        if(error_.size()>16384)error_=error_.right(16384);
-    }
-    void fail(const QString &message){
-        drainError();
-        const auto detail=QString::fromLocal8Bit(error_).trimmed();
-        throw detail.isEmpty()?message:message+"\n"+detail;
-    }
-    // Empty means a clean EOF only. A partial raw frame or failed process is an error.
-    QByteArray readFrame(qint64 bytes){
-        QByteArray out;out.reserve(qsizetype(bytes));QElapsedTimer idle;idle.start();
-        while(out.size()<bytes){
-            check(control_);drainError();
-            const auto chunk=p_.read(bytes-out.size());
-            if(!chunk.isEmpty()){out.append(chunk);idle.restart();continue;}
-            if(p_.state()==QProcess::NotRunning){
-                if(p_.exitStatus()!=QProcess::NormalExit || p_.exitCode()!=0)
-                    fail(QStringLiteral("Video decoder failed."));
-                if(!out.isEmpty())fail(QStringLiteral("Video decoder returned a partial raw frame."));
-                return {};
-            }
-            if(idle.elapsed()>60000)fail(QStringLiteral("Video decoder timed out."));
-            p_.waitForReadyRead(100);
-        }
-        return out;
-    }
-    void send(const uchar *data,qint64 bytes){
-        qint64 offset=0;QElapsedTimer idle;idle.start();
-        while(offset<bytes){
-            check(control_);drainError();
-            if(p_.state()!=QProcess::Running)fail(QStringLiteral("Video encoder stopped early."));
-            const auto n=p_.write(reinterpret_cast<const char*>(data)+offset,bytes-offset);
-            if(n<=0)fail(QStringLiteral("Cannot send frame to encoder."));
-            offset+=n;
-            while(p_.bytesToWrite()>0){
-                check(control_);drainError();
-                if(p_.state()!=QProcess::Running)fail(QStringLiteral("Video encoder stopped early."));
-                if(p_.waitForBytesWritten(100))idle.restart();
-                else if(idle.elapsed()>60000)fail(QStringLiteral("Video encoder timed out."));
-            }
-        }
-    }
-    void closeInput(){p_.closeWriteChannel();}
-    QByteArray finish(int timeoutMs=600000,bool collect=false){
-        QElapsedTimer clock;clock.start();QByteArray output;
-        const auto drain=[&]{
-            drainError();auto chunk=p_.readAllStandardOutput();
-            if(collect){output.append(chunk);if(output.size()>2*1024*1024)fail(QStringLiteral("Unexpectedly large FFprobe response."));}
-        };
-        while(p_.state()!=QProcess::NotRunning){
-            check(control_);drain();
-            if(clock.elapsed()>timeoutMs)fail(QStringLiteral("FFmpeg/FFprobe timed out."));
-            p_.waitForFinished(100);
-        }
-        check(control_);drain();
-        if(p_.exitStatus()!=QProcess::NormalExit || p_.exitCode()!=0)fail(QStringLiteral("FFmpeg/FFprobe failed."));
-        return output;
-    }
-private:
-    Control &control_;QProcess p_;QByteArray error_;
-};
+using Process = WfsExportIo::Process<Control, Cancelled>;
+
 struct Source {int video=-1,audio=-1;QSize fit;QString pcmPath;std::unique_ptr<QFile> pcm;qint64 audioEnd=0,videoEnd=-1;bool explicitAudio=false,opaque=false;};
 Source probe(const Options &o,const QString &path,Control &c){
     if(!QFileInfo(path).isFile())throw QStringLiteral("Missing source: ")+path;
@@ -315,7 +247,7 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
                     "-an","-sn","-dn","-vf",filter,"-frames:v",QString::number(frames),
                     "-pix_fmt","rgba","-threads:v","1"};
                 if(!resample)args<<"-fps_mode"<<"passthrough";
-                args<<"-f"<<"rawvideo"<<"pipe:1";
+                args<<"-f"<<"rawvideo"<<process->rawVideoOutput();
                 process->start(o.ffmpeg,args);return process;
             };
             try{
@@ -437,7 +369,9 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
             "Probe: %8 s | Audio decode: %9 s | Mix: %10 s\n"
             "Render/encode: %11 s | Finalize/verify: %12 s | Save: %13 s\n"
             "Mean per frame: decode/read %14 ms | FFT/read %15 ms | compose %16 ms | encoder pipe %17 ms\n"
-            "Direct frames: %18 / %19 | Held frames: %20")
+            "Direct frames: %18 / %19 | Held frames: %20\n"
+            "Decoder transport: bounded loopback TCP (256 KiB Qt read buffer)\n"
+            "Qt runtime: %21")
             .arg(o.qsv?QStringLiteral("Intel QSV"):QStringLiteral("libx264 ")+o.preset)
             .arg(o.size.width()).arg(o.size.height()).arg(o.fps)
             .arg(secondsText(totalMs)).arg(double(count)*1000/std::max<qint64>(1,totalMs),0,'f',2)
@@ -445,7 +379,8 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
             .arg(secondsText(probeMs)).arg(secondsText(audioDecodeMs)).arg(secondsText(mixMs))
             .arg(secondsText(renderMs)).arg(secondsText(finalizeMs)).arg(secondsText(saveMs))
             .arg(average(decodeNs)).arg(average(fftNs)).arg(average(composeNs)).arg(average(sendNs))
-            .arg(composer.directFrames()).arg(count).arg(heldFrames);
+            .arg(composer.directFrames()).arg(count).arg(heldFrames)
+            .arg(QString::fromLatin1(qVersion()));
         progress(control,5,1000);return {true,false,{},heldFrames,profile};
     }catch(const Cancelled &){return {false,true,{}};}
     catch(const QString &error){return {false,false,error};}

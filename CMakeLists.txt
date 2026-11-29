@@ -8,6 +8,7 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS
     Multimedia
     MultimediaWidgets
     Concurrent
+    Network
 )
 
 qt_standard_project_setup()
@@ -37,6 +38,7 @@ qt_add_executable(WaveformStudio
     timelineeffectplan.h
     timelineexport.h
     timelineexport.cpp
+    timelineexportprocess.h
     timelineexportframes.h
     timelineexportrules.h
     timelineintervalindex.h
@@ -65,6 +67,7 @@ target_link_libraries(WaveformStudio
         Qt6::Multimedia
         Qt6::MultimediaWidgets
         Qt6::Concurrent
+        Qt6::Network
 )
 
 install(TARGETS WaveformStudio

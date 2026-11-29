@@ -1,0 +1,12 @@
+PASS: 851 full-HD RGBA frames minus 4 GiB = 333 frames + 1,531,904 bytes
+PASS: 90 raw frames, TCP bytes and SHA-256 identical to stdout reference
+PASS: TCP decoder -> CPU libx264 medium -> MP4; 90 frames / 3 s; full decode verified
+PASS: 855 full-HD frames, 7,091,712,000 raw bytes (>4 GiB), identical SHA-256
+SHA256: eff6e3f1b32591b8ae236a22c747ea9855e7545741c0cfe8e57ae4b965239162
+Elapsed: 15.10 s
+Scope: protocol tests only. The Qt/Windows application was not compiled or run here.
+
+C++/Qt configure attempt: NOT BUILT. Qt6Config.cmake was not found.
+Windows full application, QSV hardware, original source video: NOT TESTED.
+Source integrity: both original Git blob hashes match the pinned GitHub commit.
+Static regression checks: encoder arguments, audio/mix, render/tail recovery/verification and UI/cancellation unchanged.

@@ -1,0 +1,202 @@
+#include "../../timelineexportprocess.h"
+#include <QCoreApplication>
+#include <QThread>
+#include <QUrl>
+#include <atomic>
+#include <chrono>
+#include <cstdio>
+#include <functional>
+#include <thread>
+
+struct Control { std::atomic_bool cancel{false}; };
+struct Cancelled {};
+using Process = WfsExportIo::Process<Control, Cancelled>;
+static constexpr qint64 FrameBytes = 4099;
+
+void require(bool ok, const QString &message)
+{
+    if (!ok) throw message;
+}
+
+QByteArray pattern(qint64 start, int size)
+{
+    QByteArray out(size, Qt::Uninitialized);
+    for (int i = 0; i < size; ++i) out[i] = char((start + i) % 251);
+    return out;
+}
+
+// A child fixture with known byte content. Only this mode is a producer.
+int writer(const QString &endpoint, const QString &mode)
+{
+    if (mode == "empty") return 0;
+    if (mode == "no-connect") { QThread::msleep(5000); return 0; }
+    const QUrl url(endpoint);
+    QTcpSocket socket;
+    socket.connectToHost(url.host(), quint16(url.port()));
+    if (!socket.waitForConnected(3000)) return 20;
+    const qint64 total = mode == "partial" ? FrameBytes * 2 + 17
+                       : mode == "failure" ? FrameBytes + 17
+                       : mode == "stall" ? 17 : FrameBytes * 25;
+    for (qint64 offset = 0; offset < total;) {
+        const auto block = pattern(offset, int(qMin<qint64>(137, total - offset)));
+        if (socket.write(block) != block.size()) return 21;
+        while (socket.bytesToWrite() > 0)
+            if (!socket.waitForBytesWritten(3000)) return 22;
+        offset += block.size();
+    }
+    if (mode == "stall") QThread::msleep(5000);
+    socket.disconnectFromHost();
+    if (socket.state() != QAbstractSocket::UnconnectedState)
+        socket.waitForDisconnected(3000);
+    if (mode == "failure") {
+        std::fputs("fixture-decoder-error\n", stderr);
+        return 7;
+    }
+    return 0;
+}
+
+void startWriter(Process &process, const QString &mode)
+{
+    const auto endpoint = process.rawVideoOutput();
+    process.start(QCoreApplication::applicationFilePath(), {"--writer", endpoint, mode});
+}
+
+void expectError(const std::function<void()> &fn, const QString &text)
+{
+    try { fn(); }
+    catch (const QString &error) {
+        require(error.contains(text), QStringLiteral("Wrong error: ") + error);
+        return;
+    }
+    throw QStringLiteral("Expected error containing: ") + text;
+}
+
+void basicTests()
+{
+    // Fragmented writes, exact frame assembly, retained data after child exit.
+    {
+        Control control;
+        Process process(control);
+        startWriter(process, "normal");
+        QThread::msleep(200); // allow producer to finish before consuming
+        for (int i = 0; i < 25; ++i)
+            require(process.readFrame(FrameBytes) == pattern(i * FrameBytes, int(FrameBytes)),
+                    QStringLiteral("Fragmented frame mismatch"));
+        require(process.readFrame(FrameBytes).isEmpty(), QStringLiteral("Missing clean EOF"));
+        process.finish();
+    }
+    {
+        Control control;
+        Process process(control);
+        startWriter(process, "empty");
+        require(process.readFrame(FrameBytes).isEmpty(), QStringLiteral("Empty stream failed"));
+    }
+    {
+        Control control;
+        Process process(control);
+        startWriter(process, "partial");
+        for (int i = 0; i < 2; ++i) process.readFrame(FrameBytes);
+        expectError([&] { process.readFrame(FrameBytes); }, "17 / 4099");
+    }
+    {
+        Control control;
+        Process process(control);
+        startWriter(process, "failure");
+        expectError([&] {
+            while (!process.readFrame(FrameBytes).isEmpty()) {}
+            process.finish();
+        }, "fixture-decoder-error");
+    }
+    {
+        Control control;
+        Process process(control, 200);
+        startWriter(process, "stall");
+        expectError([&] { process.readFrame(FrameBytes); }, "timed out");
+    }
+    // Cancellation during both accept and a partially received frame.
+    for (const QString mode : {QString("no-connect"), QString("stall")}) {
+        Control control;
+        bool cancelled = false;
+        QElapsedTimer elapsed;
+        elapsed.start();
+        std::thread timer([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(150));
+            control.cancel.store(true);
+        });
+        try {
+            Process process(control);
+            startWriter(process, mode);
+            process.readFrame(FrameBytes);
+        } catch (const Cancelled &) { cancelled = true; }
+        catch (...) { timer.join(); throw; }
+        timer.join();
+        require(cancelled, QStringLiteral("Cancellation was not propagated"));
+        require(elapsed.elapsed() < 4000, QStringLiteral("Cancellation took too long"));
+    }
+    // Reject invalid requests before allocating; still no silent frame padding.
+    {
+        Control control;
+        Process process(control);
+        expectError([&] { process.readFrame(0); }, "Invalid raw-video frame size");
+    }
+    std::puts("PASS: fragmented frames, post-exit drain, empty EOF, partial EOF,");
+    std::puts("      failed decoder, idle timeout, two cancellation paths, invalid size");
+}
+
+void ffmpegTests(const QString &ffmpeg, bool large)
+{
+    Control control;
+    const int width = large ? 1920 : 64, height = large ? 1080 : 36;
+    const int frames = large ? 855 : 60;
+    const qint64 frameBytes = qint64(width) * height * 4;
+    QStringList args = {"-hide_banner", "-loglevel", "error", "-nostdin",
+        "-f", "lavfi", "-i", QString("testsrc2=size=%1x%2:rate=30").arg(width).arg(height),
+        "-frames:v", QString::number(frames), "-pix_fmt", "rgba", "-threads:v", "1",
+        "-f", "rawvideo"};
+    QByteArray reference;
+    if (!large) {
+        Process baseline(control);
+        auto referenceArgs = args;
+        referenceArgs << "pipe:1";
+        baseline.start(ffmpeg, referenceArgs);
+        reference = baseline.finish(30000, true);
+        require(reference.size() == frames * frameBytes, QStringLiteral("Reference size mismatch"));
+    }
+    Process process(control);
+    args << process.rawVideoOutput();
+    process.start(ffmpeg, args);
+    QThread::msleep(200); // exercise a producer faster than its consumer
+    qint64 total = 0;
+    for (int i = 0; i < frames; ++i) {
+        const auto frame = process.readFrame(frameBytes);
+        require(frame.size() == frameBytes, QStringLiteral("FFmpeg frame size mismatch"));
+        if (!large)
+            require(frame == reference.mid(i * frameBytes, frameBytes), QStringLiteral("FFmpeg bytes differ"));
+        if (i % 30 == 0) QThread::msleep(10);
+        total += frame.size();
+    }
+    require(process.readFrame(frameBytes).isEmpty(), QStringLiteral("Extra FFmpeg data"));
+    process.finish();
+    require(total == frames * frameBytes, QStringLiteral("Raw total mismatch"));
+    if (large) require(total > qint64(1ULL << 32), QStringLiteral("Stress test must exceed 4 GiB"));
+    std::printf("PASS: FFmpeg transport, %d frames, %lld raw bytes\n", frames, static_cast<long long>(total));
+}
+
+int main(int argc, char **argv)
+{
+    QCoreApplication app(argc, argv);
+    const auto args = app.arguments();
+    try {
+        if (args.size() == 4 && args[1] == "--writer") return writer(args[2], args[3]);
+        if (args.size() == 3 && (args[1] == "--ffmpeg" || args[1] == "--large"))
+            ffmpegTests(args[2], args[1] == "--large");
+        else basicTests();
+        return 0;
+    } catch (const QString &error) {
+        std::fprintf(stderr, "FAIL: %s\n", qPrintable(error));
+        return 1;
+    } catch (...) {
+        std::fputs("FAIL: unexpected exception\n", stderr);
+        return 2;
+    }
+}
