@@ -448,3 +448,15 @@ publishes it. Cancellation or
 failure prior to commit leaves the previous destination unchanged. QSV
 availability depends on the FFmpeg build, driver and hardware; retry CPU
 if it fails. No change to project schema or Preview audio/GPU processing.
+
+## Workspace shortcuts and menu cleanup
+
+Removed the unused, unlayouted QVideoWidget child of MainWindow; the actual
+Preview still uses SpectrumDisplay/QVideoSink. Menu items have explicit dark
+background and text colors. Space toggles Play/Pause without auto-repeat or
+opening the Import dialog on an empty project. Plus/equal and minus zoom the
+Timeline (including keypad keys). Toolbar zoom uses the same Playhead anchor:
+keep its current viewport X, or center it if outside the viewport, clamped at
+the scrollbar limits. Zoom does not change project time or create an Undo
+entry. Shortcuts do not intercept editable fields, combo boxes, menus, modal
+dialogs or an active Timeline gesture. No renderer or export changes.

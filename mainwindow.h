@@ -10,7 +10,6 @@
 #include <functional>
 
 class QAudioOutput;
-class QVideoWidget;
 class QLabel;
 class QPushButton;
 class QSlider;
@@ -37,6 +36,9 @@ class MainWindow : public QMainWindow
 public:
     explicit MainWindow(QWidget *parent = nullptr);
     ~MainWindow();
+
+protected:
+    bool eventFilter(QObject *watched,QEvent *event) override;
 
 signals:
     void effectPropertiesChanged();
@@ -72,7 +74,6 @@ private:
 
     QMediaPlayer *player;
     QAudioOutput *audioOutput;
-    QVideoWidget *videoWidget;
 
     QPushButton *playButton;
     QSlider *positionSlider;

@@ -7,6 +7,8 @@
 #include <QJsonArray>
 #include <QTemporaryDir>
 #include <QDir>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QtTest>
 using namespace WfsProject;
 namespace {
@@ -351,6 +353,30 @@ private slots:
         w.selectClip(2,1);QVERIFY(w.selectedEffectProperties().properties==b);
         w.undo();w.selectClip(2,0);QCOMPARE(w.selectedEffectProperties().properties.value("OpacityPercent").toInt(),92);
         w.selectTrack(0);QVERIFY(!w.selectedEffectProperties().valid);
+    }
+    void zoomKeepsPlayheadAnchor() {
+        QScrollArea area;auto *timeline=new TimelineWidget;
+        area.setWidgetResizable(false);area.setWidget(timeline);area.resize(640,240);area.show();
+        QCoreApplication::processEvents();
+        timeline->setPlayhead(20000);
+        auto *bar=area.horizontalScrollBar();bar->setValue(700);
+        const auto x=[&]{
+            // TimelineWidget's fixed 116-pixel header and pixels-per-second zoom.
+            return timeline->mapTo(area.viewport(),QPoint(qRound(116+20*timeline->projectTimeline().zoom),0)).x();
+        };
+        const int before=x();QVERIFY(before>=0 && before<area.viewport()->width());
+        timeline->zoomBy(1.25);QCoreApplication::processEvents();
+        QCOMPARE(timeline->projectTimeline().zoom,60.0);QVERIFY(qAbs(x()-before)<=1);
+        timeline->zoomBy(0.8);QCoreApplication::processEvents();
+        QCOMPARE(timeline->projectTimeline().zoom,48.0);QVERIFY(qAbs(x()-before)<=1);
+        bar->setValue(0);QVERIFY(x()>=area.viewport()->width());
+        timeline->zoomBy(1.25);QCoreApplication::processEvents();
+        QVERIFY(qAbs(x()-area.viewport()->width()/2)<=1);
+        QCOMPARE(timeline->playheadPosition(),qint64(20000));QVERIFY(!timeline->canUndo());
+        timeline->setPlayhead(0);bar->setValue(0);timeline->zoomBy(0.001);
+        QCOMPARE(timeline->projectTimeline().zoom,12.0);QCOMPARE(bar->value(),0);
+        timeline->zoomBy(1000);QCOMPARE(timeline->projectTimeline().zoom,240.0);
+        QCOMPARE(timeline->playheadPosition(),qint64(0));
     }
     void idsAndNavigationFingerprint() {
         QTemporaryDir dir;auto doc=sample(dir.path());doc.timeline.tracks[0].clips[0].id=9007199254740993ULL;

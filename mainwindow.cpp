@@ -145,7 +145,9 @@ bool registerWaveformNativeHudClass()
 #include <QElapsedTimer>
 
 #include <QAudioOutput>
-#include <QVideoWidget>
+#include <QKeyEvent>
+#include <QAbstractSpinBox>
+#include <QTextEdit>
 #include <QVideoSink>
 #include <QVideoFrame>
 #include <QVideoFrameFormat>
@@ -2442,7 +2444,6 @@ MainWindow::MainWindow(QWidget *parent)
     , ui(new Ui::MainWindow)
     , player(new QMediaPlayer(this))
     , audioOutput(new QAudioOutput(this))
-    , videoWidget(new QVideoWidget(this))
     , playButton(nullptr)
     , positionSlider(nullptr)
     , timeLabel(nullptr)
@@ -2481,9 +2482,12 @@ MainWindow::MainWindow(QWidget *parent)
 
         QMenuBar::item {
             padding: 6px 12px;
+            color: #E8EAED;
+            background-color: #292A2D;
         }
 
-        QMenuBar::item:selected {
+        QMenuBar::item:selected, QMenuBar::item:pressed {
+            color: #E8EAED;
             background-color: #3C4043;
         }
 
@@ -3766,6 +3770,8 @@ MainWindow::MainWindow(QWidget *parent)
     connect(undoTimelineButton,&QPushButton::clicked,timelineWidget,&TimelineWidget::undo);
     connect(redoTimelineButton,&QPushButton::clicked,timelineWidget,&TimelineWidget::redo);
     connect(timelineWidget,&TimelineWidget::historyChanged,this,[undoTimelineButton,redoTimelineButton](bool canUndo,bool canRedo){undoTimelineButton->setEnabled(canUndo);redoTimelineButton->setEnabled(canRedo);});
+    zoomInButton->setToolTip("Zoom in around the Playhead (+ or =)");
+    zoomOutButton->setToolTip("Zoom out around the Playhead (-)");
     connect(zoomInButton,&QPushButton::clicked,this,[this](){timelineWidget->zoomBy(1.25);});
     connect(zoomOutButton,&QPushButton::clicked,this,[this](){timelineWidget->zoomBy(0.8);});
     timelineAudio=new TimelineAudio(this);
@@ -3849,6 +3855,7 @@ MainWindow::MainWindow(QWidget *parent)
         &MainWindow::openVideo
         );
 
+    playButton->setToolTip("Play / Pause (Space)");
     connect(
         playButton,
         &QPushButton::clicked,
@@ -4973,10 +4980,51 @@ MainWindow::MainWindow(QWidget *parent)
             : "GPU diagnostics available in Help > GPU Renderer Diagnostics", 9000);
     });
     Q_UNUSED(helpMenu);
+    // Catch workspace shortcuts even when a Timeline/Media/Properties child
+    // has focus. Modal dialogs and editable controls keep their own keys.
+    qApp->installEventFilter(this);
+}
+
+bool MainWindow::eventFilter(QObject *watched,QEvent *event)
+{
+    if(event->type()!=QEvent::KeyPress || !timelineWidget || timelineExportRunning ||
+        QApplication::activeWindow()!=this || QApplication::activeModalWidget() ||
+        QApplication::activePopupWidget())
+        return QMainWindow::eventFilter(watched,event);
+
+    auto *widget=qobject_cast<QWidget *>(watched);
+    if(!widget || widget->window()!=this)return QMainWindow::eventFilter(watched,event);
+    for(auto *w=widget;w;w=w->parentWidget()){
+        if(qobject_cast<QLineEdit *>(w) || qobject_cast<QTextEdit *>(w) ||
+            qobject_cast<QPlainTextEdit *>(w) || qobject_cast<QAbstractSpinBox *>(w) ||
+            qobject_cast<QComboBox *>(w) || qobject_cast<QMenuBar *>(w) || qobject_cast<QMenu *>(w))
+            return QMainWindow::eventFilter(watched,event);
+        if(w==this)break;
+    }
+    auto *key=static_cast<QKeyEvent *>(event);
+    if(key->modifiers() & (Qt::ControlModifier|Qt::AltModifier|Qt::MetaModifier))
+        return QMainWindow::eventFilter(watched,event);
+    const bool space=key->key()==Qt::Key_Space && !(key->modifiers() & Qt::ShiftModifier);
+    const bool zoomIn=key->key()==Qt::Key_Plus || key->key()==Qt::Key_Equal;
+    const bool zoomOut=key->key()==Qt::Key_Minus;
+    if(!space && !zoomIn && !zoomOut)return QMainWindow::eventFilter(watched,event);
+
+    // Do not disturb an in-progress trim/move or scrub gesture.
+    if(!timelineWidget->hasActiveGesture()){
+        if(space){
+            if(!key->isAutoRepeat() &&
+                ((timelinePlayback && timelinePlayback->active()) || !player->source().isEmpty() ||
+                 WfsVideoPlan::build(timelineWidget->projectTimeline()).end>0))
+                togglePlayback();
+        }else timelineWidget->zoomBy(zoomIn?1.25:0.8);
+    }
+    event->accept();
+    return true;
 }
 
 MainWindow::~MainWindow()
 {
+    qApp->removeEventFilter(this);
     cancelVideoProbe();
     if(timelinePlayback)timelinePlayback->leave(false);
     if(timelineAudio)timelineAudio->reset();

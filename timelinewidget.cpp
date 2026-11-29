@@ -12,6 +12,7 @@
 #include <QAction>
 #include <QBoxLayout>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QTimer>
 #include <QContextMenuEvent>
 #include <QEvent>
@@ -902,8 +903,28 @@ void TimelineWidget::zoomBy(qreal factor)
 {
     if (!qIsFinite(factor) || factor <= 0) return;
     if (mode != Idle) endDrag(false);
-    scale = qBound<qreal>(12, scale * factor, 240);
-    resizeContent(); update();
+    const qreal nextScale=qBound<qreal>(12,scale*factor,240);
+    if(qFuzzyCompare(scale,nextScale))return;
+
+    // QScrollArea reparents its content widget into the viewport.
+    // Preserve the Playhead's screen X, not the old horizontal scrollbar value.
+    auto *viewport=parentWidget();
+    auto *scroll=viewport?qobject_cast<QScrollArea *>(viewport->parentWidget()):nullptr;
+    if(scroll && (scroll->widget()!=this || scroll->viewport()!=viewport))scroll=nullptr;
+    int anchor=0;
+    if(scroll){
+        anchor=mapTo(viewport,QPoint(qRound(timeToX(playhead)),0)).x();
+        // If the Playhead is currently outside the viewport, bring it into view.
+        if(anchor<0 || anchor>=viewport->width())anchor=viewport->width()/2;
+    }
+    scale=nextScale;
+    resizeContent();
+    if(scroll){
+        auto *bar=scroll->horizontalScrollBar();
+        const int newX=mapTo(viewport,QPoint(qRound(timeToX(playhead)),0)).x();
+        bar->setValue(bar->value()+newX-anchor); // QScrollBar clamps at the two ends.
+    }
+    update();
 }
 qreal TimelineWidget::timeToX(qint64 time) const { return labelW + time / 1000.0 * scale; }
 qint64 TimelineWidget::xToTime(qreal x) const
