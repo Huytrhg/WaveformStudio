@@ -170,6 +170,7 @@ void ProjectController::report(const QString &title, const QString &message)
 bool ProjectController::canReplaceProject()
 {
     if (applying_ || prompting_) return false;
+    if(window_->timelineExportRunning){report(tr("Export in progress"),tr("Finish or cancel Timeline Export first."));return false;}
     if(!window_->pendingTimelineVideoPath.isEmpty()){
         report(tr("Video import in progress"),tr("Finish inspecting the video before changing projects."));return false;
     }

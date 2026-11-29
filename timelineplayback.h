@@ -22,6 +22,7 @@ public:
     void leave(bool restoreSource=true);
     void seek(qint64 position);
     void toggle();
+    void pause();
     void jump(qint64 delta);
     qint64 sourcePosition() const;
 signals:
@@ -36,7 +37,6 @@ private:
     void updateUi();
     void failSegment(const QString &reason);
     void advance();
-    void pause();
     MainWindow *window_;
     QTimer tickTimer_, seekTimer_;
     QElapsedTimer waitClock_, gapClock_;

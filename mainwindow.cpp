@@ -9,6 +9,8 @@
 #include "timelinewidget.h"
 #include "timelineplayback.h"
 #include "timelineaudio.h"
+#include "timelineexport.h"
+#include <QScopedValueRollback>
 #include "timelineeffectplan.h"
 #include "effectclipeditor.h"
 #include <QDrag>
@@ -2579,8 +2581,8 @@ MainWindow::MainWindow(QWidget *parent)
 
     fileMenu->addSeparator();
 
-    QAction *exportAction =
-        fileMenu->addAction("Export Video...");
+    QAction *exportAction = fileMenu->addAction("Export Timeline...");
+    QAction *legacyExportAction = fileMenu->addAction("Export Source Video (Legacy)...");
 
     fileMenu->addSeparator();
 
@@ -2668,7 +2670,7 @@ MainWindow::MainWindow(QWidget *parent)
     toolbarLayout->addWidget(resolutionLabel);
 
     QPushButton *exportButton =
-        new QPushButton("Export Video");
+        new QPushButton("Export Timeline");
 
     exportButton->setStyleSheet(
         "QPushButton {"
@@ -4023,13 +4025,14 @@ MainWindow::MainWindow(QWidget *parent)
         );
 
     connect(
-        exportButton,
-        &QPushButton::clicked,
+        legacyExportAction,
+        &QAction::triggered,
         this,
         [this]() {
+            if(timelineExportRunning)return;
             if(timelinePlayback->active()){
                 QMessageBox::information(this,"Source Export",
-                    "Timeline Export is not implemented yet. Turn off Timeline Preview to export the current source video.");
+                    "Use Export Timeline for the project, or turn off Timeline Preview for legacy source export.");
                 return;
             }
             const QString inputPath = player->source().toLocalFile();
@@ -4876,12 +4879,26 @@ MainWindow::MainWindow(QWidget *parent)
         }
         );
 
-    connect(
-        exportAction,
-        &QAction::triggered,
-        exportButton,
-        &QPushButton::click
-        );
+    connect(exportButton,&QPushButton::clicked,this,[this,projectMediaList]{
+        if(timelineExportRunning)return;
+        for(auto *p:findChildren<QProcess *>(QString(),Qt::FindDirectChildrenOnly))
+            if(p->state()!=QProcess::NotRunning){
+                QMessageBox::information(this,"Export Timeline","Finish or cancel the current export first.");return;
+            }
+        if(!pendingTimelineVideoPath.isEmpty() || timelineAudio->importPending() || timelineWidget->hasActiveGesture()){
+            QMessageBox::information(this,"Export Timeline","Finish importing or editing media first.");return;
+        }
+        QScopedValueRollback<bool> guard(timelineExportRunning,true);
+        if(timelinePlayback->active())timelinePlayback->pause();
+        else player->pause();
+        QStringList protectedPaths;
+        for(int i=0;i<projectMediaList->count();++i){
+            const auto path=projectMediaList->item(i)->data(Qt::UserRole).toString();
+            if(!path.isEmpty())protectedPaths.append(path);
+        }
+        WfsTimelineExport::runDialog(this,timelineWidget->projectTimeline(),protectedPaths);
+    });
+    connect(exportAction,&QAction::triggered,exportButton,&QPushButton::click);
 
     connect(
         newAction,

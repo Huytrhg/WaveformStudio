@@ -184,6 +184,17 @@ public:
         return m_overlayBuffer;
     }
 
+    // Timeline export reuses the same CPU Bokeh sprite/painter, without an analyzer.
+    void paintBokehLayer(QPainter &p,const QRectF &area,const QVector<float> &bands,
+                         qreal time,const BokehExportSettings &s)
+    {
+        if(s.shape!=m_bokehSettings.shape || s.blur!=m_bokehSettings.blur ||
+           s.glow!=m_bokehSettings.glow || s.color!=m_bokehSettings.color ||
+           s.secondaryColor!=m_bokehSettings.secondaryColor || s.gradientEnabled!=m_bokehSettings.gradientEnabled)
+            m_bokehSprite=QImage();
+        m_bokehSettings=s;
+        paintBokeh(p,area,bands,time);
+    }
     void setDirectRgba(bool enabled) { m_directRgba = enabled; }
 
     void setGradientSpeed(int speed) { m_gradientSpeed = qBound(0, speed, 100); }

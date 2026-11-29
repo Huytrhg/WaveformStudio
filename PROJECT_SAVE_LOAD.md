@@ -177,7 +177,7 @@ independent instances of the same Overlay type. Audio-reactive envelopes and
 peak history are shared; multi-Spectrum phases use clip-local project time.
 Effect-only clips extend Timeline playback; Bokeh/Rain/Particles/Glow may
 render on black gaps, while Zoom/Shake/Exposure require a video image.
-Timeline Export remains future work; Package 5 adds keyframes.
+Package 5 adds keyframes and Package 6 adds Timeline Export.
 
 Schema v5 stores typed clips and their full independent validated snapshots
 (including v4 Audio fields); older v1-v4 files still read. Legacy apps do not
@@ -224,7 +224,7 @@ retained only on the first half and outgoing only on the second. Transition
 durations are limited to each current clip length during evaluation.
 
 Schema v6 stores nondefault animation/transition data; v1-v5 remain readable.
-No Timeline Export yet. The existing GPU compositing path can still consume
+Timeline Export is implemented in Package 6. The existing GPU compositing path can still consume
 the transformed CPU background; animated transforms force background refresh
 and may increase Preview cost. Tests cover interpolation, limits, transition
 envelopes, Undo/Redo and v6 round-trip.
@@ -245,8 +245,7 @@ button is removed; right-click either Video or Audio clip for Unlink.
 
 Legacy project-wide effect defaults are retained for new clips and the
 old Source Export configuration, but are not used as a fallback in Timeline
-Preview. Source Preview never displays Spectrum. Timeline Export remains
-Package 6. No project schema change.
+Preview. Source Preview never displays Spectrum. Timeline Export is implemented in Package 6. No project schema change.
 
 ## Media workflow and linked A/V (before Package 6)
 
@@ -390,3 +389,44 @@ Save and Discard (including cancelled Save As). Try an invalid JSON/unsupported
 version: the current project must remain. Temporarily move a source: test Cancel,
 then Open with references retained. Save As into another directory and reopen it.
 Finally verify Preview, Glow, Waveform and Export still follow the existing path.
+
+## Timeline Export (Package 6)
+
+Use the main Export Timeline button or File > Export Timeline. It exports
+an immutable Timeline snapshot from time zero through the last scheduled
+clip (not the unused ruler). Select 720p, 1080p or 2160p; 24/25/30/50/60 fps;
+quality 18/23/28; CPU libx264 or Intel QSV. Output is MP4 H.264 with stereo
+48 kHz AAC. FFmpeg and FFprobe must be installed. The old single-source
+export remains under File > Export Source Video (Legacy).
+
+A QtConcurrent worker runs FFprobe, sequential FFmpeg video decoders,
+audio decoding, PCM mixing, offscreen QImage composition and a streaming
+FFmpeg encoder. Video priority, gaps, source trims, linked/unlinked audio,
+Mute/Solo, volume and fades follow the existing Timeline plans. Mixed PCM
+also drives the existing 64-band FFT algorithm. All five Spectrum styles,
+multiple Spectrum layers, the seven Overlay types, existing keyframes,
+video transforms, Fade/Dip/Wipe through black are rendered at output PTS.
+No implicit default Spectrum. The existing GPU Preview pipeline is unchanged.
+The exported CPU effects are time-driven; GPU/CPU shapes, reactive envelope
+sampling, source frame rounding and letterbox color may differ from Preview.
+No two-source cross-dissolve or lower-track alpha composition.
+
+The frame count is ceil(endMs * fps / 1000); audio is padded with silence
+to the same frame boundary. FFmpeg decodes only the needed audio prefix
+per source, with a 16 GiB aggregate temporary PCM limit. The worker
+streams raw video frames without a full raw-video cache; temporary PCM and
+staged MP4 live in the output folder. Allow enough free disk space for both
+the staged and final MP4. Missing sources and decoder failures abort rather
+than silently producing a broken export. Silent legacy video streams are
+allowed; an explicit Audio clip without an audio stream is an error.
+A short/truncated video source may fail at the requested end frame.
+
+Progress and Cancel are available while the worker runs. Playback pauses,
+project changes/close are blocked until cleanup. The destination is never
+written over source media, and existing destination replacement requires
+confirmation. A staged MP4 is checked for H.264/AAC codecs, expected resolution, video
+packet count, stereo 48 kHz audio and A/V duration before QSaveFile atomically
+publishes it. Cancellation or
+failure prior to commit leaves the previous destination unchanged. QSV
+availability depends on the FFmpeg build, driver and hardware; retry CPU
+if it fails. No change to project schema or Preview audio/GPU processing.

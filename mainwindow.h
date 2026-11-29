@@ -46,6 +46,7 @@ private:
     friend class TimelinePlayback;
     TimelinePlayback *timelinePlayback = nullptr;
     TimelineAudio *timelineAudio = nullptr;
+    bool timelineExportRunning=false;
     void importAudio();
     void showTimelineSpectrum(const QVector<float> &bands);
     void applyTimelineVideoFrame(const WfsAnimation::VideoFrame &frame);

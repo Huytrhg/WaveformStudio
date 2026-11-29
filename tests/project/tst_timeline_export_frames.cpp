@@ -1,0 +1,72 @@
+#include "timelineexportframes.h"
+#include <QtTest/QtTest>
+#include <QImage>
+#include <QColor>
+
+using namespace WfsTimelineExport;
+class TimelineExportFramesTest : public QObject {
+    Q_OBJECT
+private:
+    static WfsProject::Clip spectrum(std::uint64_t id,WfsProject::Time start,WfsProject::Time duration,int mode){
+        WfsProject::Clip clip;clip.id=id;clip.name="Spectrum";clip.effectType="Spectrum";clip.color="#ff9988aa";
+        clip.timing={start,duration,0,0};
+        auto props=WfsEffects::defaultProperties();props["VisualMode"]=mode;
+        props["PositionY"]=50;props["OpacityPercent"]=100;props["ColorMode"]=1;props["SolidColor"]="#ff00ff00";
+        clip.effectJson=QJsonDocument(props).toJson(QJsonDocument::Compact).toStdString();return clip;
+    }
+    static bool differs(const QImage &a,const QImage &b){return a!=b;}
+private slots:
+    void defaultNoSpectrum(){
+        auto doc=WfsProject::emptyDocument();const QSize size(160,90);
+        FrameComposer composer(size,30,doc.timeline);QImage source(size,QImage::Format_RGBA8888);source.fill(Qt::red);
+        QVERIFY(!composer.needsBands(0));
+        const auto frame=composer.compose(source,0,0,QVector<float>(64,0.8f));
+        QCOMPARE(frame.size(),size);QCOMPARE(frame.pixelColor(80,45),QColor(Qt::red));
+        const auto gap=composer.compose(QImage(),0,0,{});
+        QCOMPARE(gap.pixelColor(80,45),QColor(Qt::black));
+    }
+    void scheduledAndHiddenSpectrum(){
+        auto doc=WfsProject::emptyDocument();const QSize size(160,90);QImage source(size,QImage::Format_RGBA8888);source.fill(Qt::black);
+        doc.timeline.tracks[2].clips={spectrum(1,1000,1000,0)};
+        FrameComposer composer(size,30,doc.timeline);
+        const QVector<float> bands(64,0.8f);
+        const auto before=composer.compose(source,0,999,bands);
+        const auto active=composer.compose(source,0,1000,bands);
+        const auto after=composer.compose(source,0,2000,bands);
+        QVERIFY(!composer.needsBands(999));QVERIFY(composer.needsBands(1000));QVERIFY(!composer.needsBands(2000));
+        QVERIFY(differs(active,before));QCOMPARE(before,after);
+        doc.timeline.tracks[2].visible=false;FrameComposer hidden(size,30,doc.timeline);
+        QVERIFY(!hidden.needsBands(1000));QCOMPARE(hidden.compose(source,0,1000,bands),before);
+    }
+    void transformAndTransition(){
+        auto doc=WfsProject::emptyDocument();WfsProject::Clip c;
+        c.id=1;c.name="Video";c.path="test.mp4";c.color="#ff9988aa";c.timing={0,1000,0,1000};
+        c.animation.fadeIn=500;c.animation.curves["VideoScale"]={{0,100,0},{10000,50,0}};
+        doc.timeline.tracks[0].clips={c};
+        const QSize size(160,90);QImage source(size,QImage::Format_RGBA8888);source.fill(Qt::red);
+        FrameComposer composer(size,30,doc.timeline);
+        const auto first=composer.compose(source,1,0,{}),half=composer.compose(source,1,250,{}),
+            full=composer.compose(source,1,500,{});
+        QCOMPARE(first.pixelColor(80,45),QColor(Qt::black));
+        QVERIFY(half.pixelColor(80,45).red()>100 && half.pixelColor(80,45).red()<160);
+        QCOMPARE(full.pixelColor(80,45),QColor(Qt::red));QCOMPARE(full.pixelColor(0,0),QColor(Qt::black));
+        doc.timeline.tracks[0].clips[0].animation.transition=1;
+        FrameComposer wipe(size,30,doc.timeline);const auto frame=wipe.compose(source,1,250,{});
+        QVERIFY(frame.pixelColor(50,45).red()>200);QCOMPARE(frame.pixelColor(110,45),QColor(Qt::black));
+    }
+    void silentAndMixedFft(){
+        QByteArray pcm(FftSize*4,'\0');
+        const auto silent=spectrumFromPcm(pcm);QCOMPARE(silent.size(),64);
+        for(float value:silent)QCOMPARE(value,0.0f);
+        auto *raw=reinterpret_cast<uchar*>(pcm.data());
+        for(int i=0;i<FftSize;++i){
+            const qint16 value=qint16(18000*std::sin(2*Pi*440*i/SampleRate));
+            qToLittleEndian<qint16>(value,raw+i*4);qToLittleEndian<qint16>(value,raw+i*4+2);
+        }
+        const auto tone=spectrumFromPcm(pcm);
+        QVERIFY(*std::max_element(tone.begin(),tone.end())>0.0f);
+        for(float value:tone)QVERIFY(value>=0.0f && value<=1.0f);
+    }
+};
+QTEST_MAIN(TimelineExportFramesTest)
+#include "tst_timeline_export_frames.moc"
