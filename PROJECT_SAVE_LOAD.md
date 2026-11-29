@@ -478,3 +478,21 @@ are dashed blue. Guides render above the Playhead, and are evaluated independent
 for both ends. Snap retains its existing opt-in 8-pixel threshold and placement
 validation. Visual coincidence alone never edits timing. Clips narrower than one
 pixel remain one pixel wide, so subpixel clips are best edited zoomed in.
+
+## Optimization pass 1: indexed schedules, shared analysis and export timing
+
+Audio mixing and effect scheduling query an immutable half-open interval index
+built when the timeline changes. Original priority and audio summation order
+are preserved. Preview and Timeline Export share the same FFT (cached Hann,
+bit-reversal, twiddle and band tables) and Spectrum settings mapping. Preview
+skips FFT when no enabled/visible typed effects exist anywhere in the plan.
+Full-size known-opaque decoder frames without effects or transforms bypass
+QPainter; other frames retain the old composition path. CPU encoder speed
+presets medium/fast/veryfast are optional, default medium. Faster presets may
+produce larger files or different compression quality at the same CRF.
+Export shows elapsed/frame count and detailed wall-clock profiling on success;
+encoder pipe time includes waiting and is not a measurement of GPU utilization.
+No change to QSV settings, D3D11 Preview, project schema, output verification,
+Cancel or atomic saving. CPU/GPU utilization and actual application throughput
+still require Windows measurements. Preview and export are not pixel-identical:
+envelope update cadence, wall-clock Overlay phases and GPU/CPU rendering differ.

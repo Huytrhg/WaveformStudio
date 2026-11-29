@@ -25,6 +25,16 @@ private slots:
         const auto gap=composer.compose(QImage(),0,0,{});
         QCOMPARE(gap.pixelColor(80,45),QColor(Qt::black));
     }
+    void directFrameSafety(){
+        auto doc=WfsProject::emptyDocument();const QSize size(160,90);
+        FrameComposer composer(size,30,doc.timeline);
+        QImage source(size,QImage::Format_RGBA8888);source.fill(Qt::red);
+        const auto direct=composer.compose(source,0,0,{},true);
+        QVERIFY(direct.constBits()==source.constBits());QCOMPARE(composer.directFrames(),qint64(1));
+        source.fill(QColor(255,0,0,0));
+        const auto alpha=composer.compose(source,0,0,{},false);
+        QCOMPARE(alpha.pixelColor(80,45),QColor(Qt::black));QCOMPARE(composer.directFrames(),qint64(1));
+    }
     void scheduledAndHiddenSpectrum(){
         auto doc=WfsProject::emptyDocument();const QSize size(160,90);QImage source(size,QImage::Format_RGBA8888);source.fill(Qt::black);
         doc.timeline.tracks[2].clips={spectrum(1,1000,1000,0)};

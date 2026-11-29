@@ -1,4 +1,5 @@
 #include "timelineaudio.h"
+#include "timelinespectrumfft.h"
 #include <QAudioFormat>
 #include <QAudioDevice>
 #include <QMediaDevices>
@@ -12,8 +13,8 @@
 namespace {
 using namespace WfsAudioRules;
 constexpr qint64 PerSourceLimit=512LL*1024*1024, CacheLimit=2LL*1024*1024*1024;
-constexpr int ChunkFrames=960, FftSize=2048;
-constexpr float Pi=3.14159265358979323846f;
+constexpr int ChunkFrames=960;
+using WfsTimelineFft::FftSize;
 QString pathText(const std::string &s){return QString::fromUtf8(s.data(),int(s.size()));}
 }
 using namespace WfsAudioRules;
@@ -42,12 +43,12 @@ void TimelineAudio::reset()
     }
     decoding_.clear();
     for(auto &pair:cache_){pair.second->pcm.close();QFile::remove(pair.second->filename);}
-    cache_.clear();regions_.clear();totalBytes_=0;deviceFailed_=false;resetting_=false;
+    cache_.clear();regions_.clear();regionIndex_.rebuild(regions_,FramesPerMs);totalBytes_=0;deviceFailed_=false;resetting_=false;
 }
 void TimelineAudio::setTimeline(const WfsProject::Timeline &timeline,bool preview)
 {
     auto next=preview?WfsAudioRules::build(timeline,WfsVideoPlan::build(timeline)):std::vector<Region>{};
-    if(next!=regions_){suspend();regions_=std::move(next);}
+    if(next!=regions_){suspend();regions_=std::move(next);regionIndex_.rebuild(regions_,FramesPerMs);}
     for(const auto &track:timeline.tracks){
         const auto kind=WfsProject::effectiveTrackKind(track);
         if(kind!="Audio" && !(preview && kind=="Video"))continue;
@@ -175,7 +176,8 @@ void TimelineAudio::completeImport(const QString &path,Cache &entry)
 QByteArray TimelineAudio::mix(qint64 startFrame,int frames)
 {
     std::vector<float> sum(std::size_t(frames)*Channels,0.0f);
-    for(const auto &r:regions_){
+    for(const auto i:regionIndex_.overlap(startFrame,startFrame+frames)){
+        const auto &r=regions_[i];
         const qint64 begin=qMax(startFrame,qint64(r.start*FramesPerMs));
         const qint64 end=qMin(startFrame+frames,qint64(r.end*FramesPerMs));
         if(begin>=end)continue;
@@ -257,34 +259,6 @@ void TimelineAudio::sync(qint64 position,bool playing,float volume)
 QVector<float> TimelineAudio::spectrum(qint64 position)
 {
     const auto pcm=mix(position*FramesPerMs,FftSize);
-    const auto *data=reinterpret_cast<const uchar*>(pcm.constData());
-    std::vector<std::complex<float>> v(FftSize);
-    for(int i=0;i<FftSize;++i){
-        const float mono=(float(qFromLittleEndian<qint16>(data+i*4))+
-            float(qFromLittleEndian<qint16>(data+i*4+2)))/65536.0f;
-        v[i]=mono*(0.5f-0.5f*std::cos(2*Pi*i/(FftSize-1)));
-    }
-    for(int i=1,j=0;i<FftSize;++i){
-        int bit=FftSize>>1;while(j&bit){j^=bit;bit>>=1;}j^=bit;
-        if(i<j)std::swap(v[i],v[j]);
-    }
-    for(int n=2;n<=FftSize;n*=2){
-        const std::complex<float> step=std::polar(1.0f,-2*Pi/n);
-        for(int i=0;i<FftSize;i+=n){
-            std::complex<float> w(1,0);
-            for(int j=0;j<n/2;++j){
-                const auto a=v[i+j],b=v[i+j+n/2]*w;
-                v[i+j]=a+b;v[i+j+n/2]=a-b;w*=step;
-            }
-        }
-    }
-    QVector<float> bands(64,0.0f);
-    for(int i=0;i<64;++i){
-        const int lo=qMax(1,int(30*std::pow(600.0f,float(i)/64)*FftSize/SampleRate));
-        const int hi=qMin(FftSize/2,qMax(lo+1,int(30*std::pow(600.0f,float(i+1)/64)*FftSize/SampleRate)));
-        float sum=0;for(int j=lo;j<hi;++j)sum+=std::abs(v[j])/FftSize;
-        const float lift=1+3*std::pow((i+0.5f)/64,1.35f);
-        bands[i]=qBound(0.0f,float(std::log1p(sum/qMax(1,hi-lo)*lift*120)/std::log1p(120.0f)),1.0f);
-    }
-    return bands;
+    const auto values=WfsTimelineFft::bands(reinterpret_cast<const unsigned char*>(pcm.constData()),std::size_t(pcm.size()));
+    return QVector<float>(values.begin(),values.end());
 }

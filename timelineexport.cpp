@@ -38,9 +38,9 @@ using WfsExportRules::frameCount;
 using WfsExportRules::frameTime;
 using WfsExportRules::firstFrame;
 using WfsExportRules::sampleCount;
-struct Options {QSize size{1920,1080};int fps=30,crf=23;bool qsv=false,overwrite=false;QString output,ffmpeg,ffprobe;};
-struct Control {std::atomic_bool cancel{false};std::atomic_int stage{0},progress{0};};
-struct Result {bool ok=false,cancelled=false;QString error;qint64 heldFrames=0;};
+struct Options {QSize size{1920,1080};int fps=30,crf=23;bool qsv=false,overwrite=false;QString preset="medium",output,ffmpeg,ffprobe;};
+struct Control {std::atomic_bool cancel{false};std::atomic_int stage{0},progress{0};std::atomic<qint64> frames{0},totalFrames{0};};
+struct Result {bool ok=false,cancelled=false;QString error;qint64 heldFrames=0;QString profile;};
 struct Cancelled {};
 void check(const Control &control){if(control.cancel.load())throw Cancelled{};}
 QString pathText(const std::string &s){return QString::fromUtf8(s.data(),int(s.size()));}
@@ -139,7 +139,7 @@ public:
 private:
     Control &control_;QProcess p_;QByteArray error_;
 };
-struct Source {int video=-1,audio=-1;QSize fit;QString pcmPath;std::unique_ptr<QFile> pcm;qint64 audioEnd=0,videoEnd=-1;bool explicitAudio=false;};
+struct Source {int video=-1,audio=-1;QSize fit;QString pcmPath;std::unique_ptr<QFile> pcm;qint64 audioEnd=0,videoEnd=-1;bool explicitAudio=false,opaque=false;};
 Source probe(const Options &o,const QString &path,Control &c){
     if(!QFileInfo(path).isFile())throw QStringLiteral("Missing source: ")+path;
     Process process(c);process.start(o.ffprobe,{"-v","error","-show_streams","-show_format","-of","json",path});
@@ -164,6 +164,11 @@ Source probe(const Options &o,const QString &path,Control &c){
         const auto fit=WfsExportRules::fit(o.size.width(),o.size.height(),ratio);
         if(fit.w>0 && fit.h>0){
             source.video=index;source.fit=QSize(fit.w,fit.h);
+            // Only known non-alpha formats may bypass compositing over black.
+            const auto fmt=s.value("pix_fmt").toString();
+            source.opaque=fmt.startsWith("yuv420p") || fmt.startsWith("yuv422p") || fmt.startsWith("yuv444p") ||
+                fmt=="yuvj420p" || fmt=="yuvj422p" || fmt=="yuvj444p" ||
+                fmt=="nv12" || fmt=="nv21" || fmt=="p010le" || fmt=="rgb24" || fmt=="bgr24";
             // Input -ss is relative to the container start, not stream zero.
             bool durationOk=false,startOk=false,formatOk=false;
             const double duration=s.value("duration").toString().toDouble(&durationOk);
@@ -176,9 +181,10 @@ Source probe(const Options &o,const QString &path,Control &c){
     }
     return source;
 }
-QByteArray mix(const std::vector<Region> &regions,std::map<QString,Source> &sources,qint64 start,int frames,Control &control){
+QByteArray mix(const std::vector<Region> &regions,const WfsIntervals::Index &regionIndex,std::map<QString,Source> &sources,qint64 start,int frames,Control &control){
     std::vector<float> sum(std::size_t(frames)*Channels,0.0f);
-    for(const auto &r:regions){
+    for(const auto i:regionIndex.overlap(start,start+frames)){
+        const auto &r=regions[i];
         check(control);
         const qint64 begin=qMax(start,qint64(r.start*FramesPerMs)),end=qMin(start+frames,qint64(r.end*FramesPerMs));
         if(begin>=end)continue;
@@ -202,11 +208,15 @@ QByteArray mix(const std::vector<Region> &regions,std::map<QString,Source> &sour
 }
 Result execute(const Options &o,const Timeline &timeline,const QStringList &protectedPaths,Control &control){
     try{
+        QElapsedTimer wall,step;wall.start();
+        qint64 decodeNs=0,fftNs=0,composeNs=0,sendNs=0;
         check(control);guardDestination(o.output,protectedPaths,o.overwrite);
         const auto plan=WfsVideoPlan::build(timeline);
         const auto regions=WfsAudioRules::build(timeline,plan);
+        WfsIntervals::Index regionIndex;regionIndex.rebuild(regions,FramesPerMs);
         const qint64 count=frameCount(plan.end,o.fps),samples=sampleCount(count,o.fps);
         if(count<=0)throw QStringLiteral("The Timeline is empty.");
+        control.totalFrames.store(count);
         FrameComposer composer(o.size,o.fps,timeline);
         QTemporaryDir tmp(QDir(QFileInfo(o.output).absolutePath()).filePath(".wfs-export-XXXXXX"));
         if(!tmp.isValid())throw QStringLiteral("Cannot create an export workspace in the destination folder.");
@@ -233,6 +243,7 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
             if(s.audio<0 && s.explicitAudio)throw QStringLiteral("Audio clip source has no audio stream: ")+pathText(r.path);
             if(s.audio>=0)s.audioEnd=qMax(s.audioEnd,qint64(r.sourceIn+r.end-r.start));
         }
+        const qint64 probeMs=wall.elapsed();
         qint64 estimated=samples*BytesPerFrame;
         for(const auto &entry:sources)estimated+=entry.second.audioEnd*FramesPerMs*BytesPerFrame+65536;
         constexpr qint64 MaxPcm=16LL*1024*1024*1024;
@@ -257,25 +268,28 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
             }
             progress(control,1,40+int(++decoded*100/std::max<std::size_t>(1,sources.size())));
         }
+        const qint64 audioDecodeMs=wall.elapsed()-probeMs;
         const QString mixedPath=tmp.filePath("mix.pcm");
         QFile mixed(mixedPath);
         if(!mixed.open(QIODevice::WriteOnly))throw QStringLiteral("Cannot create mixed audio cache.");
         for(qint64 at=0;at<samples;){
             check(control);const int n=int(std::min<qint64>(SampleRate,samples-at));
-            writeAll(mixed,mix(regions,sources,at,n,control));at+=n;
+            writeAll(mixed,mix(regions,regionIndex,sources,at,n,control));at+=n;
             progress(control,2,140+int(at*110/samples));
         }
         if(!mixed.flush())throw QStringLiteral("Cannot flush mixed audio cache.");
         mixed.close();
         for(auto &entry:sources){entry.second.pcm.reset();if(!entry.second.pcmPath.isEmpty())QFile::remove(entry.second.pcmPath);}
         if(!mixed.open(QIODevice::ReadOnly))throw QStringLiteral("Cannot reopen mixed audio cache.");
+        const qint64 mixMs=wall.elapsed()-probeMs-audioDecodeMs;
+        const qint64 renderStartMs=wall.elapsed();
         const QString staged=tmp.filePath("result.mp4");
         Process encoder(control);
         QStringList args={"-hide_banner","-loglevel","error","-nostdin","-y","-f","rawvideo","-pixel_format","rgba",
             "-video_size",QString("%1x%2").arg(o.size.width()).arg(o.size.height()),"-framerate",QString::number(o.fps),"-i","pipe:0",
             "-f","s16le","-ar","48000","-ac","2","-i",mixedPath,"-map","0:v:0","-map","1:a:0"};
         if(o.qsv)args<< "-c:v" << "h264_qsv" << "-global_quality" << QString::number(o.crf) << "-pix_fmt" << "nv12";
-        else args<< "-c:v" << "libx264" << "-preset" << "medium" << "-crf" << QString::number(o.crf) << "-pix_fmt" << "yuv420p";
+        else args<< "-c:v" << "libx264" << "-preset" << o.preset << "-crf" << QString::number(o.crf) << "-pix_fmt" << "yuv420p";
         args<< "-c:a" << "aac" << "-b:a" << "192k" << "-movflags" << "+faststart" << "-f" << "mp4" << staged;
         encoder.start(o.ffmpeg,args,true);
         qint64 index=0,heldFrames=0;
@@ -310,6 +324,7 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
             }
             while(index<last){
                 check(control);const qint64 position=frameTime(index,o.fps);
+                step.start();
                 QByteArray raw;QImage input;
                 if(source){
                     const qint64 bytes=qint64(fitted.width())*fitted.height()*4;
@@ -345,6 +360,7 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
                     if(hold)++heldFrames;
                     input=QImage(reinterpret_cast<const uchar*>(raw.constData()),fitted.width(),fitted.height(),fitted.width()*4,QImage::Format_RGBA8888);
                 }
+                decodeNs+=step.nsecsElapsed();step.restart();
                 QVector<float> bands;
                 if(composer.needsBands(position)){
                     const qint64 offset=position*FramesPerMs*BytesPerFrame;
@@ -355,10 +371,13 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
                     pcm.append(QByteArray(FftSize*BytesPerFrame-pcm.size(),'\0'));
                     bands=spectrumFromPcm(pcm);
                 }
-                const auto output=composer.compose(input,segment.clipId,position,bands);
+                fftNs+=step.nsecsElapsed();step.restart();
+                const auto output=composer.compose(input,segment.clipId,position,bands,source && source->opaque);
+                composeNs+=step.nsecsElapsed();step.restart();
                 if(output.bytesPerLine()!=o.size.width()*4)throw QStringLiteral("Invalid output frame stride.");
                 encoder.send(output.constBits(),output.sizeInBytes());
-                ++index;progress(control,3,250+int(index*700/count));
+                sendNs+=step.nsecsElapsed();
+                ++index;control.frames.store(index);progress(control,3,250+int(index*700/count));
             }
             if(decoder)decoder->finish(60000);
             }catch(const QString &reason){
@@ -369,6 +388,8 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
             }
         }
         if(index!=count)throw QStringLiteral("Incorrect export frame count.");
+        const qint64 renderMs=wall.elapsed()-renderStartMs;
+        const qint64 finalizeStartMs=wall.elapsed();
         encoder.closeInput();progress(control,4,950);encoder.finish(1200000);
         mixed.close();
         check(control);
@@ -394,6 +415,8 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
                 durationOk && std::abs(duration-expectedDuration)<0.050)audioOk=true;
         }
         if(!videoOk || !audioOk)throw QStringLiteral("Output validation failed (codec, resolution, frame count or A/V duration).");
+        const qint64 finalizeMs=wall.elapsed()-finalizeStartMs;
+        const qint64 saveStartMs=wall.elapsed();
         guardDestination(o.output,protectedPaths,o.overwrite);
         QSaveFile final(o.output);final.setDirectWriteFallback(false);
         if(!final.open(QIODevice::WriteOnly))throw QStringLiteral("Cannot open final output: ")+final.errorString();
@@ -405,7 +428,25 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         }
         check(control);
         if(!final.commit())throw QStringLiteral("Cannot finalize output: ")+final.errorString();
-        progress(control,5,1000);return {true,false,{},heldFrames};
+        const qint64 totalMs=wall.elapsed(),saveMs=totalMs-saveStartMs;
+        const auto secondsText=[](qint64 ms){return QString::number(ms/1000.0,'f',2);};
+        const auto average=[count](qint64 ns){return QString::number(double(ns)/count/1000000.0,'f',3);};
+        const QString profile=QStringLiteral(
+            "Encoder: %1 | %2x%3 @ %4 fps\n"
+            "Total: %5 s | Overall: %6 fps | Real-time speed: %7x\n"
+            "Probe: %8 s | Audio decode: %9 s | Mix: %10 s\n"
+            "Render/encode: %11 s | Finalize/verify: %12 s | Save: %13 s\n"
+            "Mean per frame: decode/read %14 ms | FFT/read %15 ms | compose %16 ms | encoder pipe %17 ms\n"
+            "Direct frames: %18 / %19 | Held frames: %20")
+            .arg(o.qsv?QStringLiteral("Intel QSV"):QStringLiteral("libx264 ")+o.preset)
+            .arg(o.size.width()).arg(o.size.height()).arg(o.fps)
+            .arg(secondsText(totalMs)).arg(double(count)*1000/std::max<qint64>(1,totalMs),0,'f',2)
+            .arg(double(count)*1000/o.fps/std::max<qint64>(1,totalMs),0,'f',2)
+            .arg(secondsText(probeMs)).arg(secondsText(audioDecodeMs)).arg(secondsText(mixMs))
+            .arg(secondsText(renderMs)).arg(secondsText(finalizeMs)).arg(secondsText(saveMs))
+            .arg(average(decodeNs)).arg(average(fftNs)).arg(average(composeNs)).arg(average(sendNs))
+            .arg(composer.directFrames()).arg(count).arg(heldFrames);
+        progress(control,5,1000);return {true,false,{},heldFrames,profile};
     }catch(const Cancelled &){return {false,true,{}};}
     catch(const QString &error){return {false,false,error};}
     catch(const std::exception &e){return {false,false,QString::fromLocal8Bit(e.what())};}
@@ -417,6 +458,7 @@ public:
         setWindowTitle("Export Timeline");setWindowModality(Qt::ApplicationModal);resize(450,120);
         auto *layout=new QVBoxLayout(this);
         label_=new QLabel("Inspecting sources...");layout->addWidget(label_);
+        details_=new QLabel;layout->addWidget(details_);clock_.start();
         bar_=new QProgressBar;bar_->setRange(0,1000);layout->addWidget(bar_);
         cancel_=new QPushButton("Cancel");layout->addWidget(cancel_);
         connect(cancel_,&QPushButton::clicked,this,&ExportProgress::reject);
@@ -426,6 +468,8 @@ public:
                 "Rendering and encoding video","Finalizing and verifying MP4","Saving output"};
             bar_->setValue(control_->progress.load());
             if(!control_->cancel.load())label_->setText(stages.value(control_->stage.load())+"...");
+            const qint64 frames=control_->frames.load(),total=control_->totalFrames.load();
+            details_->setText(QString("Elapsed: %1 s | Frames: %2 / %3").arg(clock_.elapsed()/1000).arg(frames).arg(total));
         });timer->start();
     }
     void reject() override{
@@ -433,7 +477,7 @@ public:
         // Keep the modal dialog alive until worker and child processes have stopped.
     }
 private:
-    std::shared_ptr<Control> control_;QLabel *label_;QProgressBar *bar_;QPushButton *cancel_;
+    std::shared_ptr<Control> control_;QLabel *label_,*details_;QProgressBar *bar_;QPushButton *cancel_;QElapsedTimer clock_;
 };
 }
 void runDialog(QWidget *parent,const Timeline &timeline,const QStringList &protectedPaths)
@@ -461,7 +505,12 @@ void runDialog(QWidget *parent,const Timeline &timeline,const QStringList &prote
     auto *fps=new QComboBox;fps->addItems({"24","25","30","50","60"});fps->setCurrentIndex(2);
     auto *quality=new QComboBox;quality->addItems({"High (18)","Balanced (23)","Smaller file (28)"});quality->setCurrentIndex(1);
     auto *encoder=new QComboBox;encoder->addItems({"CPU H.264 (libx264)","Intel Quick Sync H.264 (QSV)"});
+    auto *speed=new QComboBox;
+    speed->addItems({"Medium (original)","Fast","Very fast"});speed->setCurrentIndex(0);
+    speed->setToolTip("CPU encoder speed preset; faster may use more bitrate at the same CRF.");
+    QObject::connect(encoder,qOverload<int>(&QComboBox::currentIndexChanged),&settings,[speed](int i){speed->setEnabled(i==0);});
     form->addRow("Resolution",resolution);form->addRow("Frame rate",fps);form->addRow("Quality",quality);form->addRow("Encoder",encoder);
+    form->addRow("CPU speed",speed);
     auto *duration=new QLabel(QString("%1 seconds (all Timeline clips; not empty ruler space)").arg(plan.end/1000.0,0,'f',3));
     duration->setWordWrap(true);form->addRow("Duration",duration);
     auto *note=new QLabel("Timeline effects use the CPU compositor. Hardware encoding is optional. Output: MP4 / H.264 / AAC stereo 48 kHz.");
@@ -474,6 +523,7 @@ void runDialog(QWidget *parent,const Timeline &timeline,const QStringList &prote
     const int qualities[]={18,23,28};
     o.size=sizes[resolution->currentIndex()];o.fps=fps->currentText().toInt();
     o.crf=qualities[quality->currentIndex()];o.qsv=encoder->currentIndex()==1;
+    const QStringList presets={"medium","fast","veryfast"};o.preset=presets.value(speed->currentIndex(),"medium");
     o.output=QFileDialog::getSaveFileName(parent,"Export Timeline MP4",QDir::home().filePath("timeline.mp4"),
         "MP4 Video (*.mp4)",nullptr,QFileDialog::DontConfirmOverwrite);
     if(o.output.isEmpty())return;
@@ -497,7 +547,8 @@ void runDialog(QWidget *parent,const Timeline &timeline,const QStringList &prote
     if(result.ok){
         QString message="Export complete:\n"+o.output;
         if(result.heldFrames>0)message+=QString("\n\nHeld the last valid video frame for %1 output frame(s) at source ends. Audio and effect timing were preserved.").arg(result.heldFrames);
-        QMessageBox::information(parent,"Timeline Export",message);
+        QMessageBox box(QMessageBox::Information,"Timeline Export",message,QMessageBox::Ok,parent);
+        box.setDetailedText(result.profile);box.exec();
     }
     else if(result.cancelled)QMessageBox::information(parent,"Timeline Export","Export cancelled. Destination was not replaced.");
     else QMessageBox::critical(parent,"Timeline Export failed",result.error);

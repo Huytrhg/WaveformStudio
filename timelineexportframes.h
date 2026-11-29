@@ -1,6 +1,8 @@
 #ifndef WFS_TIMELINE_EXPORT_FRAMES_H
 #define WFS_TIMELINE_EXPORT_FRAMES_H
 #include "timelineeffectplan.h"
+#include "timelinevisualsettings.h"
+#include "timelinespectrumfft.h"
 #include "timelineaudiorules.h"
 #include "effectprojectstate.h"
 #include "spectrumexportframes.h"
@@ -10,67 +12,15 @@
 #include <complex>
 #include <map>
 namespace WfsTimelineExport {
-constexpr int FftSize=2048;
-constexpr float Pi=3.14159265358979323846f;
+using WfsTimelineFft::FftSize;
+using WfsTimelineFft::Pi;
 using WfsAudioRules::SampleRate;
-inline QVector<float> spectrumFromPcm(const QByteArray &pcm)
-{
-    if(pcm.size()!=FftSize*4)return QVector<float>(64,0.0f);
-    const auto *data=reinterpret_cast<const uchar*>(pcm.constData());
-    std::vector<std::complex<float>> v(FftSize);
-    for(int i=0;i<FftSize;++i){
-        const float mono=(float(qFromLittleEndian<qint16>(data+i*4))+
-            float(qFromLittleEndian<qint16>(data+i*4+2)))/65536.0f;
-        v[i]=mono*(0.5f-0.5f*std::cos(2*Pi*i/(FftSize-1)));
-    }
-    for(int i=1,j=0;i<FftSize;++i){
-        int bit=FftSize>>1;while(j&bit){j^=bit;bit>>=1;}j^=bit;
-        if(i<j)std::swap(v[i],v[j]);
-    }
-    for(int n=2;n<=FftSize;n*=2){
-        const std::complex<float> step=std::polar(1.0f,-2*Pi/n);
-        for(int i=0;i<FftSize;i+=n){
-            std::complex<float> w(1,0);
-            for(int j=0;j<n/2;++j){
-                const auto a=v[i+j],b=v[i+j+n/2]*w;
-                v[i+j]=a+b;v[i+j+n/2]=a-b;w*=step;
-            }
-        }
-    }
-    QVector<float> bands(64,0.0f);
-    for(int i=0;i<64;++i){
-        const int lo=qMax(1,int(30*std::pow(600.0f,float(i)/64)*FftSize/SampleRate));
-        const int hi=qMin(FftSize/2,qMax(lo+1,int(30*std::pow(600.0f,float(i+1)/64)*FftSize/SampleRate)));
-        float sum=0;for(int j=lo;j<hi;++j)sum+=std::abs(v[j])/FftSize;
-        const float lift=1+3*std::pow((i+0.5f)/64,1.35f);
-        bands[i]=qBound(0.0f,float(std::log1p(sum/qMax(1,hi-lo)*lift*120)/std::log1p(120.0f)),1.0f);
-    }
-    return bands;
+inline QVector<float> spectrumFromPcm(const QByteArray &pcm){
+    const auto values=WfsTimelineFft::bands(reinterpret_cast<const unsigned char*>(pcm.constData()),std::size_t(pcm.size()));
+    return QVector<float>(values.begin(),values.end());
 }
-inline QVector<QPair<qreal,QColor>> effectStops(const QJsonValue &value)
-{
-    QVector<QPair<qreal,QColor>> stops;
-    for(const auto v:value.toArray()){
-        const auto s=v.toObject();stops.append({s.value("position").toDouble(),QColor(s.value("color").toString())});
-    }
-    return stops;
-}
-inline SpectrumRenderSettings spectrumClipSettings(const QJsonObject &o,qint64 time)
-{
-    const auto n=[&](const char *key){return o.value(QString::fromLatin1(key)).toInt();};
-    SpectrumRenderSettings s;
-    s.mode=n("VisualMode");s.positionX=n("PositionX");s.positionY=n("PositionY");
-    s.opacity=n("OpacityPercent");s.scale=n("ScalePercent");s.columns=n("ColumnCount");
-    s.height=n("HeightPercent");s.thickness=n("ThicknessPercent");s.particleSize=n("SpectrumParticleSize");
-    s.glow=n("GlowPercent");s.glowRadius=n("GlowRadius");s.glowIntensity=n("GlowIntensity");
-    s.peakHold=n("PeakHoldEnabled")!=0;s.gradient=n("ColorMode")==0;s.interpolation=n("Interpolation");
-    s.curveTravelSpeed=n("CurveTravelSpeed");s.curveReleaseSpeed=n("CurveReleaseSpeed");
-    s.gradientPhase=std::fmod(time/1000.0*n("GradientSpeed")/100.0*0.45,2.0);
-    s.curvePhase=std::fmod(time/1000.0*n("CurveTravelSpeed")/100.0*0.42,1.0);
-    s.solidColor=QColor(o.value("SolidColor").toString());s.stops=effectStops(o.value("SpectrumGradient"));
-    return s;
-}
-
+using WfsTimelineVisual::effectStops;
+using WfsTimelineVisual::spectrumClipSettings;
 inline int number(const QJsonObject &o,const char *key){return o.value(QString::fromLatin1(key)).toInt();}
 inline BokehExportSettings bokehSettings(const QJsonObject &o){
     const auto n=[&](const char *k){return number(o,k);};
@@ -122,7 +72,8 @@ public:
             }
     }
     bool needsBands(qint64 pos) const {return !effects_.at(pos).empty();}
-    QImage compose(const QImage &source,std::uint64_t videoId,qint64 pos,const QVector<float> &bands){
+    qint64 directFrames() const{return directFrames_;}
+    QImage compose(const QImage &source,std::uint64_t videoId,qint64 pos,const QVector<float> &bands,bool knownOpaque=false){
         struct Active{const WfsEffectPlan::Item *item;QJsonObject properties;};
         std::vector<Active> active;
         for(const auto *item:effects_.at(pos))active.push_back({item,WfsEffects::animatedProperties(
@@ -150,6 +101,16 @@ public:
         pulseEnergy_+=(energy-pulseEnergy_)*response(1-n(pulse,"ExposureSmoothing",70)/100.0*0.90,20);
         glowEnergy_+=(energy-glowEnergy_)*response(1-n(glow,"EdgeGlowSmoothing",75)/100.0*0.90,20);
         const auto level=[](qreal v,int sensitivity){return qBound(0.0,v*(0.25+sensitivity/50.0),1.0);};
+        const auto video=videos_.find(videoId);
+        const auto transform=video==videos_.end()?WfsAnimation::VideoFrame{}:
+            WfsAnimation::videoAt(video->second.animation,pos-video->second.timing.start,video->second.timing.duration);
+        if(active.empty()){
+            spectra_.clear();bokehId_=0;
+            if(knownOpaque && transform==WfsAnimation::VideoFrame{} && source.size()==size_ &&
+               source.format()==QImage::Format_RGBA8888){
+                ++directFrames_;return source; // Borrowed decoder bytes remain alive through encoder.send().
+            }
+        }
         QImage image(size_,QImage::Format_RGBA8888);
         if(image.isNull())throw QStringLiteral("Cannot allocate export frame.");
         image.fill(Qt::black);
@@ -160,10 +121,7 @@ public:
             const qreal fit=qMin(qreal(size_.width())/source.width(),qreal(size_.height())/source.height());
             const QSizeF fitted(source.width()*fit,source.height()*fit);
             target=QRectF(canvas.center()-QPointF(fitted.width()/2,fitted.height()/2),fitted);
-            WfsAnimation::VideoFrame transform;
-            const auto it=videos_.find(videoId);
-            if(it!=videos_.end())transform=WfsAnimation::videoAt(it->second.animation,
-                pos-it->second.timing.start,it->second.timing.duration);
+
             qreal scale=1;
             if(zoom)scale+=0.16*n(zoom,"AudioZoomAmount")/100.0*level(zoomEnergy_,n(zoom,"AudioZoomSensitivity"));
             if(pulse)scale+=0.10*n(pulse,"ExposureZoomAmount")/100.0*level(pulseEnergy_,n(pulse,"ExposureSensitivity"));
@@ -225,6 +183,7 @@ private:
     std::map<std::uint64_t,Memory> spectra_;
     SpectrumExportFrames bokeh_;EffectOverlayRenderer ambient_;
     std::uint64_t bokehId_=0;
+    qint64 directFrames_=0;
     qreal baseline_=0,previous_=0,zoomEnergy_=0,shakeEnergy_=0,pulseEnergy_=0,glowEnergy_=0;
 };
 }

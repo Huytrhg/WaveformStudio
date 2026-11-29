@@ -56,7 +56,7 @@ bool TimelinePlayback::activate()
     window_->refreshTimelineEffectCache(effectPlan_);
     sourceMuted_=window_->audioOutput->isMuted();window_->audioOutput->setMuted(true);
     window_->clearTimelineAudio();
-    window_->timelineAudio->setTimeline(window_->timelineWidget->projectTimeline(),true);
+    window_->timelineAudio->setTimeline(timeline,true);
     spectrumClock_.invalidate();
     window_->player->pause();
     emit modeChanged(true);
@@ -97,7 +97,9 @@ void TimelinePlayback::refreshPlan()
 {
     if(!active_ || window_->timelineWidget->hasActiveGesture())return;
     const auto timeline=window_->timelineWidget->projectTimeline();
+    const bool hadEffects=!effectPlan_.items.empty();
     effectPlan_=WfsEffectPlan::build(timeline);
+    if(hadEffects && effectPlan_.items.empty())window_->clearTimelineAudio();
     refreshVideoAnimations(timeline);
     window_->refreshTimelineEffectCache(effectPlan_);
     window_->timelineAudio->setTimeline(timeline,true);
@@ -274,7 +276,7 @@ void TimelinePlayback::updateUi()
         (phase_==Phase::Media && window_->player->playbackState()==QMediaPlayer::PlayingState &&
          window_->player->mediaStatus()!=QMediaPlayer::StalledMedia));
     window_->timelineAudio->sync(position_,playing,sourceMuted_?0.0f:window_->audioOutput->volume());
-    if(phase_!=Phase::Waiting && phase_!=Phase::End && (!spectrumClock_.isValid() || (running_ && spectrumClock_.elapsed()>=50))){
+    if(!effectPlan_.items.empty() && phase_!=Phase::Waiting && phase_!=Phase::End && (!spectrumClock_.isValid() || (running_ && spectrumClock_.elapsed()>=50))){
         spectrumClock_.restart();window_->showTimelineSpectrum(window_->timelineAudio->spectrum(position_));
     }
     window_->timelineWidget->setPlayhead(position_);

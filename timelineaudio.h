@@ -1,6 +1,7 @@
 #ifndef WFSTIMELINEAUDIO_H
 #define WFSTIMELINEAUDIO_H
 #include "timelineaudiorules.h"
+#include "timelineintervalindex.h"
 #include <QObject>
 #include <QProcess>
 #include <QTimer>
@@ -64,6 +65,7 @@ private:
     qint64 decodeLimit_=0;
     QElapsedTimer driftClock_;
     std::vector<WfsAudioRules::Region> regions_;
+    WfsIntervals::Index regionIndex_;
     std::unique_ptr<QAudioSink> sink_;
     QIODevice *output_=nullptr;
     QByteArray pending_;
