@@ -88,3 +88,9 @@ further optimization is unnecessary, close OPT-2.1a once user confirms
 visual behavior and acceptable smoothness, then proceed to OPT-2.1b
 Spectrum Preview/Export consistency. No additional benchmark or user test
 requested solely for this review; no runtime source modified.
+
+## Implementation follow-up
+
+User approved the lightweight HUD follow-up. See OPT2_1A_HUD_SUMMARY.md
+for the scoped implementation and test instructions. The 2584cc1 results
+above remain the before-HUD baseline; no new Windows performance result yet.

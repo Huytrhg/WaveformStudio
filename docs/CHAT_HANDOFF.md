@@ -9,7 +9,9 @@ for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37
 Latest tested runtime: 2584cc13a3f755a89718da323a982545233d61d5
 (Preview paint optimization; mainwindow.cpp blob
 0c3d5a09476c294fbdabff08e23a9c37a01c4a2f).
-This update records the user's two Diagnostics reports; documentation only.
+Current candidate: user-approved lightweight HUD summary based on
+7a31e28ecb9ecb3c6132cc57cc065a4346320af0; see
+OPT2_1A_HUD_SUMMARY.md. Runtime validation pending.
 
 ## User agreement and delivery workflow
 
@@ -173,11 +175,11 @@ the HUD. Keep timestamp gate, native presentation and export untouched.
 Windows Diagnostics now confirms the intended paint routes and improved
 reported FPS in both modes (CPU has no numerical prior baseline). Full
 closure still requires user visual/smoothness acceptance; latest short
-message supplies metrics, not explicit visual confirmation. Optional next
-narrow target: HUD calls runtimeStats().section(...) each paint, building
-the full report and invoking 14 percentile sorts unnecessarily. Keep
-full diagnostics on demand and use a lightweight first-line summary
-for HUD only. Exact overhead is unmeasured; no new source patch yet.
+message supplies metrics, not explicit visual confirmation. User approved the lightweight HUD optimization. Both HUD paths now call
+GpuRenderer::runtimeSummary(), which formats only the existing first-line
+counters. Full runtimeStats and Diagnostics are unchanged. Avoid 14
+percentile calculations per GPU HUD paint; exact gain is unmeasured.
+See OPT2_1A_HUD_SUMMARY.md for delivery and acceptance.
 Standalone exact current Gate header and test Git blobs verified and built
 on Linux: 2056 checks pass with warnings-as-errors and with ASan/UBSan.
 This only covers unchanged timestamp Gate logic; Qt/D3D11 integration has
@@ -190,16 +192,18 @@ test paused responsiveness and resumed native mode.
 1. Fetch current HEAD and read the latest OPT2_1A_GPU_STILL_PRESENTATION.md
    and this file. Confirm whether user has installed the latest candidate.
    Do not overwrite subsequent changes or recreate failed patches.
-2. Diagnostics for both renderers on 2584cc1 already received; read
-   OPT2_1A_PREVIEW_PAINT_RESULTS_2026-11-30.md. Do not repeat A/B or export
-   just to obtain the same metrics. User rejected NV12 conversion changes
-   because prior experiments were worse; preserve existing conversion and
-   downscale. If further performance work is agreed, first remove full
-   runtimeStats percentile/report computation from hot HUD paint paths,
-   retaining full Diagnostics on demand and all GPU/seek/export behavior.
-   Do not claim a measured HUD overhead before profiling. Alternatively,
-   if actual smoothness and correct paused seek are satisfactory, close
-   OPT-2.1a with explicit user acceptance and proceed to OPT-2.1b.
+2. User approved and received the HUD summary candidate. Read
+   OPT2_1A_HUD_SUMMARY.md and OPT2_1A_PREVIEW_PAINT_RESULTS_2026-11-30.md.
+   Install only the three runtime files in the matching overlay; rebuild
+   Release. Confirm Hybrid GPU HUD FPS/counters and normal playback,
+   full Diagnostics contents, paused seek/Loading and CPU fallback
+   switching. Compare rolling paint FPS and paint average to the 23.5 FPS /
+   9.537ms Hybrid baseline. A short user observation and Diagnostics report
+   suffice; no screen recording or repeat export benchmark. No measured
+   FPS improvement yet. Preserve current NV12 conversion/downscale
+   (explicit user constraint). If visual behavior and smoothness are
+   satisfactory, record acceptance of OPT-2.1a before OPT-2.1b.
+   Roll back only the HUD candidate to 2584cc1 runtime if necessary.
 3. Compare WFS-SEEK committed-preview-image-ready, WFS-PREVIEW blank=false,
    paint loading=false and presentation= lines. Expected GPU paused Bars
    path: gpu-current-readback (still=true); Play: native-dxgi (still=false)
@@ -214,7 +218,9 @@ test paused responsiveness and resumed native mode.
    ownership/visibility. If native-dxgi cannot resume, investigate
    configureNativePresentation/Present HRESULT, child size/visibility,
    resize/minimize and fallback path. Avoid broad changes to stable
-   continuous playback. If the paint candidate regresses, restore only
+   continuous playback. If the HUD candidate regresses, restore only
+   gpurenderer.cpp, gpurenderer.h and mainwindow.cpp from 2584cc1.
+   If the earlier paint optimization specifically regresses, restore only
    mainwindow.cpp from b9c75a1 / base 27003d5, preserving the accepted
    Loading fix and OPT-1 export hotfix. Do not roll back to 716c46e.
 5. The user has broadly completed the four-item functional checklist.

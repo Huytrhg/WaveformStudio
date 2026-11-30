@@ -47,6 +47,8 @@ public:
                             const QVector<QColor> &colors,
                             int softness, QImage *output);
     QString lastRenderError() const;
+    // Cheap first-line summary for the live Preview HUD; no timing-window work.
+    QString runtimeSummary() const;
     QString runtimeStats() const;
     bool configureNativePresentation(void *nativeWindow, int width, int height);
     void disableNativePresentation();

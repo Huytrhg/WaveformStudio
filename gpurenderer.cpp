@@ -1001,6 +1001,16 @@ bool GpuRenderer::renderBokehCircles(int width, int height, const QVector<QRectF
 bool GpuRenderer::isAvailable() const { return available; }
 bool GpuRenderer::isHardwareAccelerated() const { return available && hardware; }
 QString GpuRenderer::lastRenderError() const { return renderError; }
+QString GpuRenderer::runtimeSummary() const
+{
+    // The HUD only needs the original first line, not the full report.
+    // Keep this bounded to scalar counters; percentile window sorting is
+    // reserved for the explicit Diagnostics snapshot.
+    return QStringLiteral("D3D11 frame path: %1 | GPU frames: %2 | fallback/errors: %3")
+        .arg(successfulFrames > 0 ? QStringLiteral("ACTIVE") : QStringLiteral("not yet successful"))
+        .arg(successfulFrames).arg(failedFrames);
+}
+
 QString GpuRenderer::runtimeStats() const
 {
     return QStringLiteral("D3D11 frame path: %1 | GPU frames: %2 | fallback/errors: %3\n"

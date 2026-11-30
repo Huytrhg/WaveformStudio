@@ -1652,7 +1652,7 @@ protected:
             const QString idleHudText =
                 QStringLiteral("Preview FPS: %1  |  ").arg(measuredFps, 0, 'f', 1)
                 + (forceCpuFallback ? QStringLiteral("CPU fallback")
-                    : GpuRenderer::instance().runtimeStats().section('\n', 0, 0));
+                    : GpuRenderer::instance().runtimeSummary());
             p.save();
             p.setOpacity(0.92);
             p.setFont(QFont(QStringLiteral("Consolas"), 9));
@@ -2004,7 +2004,7 @@ protected:
         }
         // Put FPS first so the diagnostic is visible in a narrow CPU viewport.
         const QString gpuFrameLine = forceCpuFallback ? QStringLiteral("CPU fallback")
-            : GpuRenderer::instance().runtimeStats().section('\n', 0, 0);
+            : GpuRenderer::instance().runtimeSummary();
         const QString fpsLine = QStringLiteral("Preview FPS: %1")
             .arg(measuredFps, 0, 'f', 1);
         const QString hudText = fpsLine + QStringLiteral("  |  ") + gpuFrameLine;
