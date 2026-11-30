@@ -4,7 +4,9 @@ Date: 2026-11-30
 Development branch: feature/b4.3.3-gaussian-glow-filled
 Base: 7a31e28ecb9ecb3c6132cc57cc065a4346320af0
 Previous tested runtime: 2584cc13a3f755a89718da323a982545233d61d5
-Status: implemented after user approval; Windows build and validation pending.
+Runtime tested: dc0d8b00ca25cd06aaa8a6a5e5ddeed74faab35d
+Status: Windows user Diagnostics received, favorable performance and
+complete report; final visual/smoothness acceptance pending.
 
 ## Motivation and constraint
 
@@ -82,3 +84,11 @@ Loading fix, and OPT-1 CPU/QSV export fixes.
    NV12 experiment or repeat export benchmark. If acceptable, record user
    acceptance and close OPT-2.1a, then proceed to OPT-2.1b Spectrum
    consistency. Do not claim acceptance solely from numerical FPS.
+
+## Windows results follow-up
+
+User reported 27.8 rolling paint FPS, 8.376ms mean paint, 2359/2391 native
+GPU frames, zero GPU errors and full Diagnostics. See
+OPT2_1A_HUD_RESULTS_2026-11-30.md for exact metrics and caveats. Preserve
+runtime dc0d8b0. No additional source changes or repeat benchmark planned;
+request only final visual/smoothness confirmation before OPT-2.1a closure.

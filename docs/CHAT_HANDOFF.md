@@ -6,12 +6,13 @@ Authoritative development branch: feature/b4.3.3-gaussian-glow-filled
 Read this document and docs/OPTIMIZATION_ROADMAP.md before continuing. Fetch
 the current branch HEAD and verify the source; this note is not a substitute
 for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37a3520f05f6dde4edbb.
-Latest tested runtime: 2584cc13a3f755a89718da323a982545233d61d5
-(Preview paint optimization; mainwindow.cpp blob
-0c3d5a09476c294fbdabff08e23a9c37a01c4a2f).
-Current candidate: user-approved lightweight HUD summary based on
-7a31e28ecb9ecb3c6132cc57cc065a4346320af0; see
-OPT2_1A_HUD_SUMMARY.md. Runtime validation pending.
+Latest tested runtime: dc0d8b00ca25cd06aaa8a6a5e5ddeed74faab35d
+(lightweight HUD summary, based on the successful paint optimization
+2584cc1). User Windows Diagnostics received: Hybrid GPU 27.8 rolling paint
+FPS, 8.376ms average paint, 2359/2391 GPU frames native, zero GPU errors.
+See OPT2_1A_HUD_SUMMARY.md and OPT2_1A_HUD_RESULTS_2026-11-30.md.
+This update records results only; no runtime changes. Final visual and
+smoothness acceptance still pending.
 
 ## User agreement and delivery workflow
 
@@ -136,6 +137,19 @@ not require old media uploads unless genuinely needed and unavailable.
   rejected repeating NV12 conversion changes: previous attempt was much
   worse. Preserve current QVideoFrame::toImage/downscale/pacing. No
   conversion rewrite or worker-thread change without explicit approval.
+- dc0d8b0: after the HUD summary patch, user supplied Hybrid GPU Diagnostics.
+  Rolling paint rate 27.8 FPS vs 23.5 on 2584cc1 and 18.9 on b9c75a1.
+  Mean paint 8.376ms vs 9.537ms / 12.262ms. Native frames 2359/2391,
+  errors 0, DXGI Present mean 0.2965ms, async Spectrum ring counts zero,
+  3477/3477 frame callbacks accepted, zero conversion failures.
+  Full Diagnostics remains present. Last native state fallback/off with
+  current-frame readback; this may be a paused/transition snapshot but
+  transport state is not supplied. The cumulative 241.8s window contains
+  >54s gaps and apparently prior/reset render samples (1233 paint samples
+  vs 2391 GPU calls); do not treat cumulative callback/paint rates as
+  continuous playback FPS or compare all counters as one interval.
+  This is a favorable observational result, not a controlled benchmark
+  or explicit confirmation of visual smoothness/no Loading regression.
 - After Open Project, saved Source Preview may be restored; ordinary Play
   can play the source without moving the Timeline Playhead. Enter Timeline
   Preview before testing timeline transport. This is a separate existing
@@ -172,14 +186,17 @@ in explicit CPU fallback. See OPT2_1A_PREVIEW_PAINT_OPTIMIZATION.md for exact
 scope, delivery, limits and validation. The user's diagnostics snapshot now
 has its missing sixth format placeholder restored, and FPS appears first in
 the HUD. Keep timestamp gate, native presentation and export untouched.
-Windows Diagnostics now confirms the intended paint routes and improved
-reported FPS in both modes (CPU has no numerical prior baseline). Full
-closure still requires user visual/smoothness acceptance; latest short
-message supplies metrics, not explicit visual confirmation. User approved the lightweight HUD optimization. Both HUD paths now call
-GpuRenderer::runtimeSummary(), which formats only the existing first-line
-counters. Full runtimeStats and Diagnostics are unchanged. Avoid 14
-percentile calculations per GPU HUD paint; exact gain is unmeasured.
-See OPT2_1A_HUD_SUMMARY.md for delivery and acceptance.
+Windows Diagnostics confirms the intended paint routes and improved
+reported FPS. On 2584cc1 CPU fallback reached 30.2 rolling paint FPS
+(no numerical prior CPU baseline). On dc0d8b0 Hybrid GPU reached 27.8
+rolling paint FPS and 8.376ms mean paint, with complete Diagnostics and
+zero GPU errors. Both HUD paths now use scalar runtimeSummary instead of
+full report formatting and 14 percentile calculations. Preserve this
+tested runtime, the Loading fix, and current NV12 conversion/downscale.
+Recommend stopping FPS work here if the user's visual experience is
+satisfactory. No new source patch planned; final acceptance requires a
+brief confirmation of smoothness and correct paused seek/no persistent
+Loading, not another benchmark.
 Standalone exact current Gate header and test Git blobs verified and built
 on Linux: 2056 checks pass with warnings-as-errors and with ASan/UBSan.
 This only covers unchanged timestamp Gate logic; Qt/D3D11 integration has
@@ -192,18 +209,15 @@ test paused responsiveness and resumed native mode.
 1. Fetch current HEAD and read the latest OPT2_1A_GPU_STILL_PRESENTATION.md
    and this file. Confirm whether user has installed the latest candidate.
    Do not overwrite subsequent changes or recreate failed patches.
-2. User approved and received the HUD summary candidate. Read
-   OPT2_1A_HUD_SUMMARY.md and OPT2_1A_PREVIEW_PAINT_RESULTS_2026-11-30.md.
-   Install only the three runtime files in the matching overlay; rebuild
-   Release. Confirm Hybrid GPU HUD FPS/counters and normal playback,
-   full Diagnostics contents, paused seek/Loading and CPU fallback
-   switching. Compare rolling paint FPS and paint average to the 23.5 FPS /
-   9.537ms Hybrid baseline. A short user observation and Diagnostics report
-   suffice; no screen recording or repeat export benchmark. No measured
-   FPS improvement yet. Preserve current NV12 conversion/downscale
-   (explicit user constraint). If visual behavior and smoothness are
-   satisfactory, record acceptance of OPT-2.1a before OPT-2.1b.
-   Roll back only the HUD candidate to 2584cc1 runtime if necessary.
+2. HUD candidate dc0d8b0 tested; full Hybrid GPU Diagnostics received.
+   Read OPT2_1A_HUD_RESULTS_2026-11-30.md. Do not ask the user to reinstall,
+   rerun Diagnostics, record video or repeat export. Only ask whether
+   playback now feels satisfactorily smooth and paused seek/Loading
+   remain correct. If confirmed, record explicit acceptance in GitHub,
+   freeze dc0d8b0 runtime and begin OPT-2.1b Spectrum Preview/Export
+   consistency. Keep NV12 conversion/downscale unchanged at the user's
+   explicit request. If a new actual issue is reported, scope any
+   investigation to that evidence. No automatic FPS chasing.
 3. Compare WFS-SEEK committed-preview-image-ready, WFS-PREVIEW blank=false,
    paint loading=false and presentation= lines. Expected GPU paused Bars
    path: gpu-current-readback (still=true); Play: native-dxgi (still=false)
