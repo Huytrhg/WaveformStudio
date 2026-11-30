@@ -151,6 +151,12 @@ paint rate, conversion/scale timing, paint gaps, native presentation status
 and GPU render/readback/Present timings. A second CPU fallback report or
 presentation trace is needed only if the first report leaves ambiguity.
 
+## Diagnostics received (2026-11-30)
+
+See OPT2_1A_PREVIEW_CADENCE_REVIEW_2026-11-30.md for the actual user report,
+interpretation and next scoped optimization. The A/B and Diagnostics steps
+are complete. Keep the Loading fix. No further runtime change in this review.
+
 ## Windows acceptance test
 
 Use existing OPT-2.wfsproject with Hybrid GPU selected. Replace 5 files,

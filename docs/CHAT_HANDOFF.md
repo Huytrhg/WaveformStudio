@@ -112,7 +112,13 @@ not require old media uploads unless genuinely needed and unavailable.
   both modes increases the priority of shared decoder, QVideoFrame conversion,
   update/paint cadence and Timeline Spectrum/audio work. A GPU-only cause
   is not established or ruled out. Latest full Renderer Diagnostics not yet
-  received. Keep runtime b9c75a1 and request that existing report, not a rebuild.
+  received at that point. The subsequent Hybrid GPU Diagnostics is reviewed in
+  docs/OPT2_1A_PREVIEW_CADENCE_REVIEW_2026-11-30.md: 18.9 rolling paint FPS,
+  source PTS ~30fps, 823/823 accepted, 262 coalesced updates, conversion avg
+  16.202ms, paint avg 12.262ms, background build avg 7.044ms, D3D11 CPU wall
+  avg 0.607ms. Cumulative 57.7s includes a ~29.5s gap; do not treat the
+  cumulative FPS as steady-state. User report ends before native counters.
+  Next prioritize redundant background paint/GPU prep; keep b9c75a1 runtime.
 - After Open Project, saved Source Preview may be restored; ordinary Play
   can play the source without moving the Timeline Playhead. Enter Timeline
   Preview before testing timeline transport. This is a separate existing
@@ -145,8 +151,9 @@ format or timestamp gate policy.
 Current status: **Loading fixed, functional checklist largely OK on
 b9c75a1; apparent low FPS/slight stutter remains unresolved.** Keep the
 working runtime checkpoint. No new timestamp changes or broad rollback.
-Use the existing renderer Diagnostics and WFS-PREVIEW presentation trace
-before proposing a performance patch.
+Existing Diagnostics has now been received and reviewed. See
+OPT2_1A_PREVIEW_CADENCE_REVIEW_2026-11-30.md for observed baseline and scoped
+next optimization. No new runtime patch yet.
 Standalone exact current Gate header and test Git blobs verified and built
 on Linux: 2056 checks pass with warnings-as-errors and with ASan/UBSan.
 This only covers unchanged timestamp Gate logic; Qt/D3D11 integration has
@@ -159,21 +166,16 @@ test paused responsiveness and resumed native mode.
 1. Fetch current HEAD and read the latest OPT2_1A_GPU_STILL_PRESENTATION.md
    and this file. Confirm whether user has installed the latest candidate.
    Do not overwrite subsequent changes or recreate failed patches.
-2. Loading fixed and functional checklist largely OK. A/B test already
-   performed: Hybrid GPU ~20 HUD paint FPS with slight stutter; CPU fallback
-   FPS obscured/unavailable and slight stutter too. Do not ask for repeated
-   A/B, export or Loading tests unnecessarily. Missing evidence: existing
-   Renderer Diagnostics. Start a fresh app session if possible to avoid
-   accumulated profiling samples, select Hybrid GPU, play the same project
-   for 10-15s, click Diagnostics during Play (snapshot is captured before
-   dialog opens), then Copy all diagnostics. Inspect callback FPS, accepted
-   preview FPS, source PTS rate/intervals, conversion/scale costs, paint gaps
-   and native presentation/Present/readback timing. Recent WFS-PREVIEW
-   presentation= lines can corroborate the path if needed. CPU fallback
-   report only if the first report is insufficient. Shared upstream cadence
-   and 50ms Spectrum sample gate are candidates, not established causes.
-   No new build or screen recording. Preserve fixed Loading and do not
-   change pacing/timestamp thresholds without evidence.
+2. The A/B comparison and Hybrid GPU Diagnostics are complete; read
+   OPT2_1A_PREVIEW_CADENCE_REVIEW_2026-11-30.md. Do not request the same
+   tests again before the next patch. Source review found duplicate video
+   background painting and unnecessary GPU scene/cache preparation even
+   in CPU fallback. First develop a narrow paint optimization preserving
+   the current-image/native/exposed-region fallback, Loading fix, effects
+   and all export paths. Test same project/viewport/play interval with
+   rolling FPS, callback/paint/background timing and coalescing afterward.
+   Only consider NV12 conversion optimization if still necessary. No
+   timestamp or Spectrum sampling change just to raise paint FPS.
 3. Compare WFS-SEEK committed-preview-image-ready, WFS-PREVIEW blank=false,
    paint loading=false and presentation= lines. Expected GPU paused Bars
    path: gpu-current-readback (still=true); Play: native-dxgi (still=false)
