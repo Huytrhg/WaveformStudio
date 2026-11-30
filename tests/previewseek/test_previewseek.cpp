@@ -98,6 +98,63 @@ int main()
     id=gate.begin(-1);gate.issue(true);gate.observe(id,true,0,33333,30);
     expect(!gate.ready(0),"invalid request disabled");
 
+    // Model a foreground ending at timeline 12s, revealing a background
+    // starting at timeline 9s: the new decoder seeks to source 3s, not zero.
+    id=gate.begin(3000);gate.issue(false);
+    gate.observe(id,true,3000000,3033333,30);
+    expect(gate.readyForPlayback(3000,20000),"exact running handoff");
+    gate.observe(id,true,3166667,3200000,30);
+    expect(!gate.ready(3170),"old gate stalls when running decoder passes seek target");
+    expect(gate.readyForPlayback(3170,20000),"fresh frame matches running player after target");
+    expect(!gate.playbackWindowMissed(3170,20000),"bounded catch-up does not need retry");
+    expect(!gate.readyForPlayback(3170,3160),"cannot cross next clip boundary");
+    expect(gate.playbackWindowMissed(3170,3160),"passed boundary needs retry");
+    gate.observe(id,true,3290000,3323333,30);
+    expect(!gate.readyForPlayback(3290,20000),"large forward jump rejected");
+    expect(gate.playbackWindowMissed(3290,20000),"large forward jump requests retry");
+    const auto missed=id;id=gate.begin(3000);gate.issue(false);
+    gate.observe(missed,true,3166667,3200000,30);
+    expect(!gate.readyForPlayback(3170,20000),"retry rejects old generation");
+    gate.observe(id,true,3000000,3033333,30);
+    expect(gate.readyForPlayback(3000,20000),"retry can recover exact target");
+
+    id=gate.begin(3000);gate.observe(id,true,3166667,3200000,30);gate.issue(false);
+    expect(!gate.readyForPlayback(3170,20000),"pre-issue forward frame cannot unlock running seek");
+    gate.observe(id,true,-1,-1,0);
+    expect(!gate.readyForPlayback(3170,20000),"unknown PTS cannot broaden running window");
+    expect(gate.readyForPlayback(3000,20000),"legacy unknown PTS fallback unchanged");
+    gate.observe(id,true,1000000,1033333,30);
+    expect(!gate.readyForPlayback(3170,20000),"old scene rejected");
+    gate.observe(id,true,3250000,3283333,30);
+    expect(gate.readyForPlayback(3250,20000),"inclusive bounded forward edge");
+    expect(!gate.readyForPlayback(3251,20000),"one ms beyond forward limit rejected");
+    expect(gate.playbackWindowMissed(3251,20000),"position overshoot requests retry");
+    gate.observe(id,true,3200000,3233333,30);
+    expect(!gate.readyForPlayback(3050,20000),"forward PTS must correspond to current position");
+    gate.observe(id,true,3033333,3066666,30);
+    expect(!gate.readyForPlayback(3000,3030),"future PTS outside very short segment rejected");
+    expect(gate.playbackWindowMissed(3000,3030),"future PTS past segment requires retry");
+    gate.cancel();
+    expect(!gate.playbackWindowMissed(9000,10000),"cancel prevents recovery action");
+    expect(!gate.readyForPlayback(3000,20000),"cancel prevents release");
+
+    // Frames skipped or coalesced while waiting: all frame rates recover only
+    // inside the bounded window and only for a matching, fresh committed image.
+    for(int fps : {24,25,30,50,60})for(int target : {0,1000,3000,15000})
+        for(int delay=0;delay<=400;++delay){
+            const auto stale=id;id=gate.begin(target);gate.issue(false);
+            const auto pos=target+delay;
+            const auto pts=std::int64_t(pos)*1000;
+            const auto frameEnd=pts+1000000/fps;
+            gate.observe(stale,true,pts,frameEnd,fps);
+            expect(!gate.readyForPlayback(pos,target+1000),"stale generation never releases");
+            gate.observe(id,true,pts,frameEnd,fps);
+            expect(gate.readyForPlayback(pos,target+1000)==(delay<=WfsPreviewSeek::playbackCatchUpMs),"bounded running match");
+            expect(gate.playbackWindowMissed(pos,target+1000)==(delay>WfsPreviewSeek::playbackCatchUpMs),"bounded retry threshold");
+            expect(!gate.readyForPlayback(pos,pos),"no acceptance at half-open end");
+            if(delay>100)expect(!gate.ready(pos),"paused position tolerance unchanged");
+        }
+
     // Rapid scrub simulation. A stale queued callback must not unlock a later seek.
     for(int i=0;i<1000;++i){
         const auto stale=id;id=gate.begin(i*37);gate.issue(false);

@@ -50,6 +50,8 @@ private:
     WfsPreviewSeek::Gate seekGate_;
     QElapsedTimer issuedSeekClock_;
     bool seekPriming_=false;
+    bool waitingPlaybackStarted_=false;
+    int playbackSeekRetries_=0;
     qint64 nextWaitTraceMs_=0,nextFrameTraceMs_=0;
     qint64 imageCommittedEvents_=0,cachedCommittedFrames_=0;
     WfsVideoPlan::Plan plan_;

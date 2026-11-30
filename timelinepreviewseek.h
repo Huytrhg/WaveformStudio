@@ -48,6 +48,13 @@ inline bool nextFrameNearSeek(std::int64_t targetMs, std::int64_t startUs,
     return start>target && start-target<=allowance;
 }
 
+// A running decoder can pass the requested timestamp before the next
+// transport tick. Keep this recovery bounded and separate from paused seeks.
+inline constexpr int playbackCatchUpMs=250;
+inline constexpr int runningPrimeGraceMs=80;
+inline constexpr int playbackRetryGraceMs=250;
+inline constexpr int maxPlaybackSeekRetries=2;
+
 // One generation per seek. Disconnecting a Qt connection does not necessarily
 // remove already queued calls, so an obsolete callback must not satisfy a
 // newer request. Callers also check the expected player source URL.
@@ -92,6 +99,40 @@ public:
         // frame when no position change was needed. This is explicitly weaker
         // than timestamp verification; never call it frame-accurate seeking.
         return afterIssue_ || unchanged_;
+    }
+    // Only for Timeline Play while waiting for a committed image. First try
+    // the existing strict gate, then allow a fresh, known-PTS image near the
+    // actual player position. Both must remain inside the new segment and
+    // within the bounded forward window. Never reuse this for paused seeks.
+    bool readyForPlayback(std::int64_t playerPositionMs,
+                          std::int64_t sourceEndMs) const
+    {
+        if(sourceEndMs<=targetMs_ || playerPositionMs>=sourceEndMs)return false;
+        const long double endUs=static_cast<long double>(sourceEndMs)*1000.0L;
+        if(startUs_>=0 && static_cast<long double>(startUs_)>=endUs)return false;
+        if(ready(playerPositionMs))return true;
+        if(!active_ || !issued_ || !valid_ || !afterIssue_ || startUs_<0 ||
+           playerPositionMs<targetMs_)return false;
+        const long double offset=static_cast<long double>(playerPositionMs)-targetMs_;
+        const long double ptsOffset=static_cast<long double>(startUs_)-
+                                    static_cast<long double>(targetMs_)*1000.0L;
+        if(offset>playbackCatchUpMs || ptsOffset<0 ||
+           ptsOffset>playbackCatchUpMs*1000.0L)return false;
+        return frameCovers(playerPositionMs,startUs_,endUs_,rate_) ||
+               nextFrameNearSeek(playerPositionMs,startUs_,rate_);
+    }
+    // A missed window needs a new seek generation, not a progressively wider
+    // tolerance. The transport owns the bounded retry count and load timeout.
+    bool playbackWindowMissed(std::int64_t playerPositionMs,
+                              std::int64_t sourceEndMs) const
+    {
+        if(!active_ || !issued_)return false;
+        if(sourceEndMs<=targetMs_ || playerPositionMs>=sourceEndMs ||
+           static_cast<long double>(playerPositionMs)-targetMs_>playbackCatchUpMs)return true;
+        if(!valid_ || !afterIssue_ || startUs_<0)return false;
+        const long double pts=static_cast<long double>(startUs_);
+        return pts>=static_cast<long double>(sourceEndMs)*1000.0L ||
+               pts-static_cast<long double>(targetMs_)*1000.0L>playbackCatchUpMs*1000.0L;
     }
     bool timestampFallback() const {return valid_ && startUs_<0;}
     std::int64_t lastFramePtsUs() const {return startUs_;}

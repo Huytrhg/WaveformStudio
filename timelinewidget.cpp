@@ -1031,8 +1031,8 @@ void TimelineWidget::paintEvent(QPaintEvent *event)
             if(in>0){QPolygon p;p<<box.topLeft()<<QPoint(box.left()+in,box.top())<<box.bottomLeft();painter.drawPolygon(p);}
             if(out>0){QPolygon p;p<<box.topRight()<<QPoint(box.right()-out,box.top())<<box.bottomRight();painter.drawPolygon(p);}
         }
-        painter.fillRect(QRect(box.left(), box.top(), 4, box.height()), clip.color.lighter(160));
-        painter.fillRect(QRect(box.right()-3, box.top(), 4, box.height()), clip.color.lighter(160));
+        // The existing rounded-rect pen draws a uniform 1px outline.
+        // Keep trim hit areas unchanged; do not add thick visual end bars.
         painter.restore();
     };
     for (int r = 0; r < tracks.size(); ++r) {
