@@ -10,7 +10,7 @@ Development branch: feature/b4.3.3-gaussian-glow-filled
 | Phase | Agreed name | Agreed scope | Current status |
 |---|---|---|---|
 | OPT-1 | Core Performance & Profiling | Optimize FFT, clip lookup and Export; add performance statistics. | Accepted as the working baseline for the reported tests; hotfix published. |
-| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: CPU fallback seek validated on 716c46e; user reports Loading fixed on b9c75a1 (2026-11-30). Four functional checks largely OK per user; subjective low FPS/slight stutter remains open for diagnosis. OPT-2.1b remains pending. |
+| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: CPU fallback seek validated on 716c46e; user reports Loading fixed on b9c75a1 (2026-11-30). Four functional checks largely OK per user; Hybrid GPU ~20 HUD paint FPS and slight stutter; CPU fallback also slightly stutters (FPS unavailable). Existing Diagnostics pending. OPT-2.1b remains pending. |
 | OPT-3 | GPU Export Acceleration | Accelerate compositing, reduce CPU/GPU transfers, leverage Intel Quick Sync. | Planned, after OPT-2. |
 | OPT-4 | Long Project Optimization | Manage cache, RAM, Timeline and Audio for long projects. | Planned. |
 | OPT-5 | Stability & Release | Stress testing, error handling, project recovery and release preparation. | Planned. |
@@ -67,7 +67,10 @@ old Phase 6F snapshots must not replace it blindly.
 - OPT-2.1a Loading fix has positive Windows user feedback. User reports the
   four final checklist items largely OK, except apparent low FPS/slight
   stutter. Preserve b9c75a1 runtime; assess native presentation path and
-  playback cadence with existing Diagnostics before closure. No numerical
-  FPS regression has yet been established. OPT-1 acceptance is unchanged.
+  playback cadence with existing Diagnostics before closure. A/B follow-up:
+  Hybrid GPU about 20 HUD paint FPS; CPU fallback FPS obscured, both modes
+  slightly stutter. No pre-patch baseline or unique-frame/display FPS
+  measurement, so a numerical regression is not established. OPT-1
+  acceptance is unchanged.
 - Shared Spectrum timing/smoothing, per-clip state, Peak Hold and remaining
   visual consistency work are not completed by this seek-only patch.

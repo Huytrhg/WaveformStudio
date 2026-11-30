@@ -105,6 +105,14 @@ not require old media uploads unless genuinely needed and unavailable.
   checks with an unresolved subjective FPS/stutter concern. No measured FPS,
   comparison with pre-patch baseline, native path trace, or export timing
   was supplied. Do not infer a verified FPS regression or unconditional acceptance.
+- A/B follow-up: user reports Hybrid GPU Preview FPS approximately 20 with
+  slight stutter; CPU fallback FPS not visible or obscured, also slight stutter.
+  This is HUD paint-rate observation, not a measured unique video/display
+  frame rate, and not a comparison with the pre-patch baseline. Stutter in
+  both modes increases the priority of shared decoder, QVideoFrame conversion,
+  update/paint cadence and Timeline Spectrum/audio work. A GPU-only cause
+  is not established or ruled out. Latest full Renderer Diagnostics not yet
+  received. Keep runtime b9c75a1 and request that existing report, not a rebuild.
 - After Open Project, saved Source Preview may be restored; ordinary Play
   can play the source without moving the Timeline Playhead. Enter Timeline
   Preview before testing timeline transport. This is a separate existing
@@ -151,19 +159,21 @@ test paused responsiveness and resumed native mode.
 1. Fetch current HEAD and read the latest OPT2_1A_GPU_STILL_PRESENTATION.md
    and this file. Confirm whether user has installed the latest candidate.
    Do not overwrite subsequent changes or recreate failed patches.
-2. User confirms Loading fixed and four final checklist items largely OK,
-   except apparent low FPS and slight stutter. Do not request repeated export
-   or Loading regression tests without new evidence. First measure the same
-   10-15s playing interval in Hybrid GPU and CPU fallback with the same
-   project, viewport and effects. Note approximate HUD Preview FPS while
-   playing (paint rate, not unique video frame or display FPS), whether
-   stutter is steady or only follows resume, and copy the existing renderer
-   Diagnostics report for Hybrid GPU after the run, plus a few recent
-   WFS-PREVIEW presentation= lines. No new build or screen recording.
-   Compare native-dxgi still=false versus repeated gpu-current-readback,
-   gpu-async-readback or cpu-render-fallback. Inspect render/readback/Present
-   timing, frame callback/accepted cadence and paint gaps. A blocking readback
-   on every failed native Present is a plausible risk, not a diagnosis.
+2. Loading fixed and functional checklist largely OK. A/B test already
+   performed: Hybrid GPU ~20 HUD paint FPS with slight stutter; CPU fallback
+   FPS obscured/unavailable and slight stutter too. Do not ask for repeated
+   A/B, export or Loading tests unnecessarily. Missing evidence: existing
+   Renderer Diagnostics. Start a fresh app session if possible to avoid
+   accumulated profiling samples, select Hybrid GPU, play the same project
+   for 10-15s, click Diagnostics during Play (snapshot is captured before
+   dialog opens), then Copy all diagnostics. Inspect callback FPS, accepted
+   preview FPS, source PTS rate/intervals, conversion/scale costs, paint gaps
+   and native presentation/Present/readback timing. Recent WFS-PREVIEW
+   presentation= lines can corroborate the path if needed. CPU fallback
+   report only if the first report is insufficient. Shared upstream cadence
+   and 50ms Spectrum sample gate are candidates, not established causes.
+   No new build or screen recording. Preserve fixed Loading and do not
+   change pacing/timestamp thresholds without evidence.
 3. Compare WFS-SEEK committed-preview-image-ready, WFS-PREVIEW blank=false,
    paint loading=false and presentation= lines. Expected GPU paused Bars
    path: gpu-current-readback (still=true); Play: native-dxgi (still=false)

@@ -128,6 +128,29 @@ or repeat export benchmark needed. Use actual diagnostic evidence to decide
 whether a narrow playback-performance change is needed. Do not change
 seek timestamp policy or revert the working Loading fix simply to chase FPS.
 
+## Renderer A/B follow-up
+
+User observed Hybrid GPU Preview FPS approximately 20 and slight stutter;
+CPU fallback Preview FPS was not visible or obscured, with slight stutter
+as well. The A/B comparison has now been done. HUD FPS is paint frequency,
+not necessarily unique decoded or displayed frame cadence. This result
+makes shared preview processing a priority: video frame delivery, PTS
+throttle, QVideoFrame::toImage, image scaling, coalesced update/paint and
+Timeline audio/Spectrum processing. updateUi samples Spectrum at intervals
+of at least 50ms during playback (~20 samples/s maximum), but video frame
+updates are independent; matching numbers do not establish causation.
+Native Present/readback may still contribute in Hybrid GPU. No source code
+change in response to this report alone.
+
+Next collect the existing Renderer Diagnostics report for Hybrid GPU:
+prefer a fresh app session, play for 10-15s, click Diagnostics while
+playing, then Copy all diagnostics (the report is captured before the
+dialog appears). No screen recording, rebuild or repeated export required.
+Compare source frame rate/PTS, callback FPS, accepted preview FPS, measured
+paint rate, conversion/scale timing, paint gaps, native presentation status
+and GPU render/readback/Present timings. A second CPU fallback report or
+presentation trace is needed only if the first report leaves ambiguity.
+
 ## Windows acceptance test
 
 Use existing OPT-2.wfsproject with Hybrid GPU selected. Replace 5 files,
