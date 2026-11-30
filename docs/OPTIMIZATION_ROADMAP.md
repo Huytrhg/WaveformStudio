@@ -10,7 +10,7 @@ Development branch: feature/b4.3.3-gaussian-glow-filled
 | Phase | Agreed name | Agreed scope | Current status |
 |---|---|---|---|
 | OPT-1 | Core Performance & Profiling | Optimize FFT, clip lookup and Export; add performance statistics. | Accepted as the working baseline for the reported tests; hotfix published. |
-| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency shared Bars/Particles shapes and Qt emit hotfix accepted by user 2026-11-30 at a1acc6e; both renderers visible and all six visual checklist items OK. Edge Glow & Bokeh Visual Consistency accepted by user 2026-11-30 at bd6a760 (all six checklist items); Filled & Lines Glow Optimization accepted by user 2026-11-30 at 69c4a3f (all seven checklist items); Timeline overlap handoff and thin clip borders candidate 0ff628e pending Windows validation; remaining other-mode details/keyframe/A/V/end-to-end checks open. NV12 conversion unchanged. |
+| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency shared Bars/Particles shapes and Qt emit hotfix accepted by user 2026-11-30 at a1acc6e; both renderers visible and all six visual checklist items OK. Edge Glow & Bokeh Visual Consistency accepted by user 2026-11-30 at bd6a760 (all six checklist items); Filled & Lines Glow Optimization accepted by user 2026-11-30 at 69c4a3f (all seven checklist items); Timeline overlap handoff and thin clip borders accepted at 0ff628e (7/7, brief boundary Loading remains); smoother handoff and always-on Snap requested; remaining other-mode details/keyframe/A/V/end-to-end checks open. NV12 conversion unchanged. |
 | OPT-3 | GPU Export Acceleration | Accelerate compositing, reduce CPU/GPU transfers, leverage Intel Quick Sync. | Planned, after OPT-2. |
 | OPT-4 | Long Project Optimization | Manage cache, RAM, Timeline and Audio for long projects. | Planned. |
 | OPT-5 | Stability & Release | Stress testing, error handling, project recovery and release preparation. | Planned. |
@@ -206,3 +206,15 @@ timelinepreviewseek.h and timelinewidget.cpp. Do not merge delivery tree.
 Prioritize these two reported issues before remaining OPT-2 work; full OPT-2
 is still open. If Loading persists, request existing WFS-SEEK trace around
 clip transition, not screen recording or repeated unrelated benchmarks.
+
+## Timeline overlap handoff and thin clip borders acceptance (2026-11-30)
+
+User confirms all seven final checklist items on 0ff628ea3a7c865ef4063f949b25094d57429615.
+See OPT2_TIMELINE_OVERLAP_ACCEPTANCE_2026-11-30.md. Persistent Loading/manual-seek issue resolved in reported
+cases, thin borders accepted, but brief Loading at clip boundaries remains
+and affects perceived smoothness. User requests smoother transitions and
+Snap always enabled with button hidden. Acceptance is qualitative, not
+measured latency or gapless/frame-exact claim. Latest accepted runtime
+0ff628e; previous 69c4a3f. Keep strict paused gate and existing recovery,
+trim hit areas, accepted rendering/export paths. Further UX/Snap changes
+are a separate scope pending validation. Full OPT-2 remains open.

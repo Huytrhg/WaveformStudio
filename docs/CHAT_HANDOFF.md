@@ -6,10 +6,10 @@ Authoritative development branch: feature/b4.3.3-gaussian-glow-filled
 Read this document and docs/OPTIMIZATION_ROADMAP.md before continuing. Fetch
 the current branch HEAD and verify the source; this note is not a substitute
 for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37a3520f05f6dde4edbb.
-Latest accepted runtime: 69c4a3f09f1718b5e5daa5bb9c1f4c5081613e45.
-Current candidate runtime (not accepted): 0ff628ea3a7c865ef4063f949b25094d57429615.
-Timeline overlap handoff / thin clip borders; Windows validation pending.
-See OPT2_TIMELINE_OVERLAP_HANDOFF.md before further OPT-2 work.
+Latest accepted runtime: 0ff628ea3a7c865ef4063f949b25094d57429615.
+Timeline overlap handoff / thin clip borders ACCEPTED for seven user items;
+brief boundary Loading remains. See OPT2_TIMELINE_OVERLAP_ACCEPTANCE_2026-11-30.md.
+Earlier accepted runtime: 69c4a3f09f1718b5e5daa5bb9c1f4c5081613e45.
 Filled & Lines Glow Optimization ACCEPTED by user on 2026-11-30 for all seven
 final checklist items. See OPT2_FILLED_LINES_GLOW_ACCEPTANCE_2026-11-30.md
 and OPT2_FILLED_LINES_GLOW.md. Earlier accepted runtime: bd6a76047a235079d04295774db9224122640ec7.
@@ -35,8 +35,8 @@ See OPT2_1A_ACCEPTANCE_2026-11-30.md and OPT2_1A_HUD_RESULTS_2026-11-30.md.
 Preserve a506d35 as the positive basic Bars checkpoint, 2854e77 as the
 accepted Spectrum checkpoint, 6b067bf as the accepted Overlay Timing
 checkpoint, a1acc6e as the accepted shared-shapes checkpoint,
-bd6a760 as the accepted Edge Glow/Bokeh checkpoint, and 69c4a3f as the
-latest accepted runtime/rollback boundary.
+bd6a760 as the accepted Edge Glow/Bokeh checkpoint, 69c4a3f as the
+Filled/Lines Glow checkpoint and 0ff628e as latest accepted rollback.
 Visual Consistency shared Bars/Particles geometry, normalized Timeline
 1080p design units, GPU analytic antialiasing, black letterbox and fitted
 Edge Glow area accepted for the user's checklist. Initial cf11cb3 failed
@@ -316,7 +316,8 @@ no assistant-run Windows/HLSL test. See OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-
    OPT2_FILLED_LINES_GLOW.md and OPT2_FILLED_LINES_GLOW_ACCEPTANCE_2026-11-30.md.
    OPT-1, OPT-2.1a/b, Shared Overlay Timing & Response, shared Spectrum
    shapes, Edge Glow & Bokeh and Filled & Lines Glow Optimization accepted
-   for their reported scenarios. Latest accepted runtime 69c4a3f.
+   and Timeline overlap/thin borders accepted for reported scenarios.
+   Latest accepted runtime 0ff628e; brief boundary Loading remains.
    No new ZIP, rebuild or repeated acceptance checklist needed. Preserve
    root Waveform Lines Doc.md; review if relevant to a future authorized task.
 2. When user authorizes further work, review remaining OPT-2 exit criteria
@@ -352,7 +353,7 @@ no assistant-run Windows/HLSL test. See OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-
    conversion/downscale, Preview Paint/HUD and OPT-1 TCP transport.
    Preserve accepted Filled/Lines exact sliding-window blur, reusable
    thread-local buffers, original geometry/radius and corrected strength
-   composite. Rollback only implicated future changes to 69c4a3f;
+   composite. Rollback only implicated future changes to 0ff628e;
    bd6a760 and a1acc6e are earlier accepted boundaries. No FPS chasing.
 5. Keep docs/tests on GitHub and exact changed/new runtime-only delivery
    archives for code changes. Windows user validation; distinguish
@@ -417,3 +418,15 @@ timelinepreviewseek.h and timelinewidget.cpp. Do not merge delivery tree.
 Prioritize these two reported issues before remaining OPT-2 work; full OPT-2
 is still open. If Loading persists, request existing WFS-SEEK trace around
 clip transition, not screen recording or repeated unrelated benchmarks.
+
+## Timeline overlap handoff and thin clip borders acceptance (2026-11-30)
+
+User confirms all seven final checklist items on 0ff628ea3a7c865ef4063f949b25094d57429615.
+See OPT2_TIMELINE_OVERLAP_ACCEPTANCE_2026-11-30.md. Persistent Loading/manual-seek issue resolved in reported
+cases, thin borders accepted, but brief Loading at clip boundaries remains
+and affects perceived smoothness. User requests smoother transitions and
+Snap always enabled with button hidden. Acceptance is qualitative, not
+measured latency or gapless/frame-exact claim. Latest accepted runtime
+0ff628e; previous 69c4a3f. Keep strict paused gate and existing recovery,
+trim hit areas, accepted rendering/export paths. Further UX/Snap changes
+are a separate scope pending validation. Full OPT-2 remains open.

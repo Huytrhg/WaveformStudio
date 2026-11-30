@@ -254,3 +254,15 @@ timelinepreviewseek.h and timelinewidget.cpp. Do not merge delivery tree.
 Prioritize these two reported issues before remaining OPT-2 work; full OPT-2
 is still open. If Loading persists, request existing WFS-SEEK trace around
 clip transition, not screen recording or repeated unrelated benchmarks.
+
+## Timeline overlap handoff and thin clip borders acceptance (2026-11-30)
+
+User confirms all seven final checklist items on 0ff628ea3a7c865ef4063f949b25094d57429615.
+See OPT2_TIMELINE_OVERLAP_ACCEPTANCE_2026-11-30.md. Persistent Loading/manual-seek issue resolved in reported
+cases, thin borders accepted, but brief Loading at clip boundaries remains
+and affects perceived smoothness. User requests smoother transitions and
+Snap always enabled with button hidden. Acceptance is qualitative, not
+measured latency or gapless/frame-exact claim. Latest accepted runtime
+0ff628e; previous 69c4a3f. Keep strict paused gate and existing recovery,
+trim hit areas, accepted rendering/export paths. Further UX/Snap changes
+are a separate scope pending validation. Full OPT-2 remains open.

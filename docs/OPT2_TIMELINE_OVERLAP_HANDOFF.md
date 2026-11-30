@@ -2,9 +2,10 @@
 
 Date: 2026-11-30 (Asia/Ho_Chi_Minh)
 Base: c5c9782673a4b493661a06cb371db6b5c755dc80
-Latest accepted runtime / rollback: 69c4a3f09f1718b5e5daa5bb9c1f4c5081613e45
-Status: candidate, Windows user validation pending.
-Published runtime: 0ff628ea3a7c865ef4063f949b25094d57429615
+Earlier accepted rollback: 69c4a3f09f1718b5e5daa5bb9c1f4c5081613e45
+Status: ACCEPTED for all seven final user checklist items; brief Loading remains.
+Accepted runtime: 0ff628ea3a7c865ef4063f949b25094d57429615
+See OPT2_TIMELINE_OVERLAP_ACCEPTANCE_2026-11-30.md.
 Delivery-only archive: https://github.com/Huytrhg/WaveformStudio/archive/118a08d6c2cfcf7f50f71ae41a86b76634bf42fe.zip
 GitHub archive generated on request; exact tree/blob identities verified,
 not a locally downloaded binary ZIP.
@@ -81,7 +82,7 @@ audio sync, or Qt paint. Qt SDK unavailable, no assistant-run Windows build
 or actual overlapping media playback. Single-decoder source changes can
 still have brief loading; Windows user validation is needed.
 
-## Windows validation
+## Windows validation (historical candidate checklist)
 
 1. Same overlapping clips as reported, play from before foreground end
    without touching playhead. Verify it continues to lower clip at correct
@@ -99,3 +100,15 @@ still have brief loading; Windows user validation is needed.
    move/trim/resize, including snapping and existing keyframe markers.
    Hit area unchanged. No exporter rebuild benchmarks required solely for
    this patch; existing OPT-2 final criteria remain open.
+
+## Timeline overlap handoff and thin clip borders acceptance (2026-11-30)
+
+User confirms all seven final checklist items on 0ff628ea3a7c865ef4063f949b25094d57429615.
+See OPT2_TIMELINE_OVERLAP_ACCEPTANCE_2026-11-30.md. Persistent Loading/manual-seek issue resolved in reported
+cases, thin borders accepted, but brief Loading at clip boundaries remains
+and affects perceived smoothness. User requests smoother transitions and
+Snap always enabled with button hidden. Acceptance is qualitative, not
+measured latency or gapless/frame-exact claim. Latest accepted runtime
+0ff628e; previous 69c4a3f. Keep strict paused gate and existing recovery,
+trim hit areas, accepted rendering/export paths. Further UX/Snap changes
+are a separate scope pending validation. Full OPT-2 remains open.
