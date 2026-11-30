@@ -10,7 +10,7 @@ Development branch: feature/b4.3.3-gaussian-glow-filled
 | Phase | Agreed name | Agreed scope | Current status |
 |---|---|---|---|
 | OPT-1 | Core Performance & Profiling | Optimize FFT, clip lookup and Export; add performance statistics. | Accepted as the working baseline for the reported tests; hotfix published. |
-| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency shared Bars/Particles shapes and Qt emit hotfix accepted by user 2026-11-30 at a1acc6e; both renderers visible and all six visual checklist items OK. Edge Glow & Bokeh Visual Consistency accepted by user 2026-11-30 at bd6a760 (all six checklist items); Filled & Lines Glow Optimization accepted by user 2026-11-30 at 69c4a3f (all seven checklist items); Timeline overlap handoff and thin clip borders accepted at 0ff628e (7/7, brief boundary Loading remains); smoother handoff and always-on Snap requested; remaining other-mode details/keyframe/A/V/end-to-end checks open. NV12 conversion unchanged. |
+| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency shared Bars/Particles shapes and Qt emit hotfix accepted by user 2026-11-30 at a1acc6e; both renderers visible and all six visual checklist items OK. Edge Glow & Bokeh Visual Consistency accepted by user 2026-11-30 at bd6a760 (all six checklist items); Filled & Lines Glow Optimization accepted by user 2026-11-30 at 69c4a3f (all seven checklist items); Timeline overlap handoff and thin clip borders accepted at 0ff628e (7/7, brief boundary Loading remains); brief boundary hold and always-on Snap candidate 3d4f391 pending Windows validation; remaining other-mode details/keyframe/A/V/end-to-end checks open. NV12 conversion unchanged. |
 | OPT-3 | GPU Export Acceleration | Accelerate compositing, reduce CPU/GPU transfers, leverage Intel Quick Sync. | Planned, after OPT-2. |
 | OPT-4 | Long Project Optimization | Manage cache, RAM, Timeline and Audio for long projects. | Planned. |
 | OPT-5 | Stability & Release | Stress testing, error handling, project recovery and release preparation. | Planned. |
@@ -218,3 +218,25 @@ measured latency or gapless/frame-exact claim. Latest accepted runtime
 0ff628e; previous 69c4a3f. Keep strict paused gate and existing recovery,
 trim hit areas, accepted rendering/export paths. Further UX/Snap changes
 are a separate scope pending validation. Full OPT-2 remains open.
+
+## Brief boundary Loading and always-on Snap candidate (2026-11-30)
+
+After accepting all seven Timeline overlap/thin-border items on 0ff628e,
+user reported transient Loading flashes at automatic clip boundaries and
+requested Snap always on with toolbar button removed. Candidate runtime:
+3d4f391205ed57ee88667bfd57af673f285db6d0. See OPT2_BOUNDARY_HOLD_ALWAYS_SNAP.md.
+One-off outgoing Qt composition snapshot (max 960x540) bridges automatic
+running Media-to-Media Waiting for at most 400ms after capture, with no
+new decoder, GPU readback or per-frame copying. Independent of incoming
+image metadata; strict gate, bounded recovery, timeout, project-time and
+audio handling unchanged. Clear on pause/seek/release/gap/end/error/new
+request; retries cannot extend hold. May briefly freeze, audio may pause,
+Qt/native raster or resize/HUD may differ; not gapless or measured lower
+decoder latency. Long waits remain visible. Snap always on for Move/Trim,
+button removed; Shift bypass and exact numeric edits retained. Prior thin
+borders and accepted rendering/export paths preserved. Standalone policy
+4,064 checks PASS optimized and ASan/UBSan (verified exact blobs); Qt
+snap test updated but not run, Windows validation pending. Accepted rollback
+runtime remains 0ff628e. Delivery-only tree 63ec310edaa6d2732af242175b6958128dc73e5c
+contains exactly eight verified runtime/build files. Never merge delivery
+snapshot. Full OPT-2 remains open; validate this scope first.

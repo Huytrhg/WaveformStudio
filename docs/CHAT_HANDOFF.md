@@ -7,6 +7,9 @@ Read this document and docs/OPTIMIZATION_ROADMAP.md before continuing. Fetch
 the current branch HEAD and verify the source; this note is not a substitute
 for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37a3520f05f6dde4edbb.
 Latest accepted runtime: 0ff628ea3a7c865ef4063f949b25094d57429615.
+Current candidate runtime (not accepted): 3d4f391205ed57ee88667bfd57af673f285db6d0.
+Brief boundary Loading / always-on Snap; see OPT2_BOUNDARY_HOLD_ALWAYS_SNAP.md.
+Windows validation pending before remaining OPT-2 work.
 Timeline overlap handoff / thin clip borders ACCEPTED for seven user items;
 brief boundary Loading remains. See OPT2_TIMELINE_OVERLAP_ACCEPTANCE_2026-11-30.md.
 Earlier accepted runtime: 69c4a3f09f1718b5e5daa5bb9c1f4c5081613e45.
@@ -430,3 +433,25 @@ measured latency or gapless/frame-exact claim. Latest accepted runtime
 0ff628e; previous 69c4a3f. Keep strict paused gate and existing recovery,
 trim hit areas, accepted rendering/export paths. Further UX/Snap changes
 are a separate scope pending validation. Full OPT-2 remains open.
+
+## Brief boundary Loading and always-on Snap candidate (2026-11-30)
+
+After accepting all seven Timeline overlap/thin-border items on 0ff628e,
+user reported transient Loading flashes at automatic clip boundaries and
+requested Snap always on with toolbar button removed. Candidate runtime:
+3d4f391205ed57ee88667bfd57af673f285db6d0. See OPT2_BOUNDARY_HOLD_ALWAYS_SNAP.md.
+One-off outgoing Qt composition snapshot (max 960x540) bridges automatic
+running Media-to-Media Waiting for at most 400ms after capture, with no
+new decoder, GPU readback or per-frame copying. Independent of incoming
+image metadata; strict gate, bounded recovery, timeout, project-time and
+audio handling unchanged. Clear on pause/seek/release/gap/end/error/new
+request; retries cannot extend hold. May briefly freeze, audio may pause,
+Qt/native raster or resize/HUD may differ; not gapless or measured lower
+decoder latency. Long waits remain visible. Snap always on for Move/Trim,
+button removed; Shift bypass and exact numeric edits retained. Prior thin
+borders and accepted rendering/export paths preserved. Standalone policy
+4,064 checks PASS optimized and ASan/UBSan (verified exact blobs); Qt
+snap test updated but not run, Windows validation pending. Accepted rollback
+runtime remains 0ff628e. Delivery-only tree 63ec310edaa6d2732af242175b6958128dc73e5c
+contains exactly eight verified runtime/build files. Never merge delivery
+snapshot. Full OPT-2 remains open; validate this scope first.

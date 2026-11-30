@@ -4,6 +4,10 @@ Date: 2026-11-30 (Asia/Ho_Chi_Minh)
 Base: ed81da23fdceb71ccdb7bacb98d11e2112ee0a65
 Accepted rollback runtime: 0ff628ea3a7c865ef4063f949b25094d57429615
 Status: candidate; Windows validation pending.
+Published runtime: 3d4f391205ed57ee88667bfd57af673f285db6d0
+Delivery-only archive: https://github.com/Huytrhg/WaveformStudio/archive/63ec310edaa6d2732af242175b6958128dc73e5c.zip
+Exact eight-file Git tree/blob identities verified; binary ZIP generated
+by GitHub on request, not downloaded in assistant environment.
 
 User accepted all seven prior overlap/thin-border items but reported a
 brief Loading flash at the boundary, and requested Snap always on with
