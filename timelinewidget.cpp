@@ -581,11 +581,6 @@ void TimelineWidget::clearWaveforms()
     waveforms.clear();update();
 }
 
-void TimelineWidget::setSnappingEnabled(bool enabled)
-{
-    snapEnabled=enabled; snapGuide=-1; update();
-}
-
 bool TimelineWidget::insertMedia(int track, const QString &path, const QString &name,
                                 qint64 length, bool sourceKnown)
 {
@@ -1163,7 +1158,8 @@ void TimelineWidget::updateDrag(const QPointF &position, Qt::KeyboardModifiers m
     if (dragTargetTrack >= 0 && dragTargetTrack < tracks.size())
         dragPreview.color = tracks[dragTargetTrack].color;
     snapGuide=-1;
-    if (delta!=0 && snapEnabled && !(modifiers & Qt::ShiftModifier)) snapDrag();
+    // Snap is always on for mouse edits; Shift temporarily bypasses it.
+    if (delta!=0 && !(modifiers & Qt::ShiftModifier)) snapDrag();
     dragValid = !tracks[selectedTrack].locked &&
                 validPlacement(dragPreview, dragTargetTrack, dragOriginal.id, &dragError) &&
                 linkedPlacement(dragPreview,dragTargetTrack,&dragError);

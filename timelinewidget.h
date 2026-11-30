@@ -72,8 +72,7 @@ public:
     bool setClipAnimation(quint64 id,const WfsAnimation::Settings &animation);
     void setWaveform(const QString &path, const QVector<float> &peaks);
     void clearWaveforms();
-    void setSnappingEnabled(bool enabled);
-    bool snappingEnabled() const { return snapEnabled; }
+    bool snappingEnabled() const { return true; }
     void addClip(const QString &track, const QString &name, qint64 duration);
     void addImportedVideoClip(const QString &sourcePath, const QString &name, qint64 duration);
     bool addMediaClip(const QString &track, const QString &sourcePath,
@@ -196,7 +195,6 @@ private:
     bool dragValid = false;
     QString dragError;
     QHash<QString,QVector<float>> waveforms;
-    bool snapEnabled = false; // Opt-in; exact numeric edits never snap.
     qint64 snapGuide = -1;
     std::vector<WfsAlignment::Guide> alignmentGuides;
     Clip clipboardClip,clipboardPartner;

@@ -33,7 +33,7 @@ private:
     enum class Phase { End, Waiting, Media, Gap };
     bool activate();
     void refreshPlan();
-    void beginAt(qint64 position);
+    void beginAt(qint64 position,bool naturalBoundary=false);
     void beginGap(const QString &reason);
     void tick();
     void updateUi();

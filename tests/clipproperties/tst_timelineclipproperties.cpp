@@ -12,18 +12,20 @@ class TimelineClipPropertiesTests : public QObject
 {
     Q_OBJECT
 private:
-    static void moveMouse(TimelineWidget &timeline, const QPoint &point)
+    static void moveMouse(TimelineWidget &timeline, const QPoint &point,
+                          Qt::KeyboardModifiers modifiers=Qt::NoModifier)
     {
         QMouseEvent move(QEvent::MouseMove, QPointF(point),
                          QPointF(timeline.mapToGlobal(point)), Qt::NoButton,
-                         Qt::LeftButton, Qt::NoModifier);
+                         Qt::LeftButton, modifiers);
         QApplication::sendEvent(&timeline, &move);
     }
-    static void drag(TimelineWidget &timeline, const QPoint &from, const QPoint &to)
+    static void drag(TimelineWidget &timeline, const QPoint &from, const QPoint &to,
+                     Qt::KeyboardModifiers modifiers=Qt::NoModifier)
     {
-        QTest::mousePress(&timeline,Qt::LeftButton,Qt::NoModifier,from);
-        moveMouse(timeline,to);
-        QTest::mouseRelease(&timeline,Qt::LeftButton,Qt::NoModifier,to);
+        QTest::mousePress(&timeline,Qt::LeftButton,modifiers,from);
+        moveMouse(timeline,to,modifiers);
+        QTest::mouseRelease(&timeline,Qt::LeftButton,modifiers,to);
     }
 
 private slots:
@@ -238,19 +240,21 @@ private slots:
         QVERIFY(!w.removeTrack(0));QVERIFY(!w.renameTrack(0,"Renamed"));QVERIFY(!w.moveTrack(0,1));
         QCOMPARE(w.clipCount(0),1);QCOMPARE(w.trackCount(),4);
     }
-    void snappingIsOptionalAndExactPropertiesRemainExact()
+    void snappingDefaultsOnShiftBypassesAndExactPropertiesRemainExact()
     {
         TimelineWidget w;w.show();QApplication::processEvents();
         w.addImportedVideoClip("a.mp4","A",10000);
         QVERIFY(w.setSelectedClipTiming(3000,3000));w.setPlayhead(1000);
-        w.setSnappingEnabled(true);
+        QVERIFY(w.snappingEnabled());
         // Move start from 3s to near 1s (5px away), then snap exactly.
         drag(w,QPoint(300,49),QPoint(209,49));
         QCOMPARE(w.selectedClipProperties().start,1000LL);
+        QVERIFY(w.setSelectedClipTiming(3000,3000));
+        drag(w,QPoint(300,49),QPoint(209,49),Qt::ShiftModifier);
+        QCOMPARE(w.selectedClipProperties().start,1104LL);
+        QVERIFY(w.snappingEnabled());
         QVERIFY(w.setSelectedClipTiming(1037,3000));
         QCOMPARE(w.selectedClipProperties().start,1037LL);
-        w.setSnappingEnabled(false);
-        QVERIFY(!w.snappingEnabled());
     }
     void historyStillHasBoundedSize()
     {

@@ -29,6 +29,7 @@ qt_add_executable(WaveformStudio
     timelinevideoplan.h
     timelineplayback.cpp
     timelineplayback.h
+    timelineboundaryhold.h
     timelinewidget.cpp
     timelinewidget.h
     timelinecliprules.h

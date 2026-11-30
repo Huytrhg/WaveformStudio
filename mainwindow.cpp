@@ -9,6 +9,7 @@
 #include "timelinewidget.h"
 #include "timelineplayback.h"
 #include "timelinepreviewseek.h"
+#include "timelineboundaryhold.h"
 #include "timelineaudio.h"
 #include "timelineexport.h"
 #include <QScopedValueRollback>
@@ -757,8 +758,61 @@ public:
         update();
         qInfo().noquote()<<"WFS-PREVIEW timeline-still="<<still;
     }
-    void setTimelineBlank(bool blank, const QString &reason, bool resetFrame)
+    // Capture a bounded, presentation-only image BEFORE the transport resets
+    // the outgoing clip's effects, animation, image or native surface.
+    // Never insert this image into videoImage or the committed-frame metadata.
+    void holdTimelineBoundaryFrame()
     {
+        clearTimelineBoundaryHold();
+        if(timelineBlank || videoImage.isNull() || width()<2 || height()<2)return;
+        QSize snapshotSize=size();
+        if(snapshotSize.width()>960 || snapshotSize.height()>540)
+            snapshotSize=snapshotSize.scaled(QSize(960,540),Qt::KeepAspectRatio);
+        if(snapshotSize.width()<2 || snapshotSize.height()<2)return;
+        QImage snapshot(snapshotSize,QImage::Format_ARGB32_Premultiplied);
+        if(snapshot.isNull())return;
+        snapshot.fill(Qt::black);
+        QPainter p(&snapshot);
+        if(!p.isActive())return;
+        p.setRenderHint(QPainter::Antialiasing,true);
+        p.scale(qreal(snapshotSize.width())/width(),qreal(snapshotSize.height())/height());
+        const QRectF canvas(rect());
+        // Reuse the CPU composition only once per boundary. Do not read back
+        // the native swap chain or change the normal Preview renderer.
+        paintVideoBackground(p,canvas);
+        if(timelineSpectrumVisible){
+            if(scheduledEffects && timelineSpectrumLayers.size()>1){
+                for(auto it=timelineSpectrumLayers.crbegin();it!=timelineSpectrumLayers.crend();++it)
+                    if(!it->bands.isEmpty())
+                        SpectrumRenderer::paint(p,canvas,it->bands,it->settings,
+                            it->settings.peakHold?it->peaks:QVector<float>{});
+            }else if(!bands.isEmpty()){
+                SpectrumRenderer::paint(p,canvas,bands,currentRenderSettings(),peakLevels);
+            }
+        }
+        p.end();
+        boundaryHoldImage=std::move(snapshot);
+        boundaryHoldClock.restart();
+        qInfo().noquote()<<"WFS-PREVIEW boundary-hold-start";
+        // Context-bound callback: old callbacks cannot clear a newer, young
+        // snapshot. A retry never restarts the clock or extends the hold.
+        QTimer::singleShot(WfsBoundaryHold::maxHoldMs,Qt::PreciseTimer,this,[this]{
+            if(boundaryHoldClock.isValid() &&
+               boundaryHoldClock.elapsed()>=WfsBoundaryHold::maxHoldMs)
+                clearTimelineBoundaryHold();
+        });
+    }
+    void clearTimelineBoundaryHold()
+    {
+        const bool hadImage=!boundaryHoldImage.isNull();
+        boundaryHoldImage=QImage();
+        boundaryHoldClock.invalidate();
+        if(hadImage)update();
+    }
+    void setTimelineBlank(bool blank, const QString &reason, bool resetFrame,
+                          bool preserveBoundaryHold=false)
+    {
+        if(!blank || !preserveBoundaryHold)clearTimelineBoundaryHold();
         if(timelineBlank!=blank){
             gpuBackgroundDirty=true;
             presentationTracePending=true;
@@ -1581,6 +1635,16 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
         p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+        // An outgoing snapshot is never proof of the new clip's frame.
+        // While the actual transport remains Waiting, paint it instead of a
+        // black Loading flash. Fall back to normal Loading after the deadline.
+        if(WfsBoundaryHold::visible(timelineBlank,!boundaryHoldImage.isNull(),
+                boundaryHoldClock.isValid()?boundaryHoldClock.elapsed():-1)){
+            p.setRenderHint(QPainter::SmoothPixmapTransform,true);
+            p.drawImage(rect(),boundaryHoldImage);
+            recordPhase6fTiming(paintTimer.nsecsElapsed(),paintLastMs,paintAverageMs,paintMaxMs,paintSamples);
+            return;
+        }
         const bool loadingPaint=timelineBlank && bands.isEmpty();
         if(loadingPaint!=lastTimelinePaintBlank ||
            (loadingPaint && (!timelinePaintTraceClock.isValid() || timelinePaintTraceClock.elapsed()>=1000))){
@@ -2148,6 +2212,8 @@ private:
     QElapsedTimer timelinePaintTraceClock;
     bool lastTimelinePaintBlank=false;
     QImage videoImage;
+    QImage boundaryHoldImage;
+    QElapsedTimer boundaryHoldClock;
     QImage cachedGpuBackground;
     bool gpuBackgroundDirty = true;
     quint64 gpuBackgroundBuilds = 0;
@@ -3688,12 +3754,10 @@ MainWindow::MainWindow(QWidget *parent)
     QPushButton *undoTimelineButton=new QPushButton("Undo"),*redoTimelineButton=new QPushButton("Redo");
     QPushButton *timelinePreviewButton=new QPushButton("Timeline Preview");timelinePreviewButton->setCheckable(true);
     timelinePreviewButton->setToolTip("Switch between Timeline playback and the original single-source Preview.");
-    QPushButton *snapTimelineButton=new QPushButton("Snap");snapTimelineButton->setCheckable(true);
-    snapTimelineButton->setToolTip("Snap clip edges to the Playhead or other clip edges; hold Shift to bypass.");
     QPushButton *zoomOutButton=new QPushButton("−"),*zoomInButton=new QPushButton("+");
     timelineHeader->addWidget(timelineTitle);timelineHeader->addStretch();
     timelineHeader->addWidget(undoTimelineButton);timelineHeader->addWidget(redoTimelineButton);timelineHeader->addWidget(addTrackButton);
-    timelineHeader->addWidget(timelinePreviewButton);timelineHeader->addWidget(snapTimelineButton);timelineHeader->addWidget(zoomOutButton);timelineHeader->addWidget(zoomInButton);
+    timelineHeader->addWidget(timelinePreviewButton);timelineHeader->addWidget(zoomOutButton);timelineHeader->addWidget(zoomInButton);
     timelineLayout->addLayout(timelineHeader);
     timelineWidget=new TimelineWidget;timelineScrollArea=new QScrollArea;
     timelineScrollArea->setWidget(timelineWidget);timelineScrollArea->setWidgetResizable(false);
@@ -3709,7 +3773,6 @@ MainWindow::MainWindow(QWidget *parent)
         connect(addTrackMenu->addAction(type),&QAction::triggered,this,[this,type](){timelineWidget->addTypedTrack(type);});
     }
     addTrackButton->setMenu(addTrackMenu);
-    connect(snapTimelineButton,&QPushButton::toggled,timelineWidget,&TimelineWidget::setSnappingEnabled);
     connect(timelineWidget,&TimelineWidget::selectedClipChanged,this,[this]{
         if(refreshSelectedEffectProperties)refreshSelectedEffectProperties(false);
     });
@@ -5121,9 +5184,17 @@ void MainWindow::setTimelineStillPresentation(bool still)
 {
     spectrumOverlay->setTimelineStillPresentation(still);
 }
-void MainWindow::setTimelinePreviewBlank(bool blank,const QString &reason,bool resetFrame)
+void MainWindow::holdTimelineBoundaryFrame()
 {
-    spectrumOverlay->setTimelineBlank(blank,reason,resetFrame);
+    spectrumOverlay->holdTimelineBoundaryFrame();
+}
+void MainWindow::clearTimelineBoundaryHold()
+{
+    spectrumOverlay->clearTimelineBoundaryHold();
+}
+void MainWindow::setTimelinePreviewBlank(bool blank,const QString &reason,bool resetFrame,bool preserveBoundaryHold)
+{
+    spectrumOverlay->setTimelineBlank(blank,reason,resetFrame,preserveBoundaryHold);
     qint64 pts=-1,end=-1;double rate=0;
     const bool imageReady=committedTimelineFrameMetadata(pts,end,rate);
     qInfo().noquote()<<"WFS-PREVIEW blank="<<blank<<"resetFrame="<<resetFrame

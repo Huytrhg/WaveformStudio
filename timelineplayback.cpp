@@ -1,4 +1,5 @@
 #include "timelineplayback.h"
+#include "timelineboundaryhold.h"
 #include "mainwindow.h"
 #include "timelinewidget.h"
 #include "timelineaudio.h"
@@ -138,6 +139,7 @@ void TimelinePlayback::refreshPlan()
 void TimelinePlayback::seek(qint64 position)
 {
     if(!activate())return;
+    window_->clearTimelineBoundaryHold();
     window_->setTimelineStillPresentation(true);
     running_=false;window_->player->pause();window_->timelineAudio->suspend();
     if(refreshQueued_){refreshQueued_=false;refreshPlan();}
@@ -181,6 +183,7 @@ void TimelinePlayback::toggle()
 
 void TimelinePlayback::pause()
 {
+    window_->clearTimelineBoundaryHold();
     window_->setTimelineStillPresentation(true);
     running_=false;window_->player->pause();seekPriming_=false;
     if(phase_==Phase::Waiting && waitingPlaybackStarted_ &&
@@ -201,9 +204,14 @@ qint64 TimelinePlayback::sourcePosition() const
     return 0;
 }
 
-void TimelinePlayback::beginAt(qint64 position)
+void TimelinePlayback::beginAt(qint64 position,bool naturalBoundary)
 {
     if(!active_)return;
+    window_->clearTimelineBoundaryHold();
+    const auto *incoming=plan_.at(qBound<qint64>(qint64(0),position,qint64(plan_.end)));
+    if(WfsBoundaryHold::eligible(naturalBoundary,running_,phase_==Phase::Media,
+                                incoming && !incoming->path.empty()))
+        window_->holdTimelineBoundaryFrame();
     window_->setTimelineStillPresentation(true);
     stopSeekFrameWatch();
     window_->timelineAudio->suspend();spectrumClock_.invalidate();
@@ -236,7 +244,7 @@ void TimelinePlayback::beginAt(qint64 position)
     // When already paused at this exact frame Qt may not emit a new frame.
     // Keep that valid image rather than clearing it and waiting indefinitely.
     const bool resetFrame=differentSource || window_->player->position()!=targetSource_;
-    window_->setTimelinePreviewBlank(true,tr("Loading Timeline clip"),resetFrame);
+    window_->setTimelinePreviewBlank(true,tr("Loading Timeline clip"),resetFrame,true);
     startSeekFrameWatch(source,!resetFrame);
     traceSeek(differentSource?"begin-new-source":"begin-same-source");
     if(differentSource){
@@ -270,7 +278,7 @@ void TimelinePlayback::advance()
 {
     // Advance by the scheduled boundary, never by source duration or the
     // wall-clock time spent loading. The next interval may be a higher layer.
-    beginAt(qint64(segment_.end));
+    beginAt(qint64(segment_.end),true);
 }
 
 void TimelinePlayback::tick()
@@ -328,7 +336,7 @@ void TimelinePlayback::tick()
                 seekIssued_=false;waitingPlaybackStarted_=false;
                 // Keep the original target and total waitClock_ deadline.
                 // Clear obsolete image and pacing state for a fresh generation.
-                window_->setTimelinePreviewBlank(true,tr("Loading Timeline clip"),true);
+                window_->setTimelinePreviewBlank(true,tr("Loading Timeline clip"),true,true);
                 startSeekFrameWatch(player->source(),false);
                 return;
             }

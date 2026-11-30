@@ -74,7 +74,10 @@ private:
     QJsonObject editingEffectState;
     bool updatingEffectEditor=false;
     void setTimelineStillPresentation(bool still);
-    void setTimelinePreviewBlank(bool blank, const QString &reason, bool resetFrame = true);
+    void holdTimelineBoundaryFrame();
+    void clearTimelineBoundaryHold();
+    void setTimelinePreviewBlank(bool blank, const QString &reason, bool resetFrame = true,
+                                 bool preserveBoundaryHold = false);
     bool adoptCachedTimelineFrame(qint64 targetMs);
     bool committedTimelineFrameMetadata(qint64 &startUs,qint64 &endUs,double &rate) const;
     void clearTimelineAudio();
