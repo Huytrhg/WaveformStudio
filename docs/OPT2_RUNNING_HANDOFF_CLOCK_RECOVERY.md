@@ -4,6 +4,10 @@ Date: 2026-11-30 (Asia/Ho_Chi_Minh)
 Base: 75a816a0c99cee9c2fd36f8650a995d49ef8edd5
 Latest accepted runtime / rollback: 0ff628ea3a7c865ef4063f949b25094d57429615
 Previous candidate: 3d4f391205ed57ee88667bfd57af673f285db6d0 (transition rejected)
+Published runtime: fc7ebe863180fb0f2db87015a3598084a8870456
+Delivery-only archive: https://github.com/Huytrhg/WaveformStudio/archive/ea89fc9233144bf9eeb0cf886f44888a3c58957e.zip
+Exact three-file Git tree/blob identities verified against prior candidate;
+GitHub-generated ZIP not downloaded locally.
 Status: candidate, Windows validation pending. Snap changes retained; user did
 not separately confirm the Snap checklist in this report.
 

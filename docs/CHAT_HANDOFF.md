@@ -7,9 +7,9 @@ Read this document and docs/OPTIMIZATION_ROADMAP.md before continuing. Fetch
 the current branch HEAD and verify the source; this note is not a substitute
 for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37a3520f05f6dde4edbb.
 Latest accepted runtime: 0ff628ea3a7c865ef4063f949b25094d57429615.
-Current candidate runtime (not accepted): 3d4f391205ed57ee88667bfd57af673f285db6d0.
-Brief boundary Loading / always-on Snap; see OPT2_BOUNDARY_HOLD_ALWAYS_SNAP.md.
-Windows validation pending before remaining OPT-2 work.
+Current candidate runtime (not accepted): fc7ebe863180fb0f2db87015a3598084a8870456.
+Running clip handoff clock recovery; see OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY.md.
+Previous 3d4f391 transition validation failed; Windows retest pending.
 Timeline overlap handoff / thin clip borders ACCEPTED for seven user items;
 brief boundary Loading remains. See OPT2_TIMELINE_OVERLAP_ACCEPTANCE_2026-11-30.md.
 Earlier accepted runtime: 69c4a3f09f1718b5e5daa5bb9c1f4c5081613e45.
@@ -455,3 +455,29 @@ snap test updated but not run, Windows validation pending. Accepted rollback
 runtime remains 0ff628e. Delivery-only tree 63ec310edaa6d2732af242175b6958128dc73e5c
 contains exactly eight verified runtime/build files. Never merge delivery
 snapshot. Full OPT-2 remains open; validate this scope first.
+
+## Running clip handoff clock recovery candidate (2026-11-30)
+
+User rejected the 3d4f391 transition result: first two cold plays stuck
+at the upper/lower clip boundary; after scrubbing, brief Loading remained.
+Trace at Timeline 28467ms, target source 1614ms: running prime with no
+committed image at wait 155ms, two retries, 201 committed images after
+7167ms while Timeline stayed frozen and player reached 7383ms. Manual
+paused seek then committed the correct 1600000us frame at 253ms. See
+OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY.md. New candidate fc7ebe863180fb0f2db87015a3598084a8870456:
+350ms exact-seek grace before running prime; fresh committed known-PTS
+frame lag up to 100ms from frame end, still within prior 250ms forward
+window and half-open segment bounds. Strict paused gate unchanged.
+Measure retry grace from actual prime; after two failed retries, stop
+running and perform original-target paused seek within existing deadline.
+Do not call fallback an automatic transition pass. Same-target scrub can
+interrupt moving wait. No decoder prefetch, GPU readback, or unconditional
+unlock. 400ms hold and always-on Snap retained from previous candidate;
+Snap not separately confirmed in this report. Exact standalone policy
+and test blobs verified: 342,938 checks PASS optimized and ASan/UBSan.
+No assistant-run Qt or Windows build/playback. Latest accepted runtime
+remains 0ff628e. Verify cold transitions twice before scrubbing, then warm
+transition and paused seek; report trace if needed. Delivery-only archive
+ea89fc9233144bf9eeb0cf886f44888a3c58957e contains exactly three runtime files relative to 3d4f391:
+timelineplayback.cpp/.h and timelinepreviewseek.h. Do not merge delivery
+tree. Full OPT-2 remains open; no claim of gapless playback.
