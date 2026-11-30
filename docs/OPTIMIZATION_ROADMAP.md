@@ -10,7 +10,7 @@ Development branch: feature/b4.3.3-gaussian-glow-filled
 | Phase | Agreed name | Agreed scope | Current status |
 |---|---|---|---|
 | OPT-1 | Core Performance & Profiling | Optimize FFT, clip lookup and Export; add performance statistics. | Accepted as the working baseline for the reported tests; hotfix published. |
-| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency first candidate (Dancing Particles priority, shared Bars/Particles geometry/colors and fitted Glow/letterbox) implemented; Windows validation pending. Remaining Bokeh/Glow raster/color/keyframe/A/V checks open. NV12 conversion unchanged. |
+| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency first candidate (Dancing Particles priority, shared Bars/Particles geometry/colors and fitted Glow/letterbox) implemented; cf11cb3 user reports both shared modes invisible, reproduced Qt emit macro collision and patched both callbacks; corrected Windows validation pending. Remaining Bokeh/Glow raster/color/keyframe/A/V checks open. NV12 conversion unchanged. |
 | OPT-3 | GPU Export Acceleration | Accelerate compositing, reduce CPU/GPU transfers, leverage Intel Quick Sync. | Planned, after OPT-2. |
 | OPT-4 | Long Project Optimization | Manage cache, RAM, Timeline and Audio for long projects. | Planned. |
 | OPT-5 | Stability & Release | Stress testing, error handling, project recovery and release preparation. | Planned. |
@@ -105,7 +105,13 @@ old Phase 6F snapshots must not replace it blindly.
   Existing 1080p CPU geometry used as reference; 720p/4K fixed-pixel
   details intentionally scale. 2,596,633 standalone geometry checks
   pass optimized and ASan/UBSan; Qt adapter and Windows D3D11 shader/
-  visual/performance validation pending. Latest accepted runtime 6b067bf.
+  visual/performance validation pending. User reports cf11cb3 Bars
+  and Dancing Particles invisible, others normal. Qt empty emit macro
+  erased callback invocations in both new shared shape headers.
+  Reproduced original failure (FAIL 16, exit 1), renamed callbacks only
+  and reran 2,596,633 geometry checks with Qt-like macro, both optimized
+  and ASan/UBSan PASS. See OPT2_VISUAL_SHAPES_QT_EMIT_FIX.md. Corrected Windows validation
+  pending. Latest accepted runtime 6b067bf.
 - Remaining OPT-2: compare Edge Glow gradient/phase, Bokeh raster,
   other mode pixel details, animated/keyframed properties and A/V/
   export regression. No forced CPU fallback or full-resolution Preview

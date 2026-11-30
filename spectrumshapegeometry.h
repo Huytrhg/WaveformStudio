@@ -48,7 +48,7 @@ inline const std::array<int,MaxColumns> &particleOrder(int count){
 }
 template<class Emit>
 void forEach(const Stage &stage,const Settings &s,const float *bands,int bandCount,
-             const float *peaks,int peakCount,Emit &&emit){
+             const float *peaks,int peakCount,Emit &&appendShape){
     if((s.mode!=0 && s.mode!=4) || !bands || bandCount<=0 || stage.width<2 || stage.height<2)return;
     const int count=std::clamp(s.columns,8,MaxColumns);
     const double unit=s.referenceWidth>0?stage.width/s.referenceWidth:1.0;
@@ -72,7 +72,7 @@ void forEach(const Stage &stage,const Settings &s,const float *bands,int bandCou
     for(int i=0;i<count;++i){
         const double v=levels[i],x=start+(i+0.5)*cell,h=std::max(unit,v*maxH),y=cy-h;
         const auto rect=[&](double left,double top,double w,double ht,double radius,Role role,double alpha=-1.0){
-            emit(Shape{left,top,w,ht,std::clamp(radius,0.0,std::min(w,ht)*0.5),i,role,v,alpha});
+            appendShape(Shape{left,top,w,ht,std::clamp(radius,0.0,std::min(w,ht)*0.5),i,role,v,alpha});
         };
         if(s.mode==4){
             const double dot=minDot*sizeScale*(1.0+0.85*v),r=stemWidth*0.5;

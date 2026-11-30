@@ -1,4 +1,13 @@
+// Qt defines emit as an empty macro. Exercise the production include context.
+#ifndef emit
+#define emit
+#define WFS_TEST_DEFINED_EMIT
+#endif
 #include "spectrumshapegeometry.h"
+#ifdef WFS_TEST_DEFINED_EMIT
+#undef WFS_TEST_DEFINED_EMIT
+#undef emit
+#endif
 #include <cstdlib>
 #include <iostream>
 #include <vector>

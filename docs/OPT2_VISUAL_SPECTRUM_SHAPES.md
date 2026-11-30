@@ -4,7 +4,9 @@ Date: 2026-11-30
 Development branch: feature/b4.3.3-gaussian-glow-filled
 Base: 6205d1c6658eab6bb7d3332c7eff943e5d0f608c
 Accepted rollback runtime: 6b067bfaa75b0dc977781bfbc95cfaf63c485e5b
-Status: first scoped visual candidate; Windows validation pending.
+Status: initial candidate cf11cb3 failed user visibility check (Bars and
+Dancing Particles invisible). Corrected candidate has two-header Qt emit
+macro hotfix; Windows verification pending. See OPT2_VISUAL_SHAPES_QT_EMIT_FIX.md.
 
 ## User request and source findings
 
@@ -140,3 +142,13 @@ delivery-only snapshot.
    keyframe and A/V/export regression/Cancel checks. Scope further
    patches to evidence. Bokeh and Edge Glow gradient shader changes
    deliberately deferred to avoid simultaneous unvalidated GPU rewrites.
+
+## Visibility regression follow-up
+
+The user reported both shared modes invisible, other modes normal, on
+cf11cb3. The callback identifier emit collides with Qt's empty emit macro
+at both geometry and Qt adapter layers, removing their callback invocation.
+The old standalone tests omitted this macro and missed the defect.
+See OPT2_VISUAL_SHAPES_QT_EMIT_FIX.md for reproduction and corrected tests. The initial seven-file
+overlay must be followed by the two-header hotfix. Recheck visibility before
+the previous checklist; no shader or timing change in hotfix.

@@ -24,7 +24,12 @@ candidate based on 6205d1c6658eab6bb7d3332c7eff943e5d0f608c prioritizes
 Dancing Particles at user request. See OPT2_VISUAL_SPECTRUM_SHAPES.md.
 Shared Bars/Particles shapes, normalized Timeline 1080p design units,
 GPU analytic antialiasing, black letterbox and fitted Edge Glow area
-implemented; Windows validation pending. No full OPT-2 acceptance yet.
+implemented. User reports neither Dancing Particles nor Vertical Bars visible
+on cf11cb3 (other modes normal). The exact shared shape header reproduced
+zero emitted shapes with Qt's empty emit macro. Hotfix renames callback in
+both spectrumshapegeometry.h and spectrumrenderer.h to appendShape; full
+geometry suite passes with macro defined. See OPT2_VISUAL_SHAPES_QT_EMIT_FIX.md.
+Windows verification of corrected candidate pending. No full OPT-2 acceptance.
 
 ## User agreement and delivery workflow
 
@@ -254,7 +259,9 @@ OPT2_SHARED_OVERLAY_ACCEPTANCE_2026-11-30.md for scope, decisions and known limi
    OPT2_PREVIEW_EXPORT_CONSISTENCY.md, OPT2_SHARED_OVERLAY_ACCEPTANCE_2026-11-30.md
    and OPT2_VISUAL_SPECTRUM_SHAPES.md. OPT-1, OPT-2.1a/b and Shared Overlay Timing & Response
    remain accepted. Stable rollback runtime 6b067bf. Visual Consistency
-   candidate not yet accepted.
+   candidate not yet accepted. cf11cb3 failed initial Windows display check:
+   both shared modes invisible. Apply the two-header Qt macro hotfix first
+   (see OPT2_VISUAL_SHAPES_QT_EMIT_FIX.md).
 2. User explicitly reports legacy Dancing Particles GPU Preview was a
    simplified rendering and hard to adjust against Export. Wants realistic
    Preview with low resource overhead, plus Visual Consistency work.
@@ -269,7 +276,12 @@ OPT2_SHARED_OVERLAY_ACCEPTANCE_2026-11-30.md for scope, decisions and known limi
    Spectrum path in Hybrid. Shader compilation and actual GPU cost
    unverified. Also Timeline black letterbox, fitted Edge Glow area for
    GPU and CPU failure route. No Edge Glow gradient/angle rewrite.
-3. Seven-file exact runtime overlay; rebuild Release (new header in CMake).
+3. For user already on cf11cb3, install two-header hotfix overlay and
+   Clean/Rebuild Release; no other runtime edits. If starting from 6b067bf,
+   install original seven-file overlay then the hotfix. First verify
+   Dancing Particles and Vertical Bars visible in Hybrid and CPU fallback,
+   and the other three modes still visible. Only after visibility is
+   restored continue the previous Visual Consistency checklist.
    Test single Dancing Particles Timeline clip at same start/position
    with 64 then 128 columns, small/large Particle Size, Thickness, Height,
    solid/gradient, opacity, Glow on/off. Compare Hybrid, CPU fallback and
@@ -280,9 +292,14 @@ OPT2_SHARED_OVERLAY_ACCEPTANCE_2026-11-30.md for scope, decisions and known limi
    letterbox/Edge Glow and animation keyframe. User should report visual
    alignment and responsiveness, not necessarily exactly 30 FPS.
    No screen recording or repeat all encoder benchmarks.
-4. Executed exact geometry header and test Git blobs: 2,596,633
-   assertion checks pass optimized C++17 and ASan/UBSan. Added Qt color/
-   geometry adapter test; not executed (Qt/Windows SDK unavailable).
+4. Original standalone geometry tests missed Qt macro context. Reproduced
+   regression using exact cf11cb3 header and test with -Demit= (FAIL 16,
+   exit 1, first expected nonzero shape count). Corrected exact header
+   ef7bc704800755f53121ffefa0ae6ab14c23fbf9 and test
+   f3631802a37061a910e3a808387a7fda3a2bda04 exercise empty emit macro:
+   2,596,633 assertions PASS optimized C++17 and ASan/UBSan.
+   Both runtime callbacks renamed, nothing else. Existing Qt color/
+   geometry adapter test not run (Qt/Windows SDK unavailable).
    HLSL compilation/driver/performance not verified. Static scope checks
    video conversion, native setup, Present/readback and Timeline state
    unchanged. If regression roll back seven runtime files to 6b067bf

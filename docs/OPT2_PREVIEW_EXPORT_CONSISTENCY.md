@@ -148,3 +148,13 @@ native presentation and accepted timing/state. This is a first scoped visual
 patch, not complete visual parity or OPT-2 acceptance. Windows shader,
 visual, playback and QSV comparison pending. Edge Glow gradient/phase,
 Bokeh GPU raster, other fixed pixel details and A/V checks remain open.
+
+## Visual Consistency visibility hotfix (2026-11-30)
+
+User reports Bars/Dancing Particles invisible after cf11cb3 while other
+modes normal. Reproduced shared geometry callback removal by Qt's empty
+emit macro and renamed callback in both new shape headers. Geometry
+regression suite with macro now passes both optimized and ASan/UBSan.
+See OPT2_VISUAL_SHAPES_QT_EMIT_FIX.md. Corrected Windows visibility check pending, followed by
+existing Visual Consistency checklist. No new shader or timing changes;
+6b067bf remains accepted rollback boundary.

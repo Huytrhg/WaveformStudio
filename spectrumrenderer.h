@@ -91,7 +91,7 @@ public:
     // the D3D11 Preview batch. Opacity is applied by the consumer exactly once.
     template<class Emit>
     static void forEachShape(const QRectF &stage,const QVector<float> &bands,
-                             const SpectrumRenderSettings &s,const QVector<float> &peaks,Emit &&emit)
+                             const SpectrumRenderSettings &s,const QVector<float> &peaks,Emit &&appendShape)
     {
         WfsSpectrumShapes::Settings settings;
         settings.mode=s.mode;settings.positionX=s.positionX;settings.positionY=s.positionY;
@@ -115,7 +115,7 @@ public:
                 }
                 QColor color=band;
                 if(shape.alphaOverride>=0.0)color.setAlphaF(shape.alphaOverride);
-                emit(QRectF(shape.x,shape.y,shape.width,shape.height),color,qreal(shape.radius),shape.role);
+                appendShape(QRectF(shape.x,shape.y,shape.width,shape.height),color,qreal(shape.radius),shape.role);
             });
     }
 
