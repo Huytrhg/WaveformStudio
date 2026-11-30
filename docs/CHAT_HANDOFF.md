@@ -1,11 +1,12 @@
 # WaveformStudio - conversation handoff and continuation checkpoint
 
-Last updated: 2026-11-29 (Asia/Ho_Chi_Minh)
+Last updated: 2026-11-30 (Asia/Ho_Chi_Minh)
 Repository: Huytrhg/WaveformStudio
 Authoritative development branch: feature/b4.3.3-gaussian-glow-filled
 Read this document and docs/OPTIMIZATION_ROADMAP.md before continuing. Fetch
 the current branch HEAD and verify the source; this note is not a substitute
-for the latest commit. The current update is based on 716c46ee0cd4026d8dab214774ceb0fc829b7b84.
+for the latest commit. Runtime checkpoint under validation: b9c75a14595197f7838e37a3520f05f6dde4edbb.
+The following documentation-only update records the user's Windows result.
 
 ## User agreement and delivery workflow
 
@@ -43,7 +44,8 @@ for the latest commit. The current update is based on 716c46ee0cd4026d8dab214774
    veryfast 44.62s, Intel QSV 44.12s (previous QSV 63.45s).
    See docs/OPT1_ACCEPTANCE_2026-11-29.md.
 2. OPT-2 Preview / Export Consistency: active. OPT-2.1a paused Timeline seek
-   and correct frame presentation remains unaccepted. OPT-2.1b Spectrum
+   and correct frame presentation: user reports Loading fixed on b9c75a1;
+   final playback/export regression checks remain pending. OPT-2.1b Spectrum
    sampling/smoothing consistency is next, not started. Remaining effects,
    color, animation and audio consistency still pending.
 3. OPT-3 GPU Export Acceleration: planned.
@@ -88,6 +90,12 @@ not require old media uploads unless genuinely needed and unavailable.
   Hybrid GPU remained faulty. Focus on presentation (native HWND, DXGI
   Present, cached GPU readback), NOT new timestamp thresholds. Do not infer
   a GPU driver fault from the A/B result alone.
+- b9c75a1 (2026-11-30 user feedback): after the GPU still-frame presentation
+  update, the user explicitly reported "Đã khắc phục được lỗi Loading...".
+  Record persistent Loading as fixed in the user's tested scenario. This is
+  user-reported runtime evidence, not an assistant-run Windows test. The
+  individual native-resume, correct-scene, renderer-switch, Source Preview
+  and QSV regression checks have not yet been separately confirmed.
 - After Open Project, saved Source Preview may be restored; ordinary Play
   can play the source without moving the Timeline Playhead. Enter Timeline
   Preview before testing timeline transport. This is a separate existing
@@ -117,7 +125,9 @@ presentation. Native failure uses a fresh GPU readback or existing CPU
 fallback if rendering fails. No changes to export, Audio mixing, project
 format or timestamp gate policy.
 
-Current status: **candidate not accepted, awaiting Windows results**.
+Current status: **Loading symptom fixed per user feedback on b9c75a1;
+final OPT-2.1a regression checks pending.** No further seek/renderer changes
+are warranted without new evidence.
 Standalone exact current Gate header and test Git blobs verified and built
 on Linux: 2056 checks pass with warnings-as-errors and with ASan/UBSan.
 This only covers unchanged timestamp Gate logic; Qt/D3D11 integration has
@@ -130,12 +140,14 @@ test paused responsiveness and resumed native mode.
 1. Fetch current HEAD and read the latest OPT2_1A_GPU_STILL_PRESENTATION.md
    and this file. Confirm whether user has installed the latest candidate.
    Do not overwrite subsequent changes or recreate failed patches.
-2. Ask only for unresolved Windows evidence: in Hybrid GPU, open original
-   project, enable Timeline Preview at 0 without Play, then Play ~15s,
-   Pause, seek 0/8/15/0 without Play. Test repeated seek, resume, and
-   switching renderer if needed. Transient Loading that clears by itself
-   is acceptable; indefinite Loading, wrong/stale frame or lost Playhead
-   motion is not.
+2. User has already confirmed the Loading symptom is fixed. Do not ask
+   them to repeat that test unnecessarily. For closure, confirm correct
+   scenes on paused seek, smooth Play/Pause/Resume and Playhead motion,
+   switching renderer/return to Source Preview, and one Intel QSV export.
+   Ask for a short result rather than a screen recording. If needed, check
+   native-dxgi during playback and gpu-current-readback during paused Bars.
+   Transient Loading that clears itself is acceptable; indefinite Loading,
+   wrong/stale frame or lost Playhead motion is not.
 3. Compare WFS-SEEK committed-preview-image-ready, WFS-PREVIEW blank=false,
    paint loading=false and presentation= lines. Expected GPU paused Bars
    path: gpu-current-readback (still=true); Play: native-dxgi (still=false)

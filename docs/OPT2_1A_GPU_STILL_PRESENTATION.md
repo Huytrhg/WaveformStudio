@@ -2,7 +2,9 @@
 
 Base: 716c46ee0cd4026d8dab214774ceb0fc829b7b84
 Branch: feature/b4.3.3-gaussian-glow-filled
-Status: candidate awaiting Windows acceptance, NOT a completed fix.
+Runtime checkpoint: b9c75a14595197f7838e37a3520f05f6dde4edbb
+Status (2026-11-30): persistent Loading fixed per user's Windows feedback;
+final OPT-2.1a regression checks remain pending.
 
 ## Evidence and hypothesis
 
@@ -90,7 +92,17 @@ from 716c46e without reverting any OPT-1 work.
   2056 checks PASS. They cover unchanged seek metadata logic, NOT this
   native renderer implementation.
 - No Windows SDK, D3D11 execution, Qt6 application build or QSV test
-  available here. GPU runtime behavior/performance is unverified.
+  available here. GPU runtime behavior/performance was not verified by the assistant.
+
+## Windows user feedback — 2026-11-30
+
+The user reported: "Đã khắc phục được lỗi Loading..." (Loading issue fixed)
+after receiving b9c75a1. Accept this as positive validation of the reported
+Loading symptom on the user's machine. Do not infer measured GPU performance,
+confirmed native-dxgi resume, or successful export from this short report.
+No code changes are necessary solely for this result. Confirm the remaining
+regression items below before closing OPT-2.1a; no repeated Loading test
+or screen recording is required unless the issue returns.
 
 ## Windows acceptance test
 

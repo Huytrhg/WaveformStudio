@@ -10,7 +10,7 @@ Development branch: feature/b4.3.3-gaussian-glow-filled
 | Phase | Agreed name | Agreed scope | Current status |
 |---|---|---|---|
 | OPT-1 | Core Performance & Profiling | Optimize FFT, clip lookup and Export; add performance statistics. | Accepted as the working baseline for the reported tests; hotfix published. |
-| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a CPU fallback seek validated by user on 716c46e; Hybrid GPU still-frame presentation candidate awaiting Windows validation. OPT-2.1b Spectrum timing/state remains pending. |
+| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: CPU fallback seek validated on 716c46e; user reports Loading fixed on b9c75a1 (2026-11-30). Final playback and QSV regression checks pending; OPT-2.1b remains pending. |
 | OPT-3 | GPU Export Acceleration | Accelerate compositing, reduce CPU/GPU transfers, leverage Intel Quick Sync. | Planned, after OPT-2. |
 | OPT-4 | Long Project Optimization | Manage cache, RAM, Timeline and Audio for long projects. | Planned. |
 | OPT-5 | Stability & Release | Stress testing, error handling, project recovery and release preparation. | Planned. |
@@ -59,11 +59,13 @@ old Phase 6F snapshots must not replace it blindly.
 - OPT-2.1a has progressed through seek diagnostics and actual SpectrumDisplay
   image-commit readiness at 716c46e. The user confirmed CPU fallback works
   without persistent Loading, while Hybrid GPU still had the symptom.
-- Current candidate addresses native DXGI visibility and current-frame GPU
-  readback for paused Timeline preview. See OPT2_1A_GPU_STILL_PRESENTATION.md.
+- Runtime checkpoint b9c75a1 addresses native DXGI visibility and current-frame
+  GPU readback for paused Timeline preview. The user reported on 2026-11-30
+  that Loading was fixed. See OPT2_1A_GPU_STILL_PRESENTATION.md.
 - Start any continuation in a new conversation with CHAT_HANDOFF.md. Keep it
   up to date with commits, Windows evidence, and next steps.
-- OPT-2.1a remains unaccepted pending Hybrid GPU runtime verification. OPT-1
-  acceptance remains unchanged.
+- OPT-2.1a Loading fix has positive Windows user feedback; final Play/Pause,
+  correct-frame, renderer/Source Preview and one QSV regression check remain
+  pending before closure. OPT-1 acceptance remains unchanged.
 - Shared Spectrum timing/smoothing, per-clip state, Peak Hold and remaining
   visual consistency work are not completed by this seek-only patch.
