@@ -3,10 +3,12 @@
 Date: 2026-11-30
 Development branch: feature/b4.3.3-gaussian-glow-filled
 Base: 6205d1c6658eab6bb7d3332c7eff943e5d0f608c
-Accepted rollback runtime: 6b067bfaa75b0dc977781bfbc95cfaf63c485e5b
-Status: initial candidate cf11cb3 failed user visibility check (Bars and
-Dancing Particles invisible). Corrected candidate has two-header Qt emit
-macro hotfix; Windows verification pending. See OPT2_VISUAL_SHAPES_QT_EMIT_FIX.md.
+Earlier accepted rollback runtime: 6b067bfaa75b0dc977781bfbc95cfaf63c485e5b
+Accepted runtime: a1acc6e2a54e878e8a327c93f9f388037e71cfaa
+Status: ACCEPTED by user on 2026-11-30 for the shared-shapes checklist.
+Initial cf11cb3 failed visibility; corrected Qt emit macro hotfix restored
+both modes in both renderers. See OPT2_VISUAL_SHAPES_QT_EMIT_FIX.md and
+OPT2_VISUAL_SHAPES_ACCEPTANCE_2026-11-30.md.
 
 ## User request and source findings
 
@@ -152,3 +154,14 @@ The old standalone tests omitted this macro and missed the defect.
 See OPT2_VISUAL_SHAPES_QT_EMIT_FIX.md for reproduction and corrected tests. The initial seven-file
 overlay must be followed by the two-header hotfix. Recheck visibility before
 the previous checklist; no shader or timing change in hotfix.
+
+## Final user acceptance (2026-11-30)
+
+After hotfix a1acc6e, the user confirms Dancing Particles and Vertical
+Bars visible in Hybrid GPU and CPU fallback, and the prior six-item
+Visual Consistency checklist all OK. See OPT2_VISUAL_SHAPES_ACCEPTANCE_2026-11-30.md.
+The installation and validation instructions above are historical; do not
+require repeat checks solely for this checkpoint. Keep a1acc6e as accepted
+runtime, retain 6b067bf as earlier rollback boundary. No new measured FPS,
+GPU counters, pixel comparison or assistant-run Qt/HLSL tests. Remaining
+Visual Consistency and full OPT-2 exit criteria still open.

@@ -6,7 +6,12 @@ Authoritative development branch: feature/b4.3.3-gaussian-glow-filled
 Read this document and docs/OPTIMIZATION_ROADMAP.md before continuing. Fetch
 the current branch HEAD and verify the source; this note is not a substitute
 for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37a3520f05f6dde4edbb.
-Latest accepted runtime: 6b067bfaa75b0dc977781bfbc95cfaf63c485e5b.
+Latest accepted runtime: a1acc6e2a54e878e8a327c93f9f388037e71cfaa.
+Visual Consistency shared Bars/Dancing Particles shapes and Qt emit
+visibility hotfix ACCEPTED on 2026-11-30. User confirms both modes visible
+in Hybrid GPU and CPU fallback, and all six prior Visual Consistency
+checklist items OK. See OPT2_VISUAL_SHAPES_ACCEPTANCE_2026-11-30.md.
+Earlier accepted overlay runtime: 6b067bfaa75b0dc977781bfbc95cfaf63c485e5b.
 Shared Overlay Timing & Response ACCEPTED by user on 2026-11-30
 after confirming all six checklist items. See OPT2_SHARED_OVERLAY_ACCEPTANCE_2026-11-30.md
 and OPT2_SHARED_OVERLAY_TIMING.md.
@@ -18,18 +23,16 @@ Its historical Windows Diagnostics: Hybrid GPU 27.8 rolling paint FPS,
 8.376ms average paint, 2359/2391 GPU frames native, zero GPU errors.
 See OPT2_1A_ACCEPTANCE_2026-11-30.md and OPT2_1A_HUD_RESULTS_2026-11-30.md.
 Preserve a506d35 as the positive basic Bars checkpoint, 2854e77 as the
-earlier accepted Spectrum checkpoint, and 6b067bf as the latest accepted
-runtime/rollback boundary for further OPT-2 work. Current Visual Consistency
-candidate based on 6205d1c6658eab6bb7d3332c7eff943e5d0f608c prioritizes
-Dancing Particles at user request. See OPT2_VISUAL_SPECTRUM_SHAPES.md.
-Shared Bars/Particles shapes, normalized Timeline 1080p design units,
-GPU analytic antialiasing, black letterbox and fitted Edge Glow area
-implemented. User reports neither Dancing Particles nor Vertical Bars visible
-on cf11cb3 (other modes normal). The exact shared shape header reproduced
-zero emitted shapes with Qt's empty emit macro. Hotfix renames callback in
-both spectrumshapegeometry.h and spectrumrenderer.h to appendShape; full
-geometry suite passes with macro defined. See OPT2_VISUAL_SHAPES_QT_EMIT_FIX.md.
-Windows verification of corrected candidate pending. No full OPT-2 acceptance.
+accepted Spectrum checkpoint, 6b067bf as the accepted Overlay Timing
+checkpoint, and a1acc6e as the latest accepted runtime/rollback boundary.
+Visual Consistency shared Bars/Particles geometry, normalized Timeline
+1080p design units, GPU analytic antialiasing, black letterbox and fitted
+Edge Glow area accepted for the user's checklist. Initial cf11cb3 failed
+visibility because Qt's empty emit macro removed shape callbacks; two-header
+hotfix a1acc6e restores them. See OPT2_VISUAL_SPECTRUM_SHAPES.md and
+OPT2_VISUAL_SHAPES_QT_EMIT_FIX.md. Full OPT-2 remains open: Edge Glow
+gradient/phase, Bokeh raster/async lag, other mode pixel details and
+end-to-end keyframe/A/V/export/Cancel exit criteria. This update is docs-only.
 
 ## User agreement and delivery workflow
 
@@ -253,68 +256,60 @@ exhaustive validation. Historical standalone test_overlay_state.cpp:
 Qt parity tests added but not run by assistant. See
 OPT2_SHARED_OVERLAY_ACCEPTANCE_2026-11-30.md for scope, decisions and known limits.
 
+## Visual Consistency shared shapes accepted checkpoint
+
+User: "Dancing Particles và Vertical Bars đã hiển thị trở lại trong Hybrid GPU và CPU fallback. Và mình cũng đã tự kiểm tra checklist Visual Consistency trước đó. Mọi thứ ok rồi nhé"
+
+User confirms visibility in both renderers after the two-header hotfix,
+and all six prior Visual Consistency checklist items: particle geometry
+and controls; gradient/opacity/glow; 64/128 columns and smoothness;
+Dancing Particles comparison with QSV 1080p30; Bars/Peak Hold/Edge Glow;
+Pause/seek/Resume without Loading. Aggregate qualitative report, not
+separate FPS, GPU diagnostics, pixel difference, shader execution or
+export-time measurements. See OPT2_VISUAL_SHAPES_ACCEPTANCE_2026-11-30.md for scope.
+Exact pure C++ corrected geometry and test blobs passed 2,596,633 checks
+optimized and ASan/UBSan with Qt-like empty emit macro. Qt integration
+tests and HLSL/Windows runs not performed by assistant. Preserve the
+regression test and avoid Qt keyword macro collisions in future code.
+
 ## Next chat: what to do
 
 1. Fetch current HEAD; read CHAT_HANDOFF.md, OPTIMIZATION_ROADMAP.md,
-   OPT2_PREVIEW_EXPORT_CONSISTENCY.md, OPT2_SHARED_OVERLAY_ACCEPTANCE_2026-11-30.md
-   and OPT2_VISUAL_SPECTRUM_SHAPES.md. OPT-1, OPT-2.1a/b and Shared Overlay Timing & Response
-   remain accepted. Stable rollback runtime 6b067bf. Visual Consistency
-   candidate not yet accepted. cf11cb3 failed initial Windows display check:
-   both shared modes invisible. Apply the two-header Qt macro hotfix first
-   (see OPT2_VISUAL_SHAPES_QT_EMIT_FIX.md).
-2. User explicitly reports legacy Dancing Particles GPU Preview was a
-   simplified rendering and hard to adjust against Export. Wants realistic
-   Preview with low resource overhead, plus Visual Consistency work.
-   Current candidate: shared pure C++ scene for Bars/Dancing Particles,
-   common Qt band color/alpha, round caps/halos/capsule stems, normalized
-   Timeline design units based on 1920 wide (same 1080p reference; 720p
-   and 4K fixed-pixel features now scale proportionally), GPU SDF coverage
-   and existing one-batch/native presentation. Source legacy pixel-unit
-   convention retained; its GPU shapes now share CPU geometry at same size.
-   Preserve stable pseudo-random placement; cache permutation per thread.
-   No new render targets, staging ring, resolution, or full-frame CPU
-   Spectrum path in Hybrid. Shader compilation and actual GPU cost
-   unverified. Also Timeline black letterbox, fitted Edge Glow area for
-   GPU and CPU failure route. No Edge Glow gradient/angle rewrite.
-3. For user already on cf11cb3, install two-header hotfix overlay and
-   Clean/Rebuild Release; no other runtime edits. If starting from 6b067bf,
-   install original seven-file overlay then the hotfix. First verify
-   Dancing Particles and Vertical Bars visible in Hybrid and CPU fallback,
-   and the other three modes still visible. Only after visibility is
-   restored continue the previous Visual Consistency checklist.
-   Test single Dancing Particles Timeline clip at same start/position
-   with 64 then 128 columns, small/large Particle Size, Thickness, Height,
-   solid/gradient, opacity, Glow on/off. Compare Hybrid, CPU fallback and
-   one fresh 1080p30 QSV export, with paired stills only if necessary.
-   Verify normal Play, paused seek, native path, no Loading and FPS/paint
-   overhead (one short Diagnostics snapshot if needed). Compare Bars
-   rounded core/halo, band colors and Peak Hold. Check non-16:9 source
-   letterbox/Edge Glow and animation keyframe. User should report visual
-   alignment and responsiveness, not necessarily exactly 30 FPS.
-   No screen recording or repeat all encoder benchmarks.
-4. Original standalone geometry tests missed Qt macro context. Reproduced
-   regression using exact cf11cb3 header and test with -Demit= (FAIL 16,
-   exit 1, first expected nonzero shape count). Corrected exact header
-   ef7bc704800755f53121ffefa0ae6ab14c23fbf9 and test
-   f3631802a37061a910e3a808387a7fda3a2bda04 exercise empty emit macro:
-   2,596,633 assertions PASS optimized C++17 and ASan/UBSan.
-   Both runtime callbacks renamed, nothing else. Existing Qt color/
-   geometry adapter test not run (Qt/Windows SDK unavailable).
-   HLSL compilation/driver/performance not verified. Static scope checks
-   video conversion, native setup, Present/readback and Timeline state
-   unchanged. If regression roll back seven runtime files to 6b067bf
-   and remove new header. Do not revert earlier accepted changes.
-5. Remaining Visual Consistency: Edge Glow shader still samples four
-   resampled stops and uses its own angle vs CPU cached texture, Bokeh
-   circle GPU uses simplified radial shader and async readback vs Qt
-   sprite, non-Bars/Particles modes use same Qt renderer but fixed pixel
-   details may not scale identically, and keyframe/A/V/end-to-end
-   export/Cancel checks. Address only source-backed gaps and user
-   observations in narrow steps after current result. Do not claim
-   pixel equality or full OPT-2 acceptance; OPT-3 remains pending.
-6. Preserve accepted Spectrum/overlay state and Sensitivity, Peak Hold,
+   OPT2_PREVIEW_EXPORT_CONSISTENCY.md, OPT2_SHARED_OVERLAY_ACCEPTANCE_2026-11-30.md,
+   OPT2_VISUAL_SPECTRUM_SHAPES.md, OPT2_VISUAL_SHAPES_QT_EMIT_FIX.md and
+   OPT2_VISUAL_SHAPES_ACCEPTANCE_2026-11-30.md. OPT-1, OPT-2.1a/b, Shared Overlay Timing & Response
+   and first Visual Consistency shared-shapes checkpoint accepted for
+   reported scenarios. Latest accepted runtime a1acc6e; no new build,
+   ZIP or repeated six-item checklist needed for this docs-only update.
+2. When authorized, audit remaining Visual Consistency on exact HEAD.
+   Prioritize Edge Glow's gradient and phase: GPU four resampled stops
+   and angle versus CPU cached texture. Distinguish Edge Glow overlay
+   from per-band Spectrum halo. Next consider Bokeh GPU simplified radial
+   shader and async lag versus Qt sprite, other Qt Spectrum modes' fixed
+   pixel details, keyframe/A/V alignment and end-to-end exit criteria
+   including CPU medium/veryfast, QSV, Cancel, bounded transport,
+   validation and safe saving. Reuse prior evidence where applicable;
+   target checks to remaining gaps, no unnecessary repeated benchmarks.
+   Make narrow patches only where evidence warrants; do not assume all
+   visual differences are defects or promise pixel-identical output.
+   Full OPT-2 not yet accepted; OPT-3 remains pending.
+3. Preserve accepted shared Bars/Particles geometry/colors, normalized
+   Timeline 1920 design width, round caps/halos/capsule stems, analytic
+   GPU antialiasing and one-batch/native presentation. User's explicit
+   priority is realistic Dancing Particles with low resource overhead.
+   Do not revert to the old simplified rectangles or force CPU fallback.
+   Source retains legacy pixel units. Preserve stable permutation,
+   black letterbox, fitted Glow region. No new resolution/readback
+   needed by this accepted patch. Corrected callbacks appendShape, never
+   use Qt's emit/signals/slots keywords as identifiers; keep macro-context
+   regression test. If new work regresses, rollback only its scope to
+   a1acc6e; earlier 6b067bf is the pre-visual rollback boundary.
+4. Preserve accepted Spectrum/overlay state and Sensitivity, Peak Hold,
    shared FFT, clip clocks, NV12 conversion/downscale, committed-image
    Gate, native playback and fresh still readback, Paint/HUD and OPT-1
-   TCP transport. No new project properties. Tests/docs on GitHub only;
-   exact runtime overlay. User does Windows testing. Some old attachments
-   expired; request only necessary files. Update handoff and roadmap.
+   TCP transport. Keep user's no-recording workflow and avoid FPS chasing.
+5. Tests/docs on GitHub only; verify exact changed/new runtime-only
+   delivery archive after source edits. Windows user validation; separate
+   actual measurements from standalone assertions/unrun integration
+   tests. Some old attachments expired; request only needed files.
+   Update handoff and roadmap after meaningful results.

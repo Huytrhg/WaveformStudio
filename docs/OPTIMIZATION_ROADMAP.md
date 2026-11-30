@@ -10,7 +10,7 @@ Development branch: feature/b4.3.3-gaussian-glow-filled
 | Phase | Agreed name | Agreed scope | Current status |
 |---|---|---|---|
 | OPT-1 | Core Performance & Profiling | Optimize FFT, clip lookup and Export; add performance statistics. | Accepted as the working baseline for the reported tests; hotfix published. |
-| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency first candidate (Dancing Particles priority, shared Bars/Particles geometry/colors and fitted Glow/letterbox) implemented; cf11cb3 user reports both shared modes invisible, reproduced Qt emit macro collision and patched both callbacks; corrected Windows validation pending. Remaining Bokeh/Glow raster/color/keyframe/A/V checks open. NV12 conversion unchanged. |
+| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency shared Bars/Particles shapes and Qt emit hotfix accepted by user 2026-11-30 at a1acc6e; both renderers visible and all six visual checklist items OK. Remaining Bokeh/Glow raster/color/keyframe/A/V checks open. NV12 conversion unchanged. |
 | OPT-3 | GPU Export Acceleration | Accelerate compositing, reduce CPU/GPU transfers, leverage Intel Quick Sync. | Planned, after OPT-2. |
 | OPT-4 | Long Project Optimization | Manage cache, RAM, Timeline and Audio for long projects. | Planned. |
 | OPT-5 | Stability & Release | Stress testing, error handling, project recovery and release preparation. | Planned. |
@@ -97,21 +97,25 @@ old Phase 6F snapshots must not replace it blindly.
   export-time or pixel-difference measurements. Preserve 6b067bf
   as latest accepted runtime rollback boundary; 2854e77 remains the
   earlier accepted Spectrum checkpoint. This update is docs-only.
-- Visual Consistency first candidate: see OPT2_VISUAL_SPECTRUM_SHAPES.md. User asks for
+- Visual Consistency shared Spectrum shapes ACCEPTED by user on
+  2026-11-30 at a1acc6e2a54e878e8a327c93f9f388037e71cfaa. See
+  OPT2_VISUAL_SHAPES_ACCEPTANCE_2026-11-30.md and OPT2_VISUAL_SPECTRUM_SHAPES.md. User asks for
   realistic Dancing Particles Preview without excessive resource cost.
   Shared Bars/Particles shape and color generation with 1080p reference
   Timeline units, one analytic GPU quad per round shape, normalized
   size/Glow/peak geometry, black letterbox and fitted Edge Glow clip.
   Existing 1080p CPU geometry used as reference; 720p/4K fixed-pixel
   details intentionally scale. 2,596,633 standalone geometry checks
-  pass optimized and ASan/UBSan; Qt adapter and Windows D3D11 shader/
-  visual/performance validation pending. User reports cf11cb3 Bars
-  and Dancing Particles invisible, others normal. Qt empty emit macro
-  erased callback invocations in both new shared shape headers.
-  Reproduced original failure (FAIL 16, exit 1), renamed callbacks only
-  and reran 2,596,633 geometry checks with Qt-like macro, both optimized
-  and ASan/UBSan PASS. See OPT2_VISUAL_SHAPES_QT_EMIT_FIX.md. Corrected Windows validation
-  pending. Latest accepted runtime 6b067bf.
+  pass optimized and ASan/UBSan; Qt adapter and HLSL tests not run by
+  assistant. Initial cf11cb3 Bars/Dancing Particles invisible because
+  Qt empty emit macro erased shape callbacks. Reproduced FAIL 16,
+  renamed callbacks only, reran 2,596,633 geometry checks with Qt-like
+  macro optimized and ASan/UBSan PASS. See OPT2_VISUAL_SHAPES_QT_EMIT_FIX.md.
+  User confirms both modes restored in Hybrid GPU and CPU fallback,
+  and all six Visual Consistency checklist items OK, including QSV
+  comparison and smooth seek/Loading behavior. No new numeric FPS,
+  native-path counters or pixel-difference measurements. Latest accepted
+  runtime a1acc6e; retain 6b067bf as earlier checkpoint. Docs-only update.
 - Remaining OPT-2: compare Edge Glow gradient/phase, Bokeh raster,
   other mode pixel details, animated/keyframed properties and A/V/
   export regression. No forced CPU fallback or full-resolution Preview

@@ -2,8 +2,10 @@
 
 Date: 2026-11-30
 Base: cf11cb3d9da1bb2dc75ac42c1340e8b1f03da428
-Accepted rollback runtime: 6b067bfaa75b0dc977781bfbc95cfaf63c485e5b
-Status: reproduced source defect and scoped hotfix; Windows validation pending.
+Earlier accepted rollback runtime: 6b067bfaa75b0dc977781bfbc95cfaf63c485e5b
+Accepted hotfix: a1acc6e2a54e878e8a327c93f9f388037e71cfaa
+Status: user confirms visibility restored in both renderers and all six
+prior Visual Consistency checklist items OK, 2026-11-30.
 
 ## User report
 
@@ -69,3 +71,13 @@ No new acceptance yet. If rollback needed, restore original visual
 candidate's seven-file runtime scope from 6b067bf, removing new header.
 Tests and docs stay GitHub; delivery hotfix ZIP contains only the two
 changed runtime headers. Never merge delivery-only snapshot.
+
+## Final Windows result
+
+User: "Dancing Particles và Vertical Bars đã hiển thị trở lại trong Hybrid GPU và CPU fallback. Và mình cũng đã tự kiểm tra checklist Visual Consistency trước đó. Mọi thứ ok rồi nhé"
+
+Hotfix accepted, together with shared shape visual checkpoint. See
+OPT2_VISUAL_SHAPES_ACCEPTANCE_2026-11-30.md. No repeated build/ZIP/checklist required for acceptance.
+Historical validation instructions above are superseded by this result.
+The assistant has not run Windows, Qt integration or HLSL tests; no new
+benchmark data provided. Retain corrected macro-context regression test.

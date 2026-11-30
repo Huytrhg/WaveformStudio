@@ -158,3 +158,15 @@ regression suite with macro now passes both optimized and ASan/UBSan.
 See OPT2_VISUAL_SHAPES_QT_EMIT_FIX.md. Corrected Windows visibility check pending, followed by
 existing Visual Consistency checklist. No new shader or timing changes;
 6b067bf remains accepted rollback boundary.
+
+## Visual Consistency shared-shapes acceptance (2026-11-30)
+
+User confirms visibility restored in Hybrid GPU and CPU fallback on
+a1acc6e2a54e878e8a327c93f9f388037e71cfaa, and all six prior Visual
+Consistency checklist items OK. See OPT2_VISUAL_SHAPES_ACCEPTANCE_2026-11-30.md. This accepts the
+shared Bars/Dancing Particles geometry/colors, corrected visibility and
+reported visual/playback/QSV scenarios, not full OPT-2. Preserve accepted
+runtime a1acc6e. Remaining Edge Glow gradient/phase, Bokeh GPU raster/lag,
+other pixel-size details and keyframe/A/V/end-to-end exit criteria require
+scoped review when authorized. No new performance or pixel comparison
+measurements. No new runtime changes in acceptance update.
