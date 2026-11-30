@@ -3,7 +3,7 @@
 Runtime: dc0d8b00ca25cd06aaa8a6a5e5ddeed74faab35d
 Previous runtime: 2584cc13a3f755a89718da323a982545233d61d5
 User-supplied Hybrid GPU Diagnostics after HUD optimization.
-Status: favorable diagnostics; explicit visual/smoothness acceptance pending.
+Status: accepted by user on 2026-11-30; see OPT2_1A_ACCEPTANCE_2026-11-30.md.
 
 ## Comparison (user snapshots)
 
@@ -53,18 +53,16 @@ count 2401 have different reset scope. Coalesced updates 1140/3477
 must not be directly compared with a short single-mode playback run as
 a unique-frame drop rate. Source PTS suggests 30fps, but rolling paint
 27.8 does not establish sustained unique video presentation at that rate.
-No new user statement on perceived smoothness or correct paused frame
-after this patch; the earlier Loading fix and largely successful
-four-item functional checklist remain valid historical evidence.
+At the time of the Diagnostics snapshot, visual acceptance was still
+pending. The subsequent user explicitly confirmed smoother playback,
+no remaining Loading and agreed to close OPT-2.1a. See the acceptance
+record for the scope of that confirmation.
 
-## Next step
+## Acceptance and next step
 
-Do not make further performance changes solely to chase 30 paint FPS.
-Preserve dc0d8b0 runtime and user's explicit instruction not to retry
-NV12 conversion/downscale experiments. Ask only whether playback is now
-satisfactorily smooth and the paused seek/Loading fix remains effective.
-If user confirms, document OPT-2.1a acceptance and continue OPT-2.1b:
-shared Spectrum Preview/Export timing, sampling, smoothing, per-clip
-state and related consistency work. Do not alter accepted renderer,
-decoder or export transport incidentally. No new ZIP/build or repeat
-export/recording is needed for this documentation-only update.
+The user has accepted OPT-2.1a on 2026-11-30. Preserve dc0d8b0 runtime
+and current NV12 conversion/downscale. No further FPS patch or repeat
+benchmark requested. See OPT2_1A_ACCEPTANCE_2026-11-30.md. Begin
+OPT-2.1b with a source audit of Spectrum Preview/Export timing,
+sampling, smoothing and state; retain accepted renderer and export
+transport. No runtime source changes in the acceptance update.

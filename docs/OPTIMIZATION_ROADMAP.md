@@ -10,7 +10,7 @@ Development branch: feature/b4.3.3-gaussian-glow-filled
 | Phase | Agreed name | Agreed scope | Current status |
 |---|---|---|---|
 | OPT-1 | Core Performance & Profiling | Optimize FFT, clip lookup and Export; add performance statistics. | Accepted as the working baseline for the reported tests; hotfix published. |
-| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: CPU fallback seek validated on 716c46e; user reports Loading fixed on b9c75a1 (2026-11-30). Four functional checks largely OK per user; Hybrid GPU ~20 HUD paint FPS and slight stutter; CPU fallback also slightly stutters (FPS unavailable). Diagnostics received: 18.9 rolling paint FPS, 30fps PTS, conversion/paint bottlenecks; paint optimization tested: Hybrid GPU 23.5 FPS, CPU fallback 30.2 FPS; native ACTIVE, no GPU errors. NV12 changes excluded at user request; lightweight HUD tested: Hybrid GPU 27.8 rolling paint FPS, 8.376ms mean paint, zero GPU errors; final visual/smoothness acceptance pending. OPT-2.1b remains pending. |
+| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b Spectrum timing/smoothing next, not started. NV12 conversion unchanged. |
 | OPT-3 | GPU Export Acceleration | Accelerate compositing, reduce CPU/GPU transfers, leverage Intel Quick Sync. | Planned, after OPT-2. |
 | OPT-4 | Long Project Optimization | Manage cache, RAM, Timeline and Audio for long projects. | Planned. |
 | OPT-5 | Stability & Release | Stress testing, error handling, project recovery and release preparation. | Planned. |
@@ -56,36 +56,25 @@ old Phase 6F snapshots must not replace it blindly.
 
 ## OPT-2 implementation checkpoint
 
-- OPT-2.1a has progressed through seek diagnostics and actual SpectrumDisplay
-  image-commit readiness at 716c46e. The user confirmed CPU fallback works
-  without persistent Loading, while Hybrid GPU still had the symptom.
-- Runtime checkpoint b9c75a1 addresses native DXGI visibility and current-frame
-  GPU readback for paused Timeline preview. The user reported on 2026-11-30
-  that Loading was fixed. See OPT2_1A_GPU_STILL_PRESENTATION.md.
-- Start any continuation in a new conversation with CHAT_HANDOFF.md. Keep it
-  up to date with commits, Windows evidence, and next steps.
-- OPT-2.1a Loading fix has positive Windows user feedback. User reports the
-  four final checklist items largely OK, except apparent low FPS/slight
-  stutter. Preserve b9c75a1 runtime; assess native presentation path and
-  playback cadence with existing Diagnostics before closure. A/B follow-up:
-  Hybrid GPU about 20 HUD paint FPS; CPU fallback FPS obscured, both modes
-  slightly stutter. No pre-patch baseline or unique-frame/display FPS
-  measurement, so a numerical regression is not established. OPT-1
-  acceptance is unchanged.
-- See OPT2_1A_PREVIEW_CADENCE_REVIEW_2026-11-30.md for the measured baseline.
-  OPT2_1A_PREVIEW_PAINT_OPTIMIZATION.md documents the implemented candidate
-  (mainwindow.cpp only), static checks and Windows test. Preserve b9c75a1
-  as the Loading-fix rollback boundary. User Diagnostics on 2584cc1 confirms
-  improved reported paint rate and intended GPU/CPU routes. See
-  OPT2_1A_PREVIEW_PAINT_RESULTS_2026-11-30.md. Do not repeat NV12 conversion
-  experiments (explicit user rejection after worse prior results). User-approved
-  follow-up implemented: lightweight HUD summary in both paint paths;
-  full Diagnostics retained unchanged. See OPT2_1A_HUD_SUMMARY.md.
-  Windows user report on dc0d8b0: 27.8 rolling paint FPS (vs 23.5 and
-  18.9), mean paint 8.376ms, 2359/2391 native GPU frames, errors 0.
-  See OPT2_1A_HUD_RESULTS_2026-11-30.md. Snapshots differ in duration and
-  include idle gaps; no controlled sustained FPS or causal gain claim.
-  Recommend closure after brief user confirmation of visual smoothness
-  and paused seek, without further FPS modifications.
-- Shared Spectrum timing/smoothing, per-clip state, Peak Hold and remaining
-  visual consistency work are not completed by this seek-only patch.
+- OPT-2.1a ACCEPTED by user on 2026-11-30. Stable runtime:
+  dc0d8b00ca25cd06aaa8a6a5e5ddeed74faab35d. See
+  OPT2_1A_ACCEPTANCE_2026-11-30.md. User confirms smoother Preview and
+  no persistent Loading. Earlier four-item functional checks largely OK.
+- Milestones: 716c46e committed-image gate, b9c75a1 GPU still-frame
+  presentation Loading fix, 2584cc1 Preview Paint optimization, dc0d8b0
+  lightweight HUD. User snapshots: Hybrid rolling paint FPS 18.9,
+  23.5, 27.8; mean paint 12.262, 9.537, 8.376ms. CPU fallback 30.2 FPS
+  at 2584cc1; final GPU report 2359/2391 native frames, zero errors.
+  These are observational paint metrics, not controlled sustained
+  display FPS. OPT-1 acceptance is unchanged.
+- Preserve the accepted runtime, especially native GPU presentation,
+  paused current-frame readback, image-commit seek gate, paint/HUD
+  optimization and the OPT-1 TCP export hotfix. User rejected NV12
+  conversion experiments. No additional FPS work needed for acceptance.
+- Next: OPT-2.1b Spectrum Preview/Export Consistency, beginning with
+  source audit of timing, FFT sampling, smoothing, per-clip state,
+  seek/reset and Peak Hold. No implementation yet. Shared Spectrum
+  timing/state and remaining effects/color/animation/audio consistency
+  work have not been completed by OPT-2.1a.
+- Read CHAT_HANDOFF.md when continuing in a new chat; update it with
+  current commits, Windows evidence and next steps.

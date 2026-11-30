@@ -5,8 +5,8 @@ Development branch: feature/b4.3.3-gaussian-glow-filled
 Base: 7a31e28ecb9ecb3c6132cc57cc065a4346320af0
 Previous tested runtime: 2584cc13a3f755a89718da323a982545233d61d5
 Runtime tested: dc0d8b00ca25cd06aaa8a6a5e5ddeed74faab35d
-Status: Windows user Diagnostics received, favorable performance and
-complete report; final visual/smoothness acceptance pending.
+Status: Windows user Diagnostics received and OPT-2.1a accepted by user
+on 2026-11-30. See OPT2_1A_ACCEPTANCE_2026-11-30.md.
 
 ## Motivation and constraint
 
@@ -90,5 +90,7 @@ Loading fix, and OPT-1 CPU/QSV export fixes.
 User reported 27.8 rolling paint FPS, 8.376ms mean paint, 2359/2391 native
 GPU frames, zero GPU errors and full Diagnostics. See
 OPT2_1A_HUD_RESULTS_2026-11-30.md for exact metrics and caveats. Preserve
-runtime dc0d8b0. No additional source changes or repeat benchmark planned;
-request only final visual/smoothness confirmation before OPT-2.1a closure.
+runtime dc0d8b0. Subsequent user confirmation: smoother Preview,
+Loading no longer present, OPT-2.1a accepted. No additional source
+changes, repeat benchmark or user validation needed to close this phase.
+See OPT2_1A_ACCEPTANCE_2026-11-30.md.

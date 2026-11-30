@@ -11,8 +11,10 @@ Latest tested runtime: dc0d8b00ca25cd06aaa8a6a5e5ddeed74faab35d
 2584cc1). User Windows Diagnostics received: Hybrid GPU 27.8 rolling paint
 FPS, 8.376ms average paint, 2359/2391 GPU frames native, zero GPU errors.
 See OPT2_1A_HUD_SUMMARY.md and OPT2_1A_HUD_RESULTS_2026-11-30.md.
-This update records results only; no runtime changes. Final visual and
-smoothness acceptance still pending.
+The user has explicitly accepted OPT-2.1a on 2026-11-30: smoother
+Preview and no remaining Loading symptom. Accepted runtime dc0d8b0.
+See OPT2_1A_ACCEPTANCE_2026-11-30.md. This acceptance update changes
+documentation only. OPT-2.1b is next, not yet implemented.
 
 ## User agreement and delivery workflow
 
@@ -49,13 +51,12 @@ smoothness acceptance still pending.
    User tested 855 frames at 1920x1080, 30fps: libx264 medium 44.61s,
    veryfast 44.62s, Intel QSV 44.12s (previous QSV 63.45s).
    See docs/OPT1_ACCEPTANCE_2026-11-29.md.
-2. OPT-2 Preview / Export Consistency: active. OPT-2.1a paused Timeline seek
-   and correct frame presentation: user reports Loading fixed on b9c75a1;
-   user subsequently reports all four final checks largely OK, but lower apparent
-   FPS and slight visual stutter. Functional progress confirmed; playback
-   performance investigation remains open. OPT-2.1b Spectrum
-   sampling/smoothing consistency is next, not started. Remaining effects,
-   color, animation and audio consistency still pending.
+2. OPT-2 Preview / Export Consistency: active. OPT-2.1a paused Timeline seek,
+   correct frame presentation and associated Preview smoothness: ACCEPTED
+   by user on 2026-11-30 at dc0d8b0. Keep this runtime as the stable
+   rollback boundary. OPT-2.1b Spectrum sampling/smoothing consistency
+   is next, not started. Remaining effects, color, animation and audio
+   consistency still pending.
 3. OPT-3 GPU Export Acceleration: planned.
 4. OPT-4 Long Project Optimization: planned.
 5. OPT-5 Stability & Release: planned.
@@ -150,12 +151,17 @@ not require old media uploads unless genuinely needed and unavailable.
   continuous playback FPS or compare all counters as one interval.
   This is a favorable observational result, not a controlled benchmark
   or explicit confirmation of visual smoothness/no Loading regression.
+- Final explicit user acceptance (2026-11-30): "Mình đã thấy mượt mà
+  hơn rồi, lỗi Loading không còn. Chúng ta có thể nghiệm thu OPT-2.1a".
+  This resolves the pending visual/smoothness acceptance. See
+  OPT2_1A_ACCEPTANCE_2026-11-30.md. Freeze dc0d8b0 runtime; no further
+  FPS work or repeated tests requested for closure.
 - After Open Project, saved Source Preview may be restored; ordinary Play
   can play the source without moving the Timeline Playhead. Enter Timeline
   Preview before testing timeline transport. This is a separate existing
   behavior, not established as an OPT-2.1a regression.
 
-## Current candidate: GPU still-frame presentation
+## Accepted implementation: GPU still-frame presentation and Preview optimizations
 
 See docs/OPT2_1A_GPU_STILL_PRESENTATION.md for the exact implementation,
 validation, test sequence and rollback boundary. The update is based on the
@@ -179,24 +185,16 @@ presentation. Native failure uses a fresh GPU readback or existing CPU
 fallback if rendering fails. No changes to export, Audio mixing, project
 format or timestamp gate policy.
 
-Current status: **Loading fixed, functional checklist largely OK on
-b9c75a1; low FPS/slight stutter remains open.** The next candidate removes
-redundant background computation and skips unused GPU Spectrum preparation
-in explicit CPU fallback. See OPT2_1A_PREVIEW_PAINT_OPTIMIZATION.md for exact
-scope, delivery, limits and validation. The user's diagnostics snapshot now
-has its missing sixth format placeholder restored, and FPS appears first in
-the HUD. Keep timestamp gate, native presentation and export untouched.
-Windows Diagnostics confirms the intended paint routes and improved
-reported FPS. On 2584cc1 CPU fallback reached 30.2 rolling paint FPS
-(no numerical prior CPU baseline). On dc0d8b0 Hybrid GPU reached 27.8
-rolling paint FPS and 8.376ms mean paint, with complete Diagnostics and
-zero GPU errors. Both HUD paths now use scalar runtimeSummary instead of
-full report formatting and 14 percentile calculations. Preserve this
-tested runtime, the Loading fix, and current NV12 conversion/downscale.
-Recommend stopping FPS work here if the user's visual experience is
-satisfactory. No new source patch planned; final acceptance requires a
-brief confirmation of smoothness and correct paused seek/no persistent
-Loading, not another benchmark.
+Current status: **OPT-2.1a ACCEPTED by user on 2026-11-30.**
+Accepted runtime dc0d8b0 retains the b9c75a1 Loading fix, 2584cc1
+Preview Paint optimization and lightweight HUD. User reports smoother
+playback and no remaining Loading. Observational Hybrid paint rate
+18.9 -> 23.5 -> 27.8 FPS, mean paint 12.262 -> 9.537 -> 8.376ms.
+CPU fallback 30.2 paint FPS at 2584cc1. Latest GPU report zero errors,
+2359 native presents of 2391 GPU frames. See the acceptance and results
+documents for scope and metric caveats. Do not reopen FPS work without
+new evidence; preserve the accepted runtime and user NV12 constraint.
+OPT-2.1b is next, not started.
 Standalone exact current Gate header and test Git blobs verified and built
 on Linux: 2056 checks pass with warnings-as-errors and with ASan/UBSan.
 This only covers unchanged timestamp Gate logic; Qt/D3D11 integration has
@@ -206,45 +204,29 @@ test paused responsiveness and resumed native mode.
 
 ## Next chat: what to do
 
-1. Fetch current HEAD and read the latest OPT2_1A_GPU_STILL_PRESENTATION.md
-   and this file. Confirm whether user has installed the latest candidate.
-   Do not overwrite subsequent changes or recreate failed patches.
-2. HUD candidate dc0d8b0 tested; full Hybrid GPU Diagnostics received.
-   Read OPT2_1A_HUD_RESULTS_2026-11-30.md. Do not ask the user to reinstall,
-   rerun Diagnostics, record video or repeat export. Only ask whether
-   playback now feels satisfactorily smooth and paused seek/Loading
-   remain correct. If confirmed, record explicit acceptance in GitHub,
-   freeze dc0d8b0 runtime and begin OPT-2.1b Spectrum Preview/Export
-   consistency. Keep NV12 conversion/downscale unchanged at the user's
-   explicit request. If a new actual issue is reported, scope any
-   investigation to that evidence. No automatic FPS chasing.
-3. Compare WFS-SEEK committed-preview-image-ready, WFS-PREVIEW blank=false,
-   paint loading=false and presentation= lines. Expected GPU paused Bars
-   path: gpu-current-readback (still=true); Play: native-dxgi (still=false)
-   when native works. qt-video-only / qt-special-spectrum / qt-spectrum
-   are valid for modes without the native Bars/Particles path. If
-   cpu-render-fallback or gpu-async-readback occurs, examine detail and
-   Diagnostics before treating performance as accepted.
-4. If the latest candidate still fails, inspect exact logs and renderer
-   diagnostics; do not return to timestamp guessing. In particular, if
-   gpu-current-readback and blank=false are logged yet Loading remains
-   visible, investigate Qt backing-store/exposed regions and native HWND
-   ownership/visibility. If native-dxgi cannot resume, investigate
-   configureNativePresentation/Present HRESULT, child size/visibility,
-   resize/minimize and fallback path. Avoid broad changes to stable
-   continuous playback. If the HUD candidate regresses, restore only
-   gpurenderer.cpp, gpurenderer.h and mainwindow.cpp from 2584cc1.
-   If the earlier paint optimization specifically regresses, restore only
-   mainwindow.cpp from b9c75a1 / base 27003d5, preserving the accepted
-   Loading fix and OPT-1 export hotfix. Do not roll back to 716c46e.
-5. The user has broadly completed the four-item functional checklist.
-   Resolve or explicitly agree on the remaining playback smoothness concern
-   before closing OPT-2.1a. If a performance patch is necessary, preserve
-   fixed Loading and retest affected paths only; do not re-run all benchmarks.
-   Record user acceptance on GitHub and update roadmap and this file.
-   Only then begin OPT-2.1b: shared Spectrum timing/smoothing. Compare
-   Preview sampling (50ms gate, 16ms animation timer) against per-frame
-   Export smoothing and animation, preserving validated visuals and timing.
-6. Update this handoff after each meaningful result/commit, with exact
-   current checkpoint, blockers and the next test. Past tests are
-   historical, not automatically evidence for the new implementation.
+1. Fetch current HEAD; read this file, OPTIMIZATION_ROADMAP.md and
+   OPT2_1A_ACCEPTANCE_2026-11-30.md. OPT-2.1a is accepted. Do not ask
+   for repeated Loading/FPS/Diagnostics/QSV tests to close it. No
+   additional runtime changes in the acceptance commit.
+2. Start OPT-2.1b with a read-only audit of Preview and Export Spectrum
+   timing/sampling/smoothing and state. Reopen the exact current source.
+   Review Timeline's 50ms spectrum sampling and 16ms motion updates
+   versus per-export-frame smoothing; compare reset/seek, per-clip
+   state, Peak Hold, FFT source, sample timestamps and renderer settings.
+   Use the OPT-2 baseline review as the initial Bars test case. Numeric
+   band response and rendering/color differences must be distinguished.
+3. Preserve dc0d8b0 as the accepted runtime rollback boundary. Do not
+   modify NV12 conversion/downscale, frame ownership/pacing, native
+   D3D11 presentation, seek image handoff, HUD or OPT-1 TCP transport
+   incidentally. No FPS chasing or previous failed conversion experiment
+   without new evidence and explicit approval.
+4. If old media/project attachments are needed and unavailable, request
+   only the required file again. Do not ask for a recording while the app
+   runs. Keep source changes narrowly scoped and tests meaningful. Update
+   roadmap and handoff on each meaningful result; deliver an exact
+   runtime-only overlay after source changes. Windows visual/runtime
+   validation remains the user's role.
+5. If a specific Preview regression returns, investigate actual evidence
+   (WFS-SEEK/WFS-PREVIEW, renderer state, timings) against the accepted
+   checkpoint. Avoid reopening earlier failed timestamp patches. Preserve
+   the Loading fix and OPT-1; roll back only the implicated new change.
