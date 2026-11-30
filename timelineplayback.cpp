@@ -139,6 +139,7 @@ void TimelinePlayback::refreshPlan()
 void TimelinePlayback::seek(qint64 position)
 {
     if(!activate())return;
+    const bool interruptMovingWait=running_ && phase_==Phase::Waiting && waitingPlaybackStarted_;
     window_->clearTimelineBoundaryHold();
     window_->setTimelineStillPresentation(true);
     running_=false;window_->player->pause();window_->timelineAudio->suspend();
@@ -149,7 +150,8 @@ void TimelinePlayback::seek(qint64 position)
     const qint64 target=qBound<qint64>(qint64(0),position,qint64(plan_.end));
     // Repeated mouse positions must not restart the decoder or reblank the
     // preview every time the Timeline emits the same seek position.
-    if(target==position_ && (phase_==Phase::Waiting || phase_==Phase::Media)){
+    if(!interruptMovingWait && target==position_ &&
+       (phase_==Phase::Waiting || phase_==Phase::Media)){
         updateUi();return;
     }
     stopSeekFrameWatch();
@@ -176,8 +178,12 @@ void TimelinePlayback::toggle()
     else if(position_>=plan_.end || phase_==Phase::End)beginAt(0);
     else if(phase_==Phase::Gap){gapStart_=position_;gapClock_.restart();}
     else if(phase_==Phase::Media)window_->player->play();
-    // Waiting owns decoder priming and the committed-image gate. Do not
-    // bypass the seek grace period by starting Play directly from toggle().
+    else if(phase_==Phase::Waiting && seekPriming_){
+        // A paused prime may already have moved past the requested frame.
+        // Re-enter the exact target rather than inheriting its decoder clock.
+        beginAt(position_);return;
+    }
+    // Waiting owns decoder priming and the committed-image gate.
     updateUi();
 }
 
@@ -324,35 +330,51 @@ void TimelinePlayback::tick()
                                        : strictReady;
         if(!imageReady){
             const qint64 seekAge=issuedSeekClock_.isValid()?issuedSeekClock_.elapsed():-1;
-            if(running_ && waitingPlaybackStarted_ &&
-               seekAge>=WfsPreviewSeek::playbackRetryGraceMs &&
-               playbackSeekRetries_<WfsPreviewSeek::maxPlaybackSeekRetries &&
-               (status==QMediaPlayer::EndOfMedia ||
-                seekGate_.playbackWindowMissed(playerPosition,sourceEnd))){
-                ++playbackSeekRetries_;
-                traceSeek("retry-running-handoff");
-                player->pause();
-                stopSeekFrameWatch();
-                seekIssued_=false;waitingPlaybackStarted_=false;
-                // Keep the original target and total waitClock_ deadline.
-                // Clear obsolete image and pacing state for a fresh generation.
-                window_->setTimelinePreviewBlank(true,tr("Loading Timeline clip"),true,true);
-                startSeekFrameWatch(player->source(),false);
-                return;
-            }
-            if(WfsPreviewSeek::shouldPrimePausedSeek(running_,seekPriming_,int(seekAge))){
+            if(running_){
+                using WfsPreviewSeek::RunningWaitAction;
+                const qint64 primeAge=runningPrimeClock_.isValid()?runningPrimeClock_.elapsed():-1;
+                const bool missed=status==QMediaPlayer::EndOfMedia ||
+                    seekGate_.playbackWindowMissed(playerPosition,sourceEnd);
+                const auto action=WfsPreviewSeek::runningWaitAction(waitingPlaybackStarted_,
+                    seekAge,primeAge,missed,playbackSeekRetries_);
+                if(action==RunningWaitAction::Retry || action==RunningWaitAction::PauseAtBoundary){
+                    const bool exhausted=action==RunningWaitAction::PauseAtBoundary;
+                    if(exhausted){
+                        // Never let a decoder play seconds ahead of a frozen
+                        // Timeline once recovery is exhausted. Re-seek the
+                        // original target with the accepted paused gate.
+                        running_=false;
+                        window_->clearTimelineBoundaryHold();
+                        window_->timelineAudio->suspend();
+                        traceSeek("running-handoff-exhausted-paused");
+                        window_->statusBar()->showMessage(
+                            tr("Clip transition delayed; paused at boundary. Press Play to resume."),6000);
+                    }else{
+                        ++playbackSeekRetries_;
+                        traceSeek("retry-running-handoff");
+                    }
+                    player->pause();
+                    stopSeekFrameWatch();
+                    seekIssued_=false;waitingPlaybackStarted_=false;
+                    // Keep original target and total waitClock_ deadline,
+                    // including the last paused fallback. No stale image.
+                    window_->setTimelinePreviewBlank(true,tr("Loading Timeline clip"),true,!exhausted);
+                    startSeekFrameWatch(player->source(),false);
+                    updateUi();return;
+                }
+                if(action==RunningWaitAction::Prime){
+                    waitingPlaybackStarted_=true;
+                    runningPrimeClock_.restart();
+                    traceSeek("prime-running-decoder");
+                    player->play();
+                }else if(waitingPlaybackStarted_ && !missed &&
+                         player->playbackState()!=QMediaPlayer::PlayingState){
+                    player->play();
+                }
+            }else if(WfsPreviewSeek::shouldPrimePausedSeek(false,seekPriming_,int(seekAge))){
                 seekPriming_=true;
                 traceSeek("prime-paused-decoder");
                 player->play();
-            }else if(running_ && seekAge>=WfsPreviewSeek::runningPrimeGraceMs &&
-                     !(waitingPlaybackStarted_ && status==QMediaPlayer::EndOfMedia)){
-                // Give the paused seek a brief chance to commit at the exact
-                // target, then request frame production if it has not done so.
-                if(!waitingPlaybackStarted_){
-                    waitingPlaybackStarted_=true;
-                    traceSeek("prime-running-decoder");
-                }
-                if(player->playbackState()!=QMediaPlayer::PlayingState)player->play();
             }
             return;
         }
@@ -434,7 +456,7 @@ void TimelinePlayback::stopSeekFrameWatch()
     QObject::disconnect(seekFrameConnection_);
     seekFrameConnection_={};
     seekGate_.cancel();
-    issuedSeekClock_.invalidate();
+    issuedSeekClock_.invalidate();runningPrimeClock_.invalidate();
     // Do not stop a user-initiated playback request.
     if(seekPriming_ && !running_)window_->player->pause();
     seekPriming_=false;
@@ -493,5 +515,7 @@ void TimelinePlayback::traceSeek(const char *event) const
         <<"imageCommits="<<imageCommittedEvents_
         <<"cachedCommits="<<cachedCommittedFrames_
         <<"lastCommittedPtsUs="<<seekGate_.lastFramePtsUs()
-        <<"handoffRetries="<<playbackSeekRetries_;
+        <<"handoffRetries="<<playbackSeekRetries_
+        <<"seekAgeMs="<<(issuedSeekClock_.isValid()?issuedSeekClock_.elapsed():-1)
+        <<"primeAgeMs="<<(runningPrimeClock_.isValid()?runningPrimeClock_.elapsed():-1);
 }

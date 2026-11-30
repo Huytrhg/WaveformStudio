@@ -51,9 +51,44 @@ inline bool nextFrameNearSeek(std::int64_t targetMs, std::int64_t startUs,
 // A running decoder can pass the requested timestamp before the next
 // transport tick. Keep this recovery bounded and separate from paused seeks.
 inline constexpr int playbackCatchUpMs=250;
-inline constexpr int runningPrimeGraceMs=80;
+// Cold-source paused seeks can take a few hundred milliseconds. Let the
+// exact committed image win before starting the moving decoder.
+inline constexpr int runningPrimeGraceMs=350;
 inline constexpr int playbackRetryGraceMs=250;
 inline constexpr int maxPlaybackSeekRetries=2;
+inline constexpr int playbackFrameLagMs=100;
+
+enum class RunningWaitAction { Wait, Prime, Retry, PauseAtBoundary };
+inline RunningWaitAction runningWaitAction(bool primed, std::int64_t seekAgeMs,
+                                          std::int64_t primeAgeMs,
+                                          bool missed, int retries)
+{
+    if(!primed)
+        return seekAgeMs>=runningPrimeGraceMs ? RunningWaitAction::Prime
+                                            : RunningWaitAction::Wait;
+    if(!missed || primeAgeMs<playbackRetryGraceMs)return RunningWaitAction::Wait;
+    return retries<maxPlaybackSeekRetries ? RunningWaitAction::Retry
+                                         : RunningWaitAction::PauseAtBoundary;
+}
+
+// The committed Preview image is paced at ~30fps, even for 60fps media.
+// Backend position updates and paint/commit callbacks are asynchronous.
+// Permit a small lag from the END of the committed frame, but only inside
+// the existing bounded running handoff window (checked by the caller).
+inline bool playbackFrameNearPosition(std::int64_t positionMs,
+                                      std::int64_t startUs,
+                                      std::int64_t endUs, double rate)
+{
+    if(positionMs<0 || startUs<0)return false;
+    if(frameCovers(positionMs,startUs,endUs,rate) ||
+       nextFrameNearSeek(positionMs,startUs,rate))return true;
+    const long double start=static_cast<long double>(startUs);
+    const double fps=std::isfinite(rate) && rate>0.0 && rate<=1000.0 ? rate : 30.0;
+    const long double end=endUs>startUs ? static_cast<long double>(endUs)
+                                      : start+1000000.0L/fps;
+    const long double lag=static_cast<long double>(positionMs)*1000.0L-end;
+    return lag>=0 && lag<=playbackFrameLagMs*1000.0L;
+}
 
 // One generation per seek. Disconnecting a Qt connection does not necessarily
 // remove already queued calls, so an obsolete callback must not satisfy a
@@ -116,10 +151,9 @@ public:
         const long double offset=static_cast<long double>(playerPositionMs)-targetMs_;
         const long double ptsOffset=static_cast<long double>(startUs_)-
                                     static_cast<long double>(targetMs_)*1000.0L;
-        if(offset>playbackCatchUpMs || ptsOffset<0 ||
-           ptsOffset>playbackCatchUpMs*1000.0L)return false;
-        return frameCovers(playerPositionMs,startUs_,endUs_,rate_) ||
-               nextFrameNearSeek(playerPositionMs,startUs_,rate_);
+        if(offset>playbackCatchUpMs || ptsOffset>playbackCatchUpMs*1000.0L ||
+           (ptsOffset<0 && !frameCovers(targetMs_,startUs_,endUs_,rate_)))return false;
+        return playbackFrameNearPosition(playerPositionMs,startUs_,endUs_,rate_);
     }
     // A missed window needs a new seek generation, not a progressively wider
     // tolerance. The transport owns the bounded retry count and load timeout.

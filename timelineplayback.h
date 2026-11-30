@@ -48,7 +48,7 @@ private:
     QMetaObject::Connection frameTraceConnection_;
     QMetaObject::Connection seekFrameConnection_;
     WfsPreviewSeek::Gate seekGate_;
-    QElapsedTimer issuedSeekClock_;
+    QElapsedTimer issuedSeekClock_, runningPrimeClock_;
     bool seekPriming_=false;
     bool waitingPlaybackStarted_=false;
     int playbackSeekRetries_=0;

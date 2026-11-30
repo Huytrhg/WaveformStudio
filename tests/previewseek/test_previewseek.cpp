@@ -155,6 +155,65 @@ int main()
             if(delay>100)expect(!gate.ready(pos),"paused position tolerance unchanged");
         }
 
+    // Regression from the 2026-11-30 Windows report. Exact source target
+    // 1614ms; actual 60fps frame 1600000..1616667; backend clock may be ahead.
+    using WfsPreviewSeek::RunningWaitAction;
+    using WfsPreviewSeek::runningWaitAction;
+    expect(runningWaitAction(false,80,-1,false,0)==RunningWaitAction::Wait,"do not prime at the old 80ms grace");
+    expect(runningWaitAction(false,253,-1,false,0)==RunningWaitAction::Wait,"allow observed cold paused seek to commit");
+    expect(runningWaitAction(false,349,-1,false,0)==RunningWaitAction::Wait,"last exact seek grace ms");
+    expect(runningWaitAction(false,350,-1,false,0)==RunningWaitAction::Prime,"prime only after grace");
+    id=gate.begin(1614);gate.issue(false);
+    gate.observe(id,true,1600000,1616667,60);
+    expect(gate.ready(1614)&&gate.readyForPlayback(1614,267306),"reported paused target frame accepted unchanged");
+    expect(!gate.readyForPlayback(1813,267306),"old target frame too far behind moving decoder");
+    // Synthetic pairing of the nearby committed frame and reported player
+    // position: frame and player need not describe the same 16.7ms interval.
+    gate.observe(id,true,1766667,1783334,60);
+    expect(!gate.ready(1813),"paused gate still refuses moving position");
+    expect(!frameCovers(1813,1766667,1783334,60),"previous running gate missed this paced frame");
+    expect(gate.readyForPlayback(1813,267306),"bounded lag accepts current committed frame");
+    expect(!gate.readyForPlayback(1865,267306),"250ms forward cap unchanged");
+    expect(!gate.readyForPlayback(1813,1813),"half-open source end unchanged");
+    gate.observe(id,true,1800000,1816667,60);
+    expect(!gate.readyForPlayback(1933,267306),"reported retry case outside window");
+    expect(gate.playbackWindowMissed(1933,267306),"overshoot requests recovery");
+    expect(runningWaitAction(true,500,150,true,0)==RunningWaitAction::Wait,"retry grace starts at actual prime");
+    expect(runningWaitAction(true,600,250,true,0)==RunningWaitAction::Retry,"first recovery");
+    expect(runningWaitAction(true,600,250,true,1)==RunningWaitAction::Retry,"second recovery");
+    expect(runningWaitAction(true,600,250,true,2)==RunningWaitAction::PauseAtBoundary,"exhaustion stops decoder instead of playing behind Loading");
+    expect(runningWaitAction(true,600,250,false,2)==RunningWaitAction::Wait,"no spurious exhaustion without a miss");
+    gate.observe(id,true,3400000,3416667,60);
+    expect(!gate.readyForPlayback(3416,267306),"cannot jump seconds into clip");
+    const auto oldAttempt=id;id=gate.begin(1614);gate.issue(false);
+    gate.observe(oldAttempt,true,1600000,1616667,60);
+    expect(!gate.ready(1614),"exhausted attempt cannot release fallback paused seek");
+    gate.observe(id,true,1600000,1616667,60);
+    expect(gate.ready(1614),"fallback exact paused seek can recover");
+
+    // Model all nearby frame/clock offsets at representative frame rates.
+    // Only post-issue frames within the original source window qualify;
+    // paused matching still uses the original strict tolerance.
+    for(int fps : {24,25,30,50,60})for(int offset=0;offset<=250;++offset)
+        for(int lag=0;lag<=150;++lag){
+            const int target=1000, pos=target+offset;
+            const auto pts=std::int64_t(pos-lag)*1000;
+            const auto end=pts+1000000/fps;
+            id=gate.begin(target);gate.issue(false);gate.observe(id,true,pts,end,fps);
+            const bool strict=gate.ready(pos);
+            const bool eligible=pts>=target*1000LL || frameCovers(target,pts,end,fps);
+            const bool near=frameCovers(pos,pts,end,fps) || (std::int64_t(pos)*1000-end<=100000);
+            expect(gate.readyForPlayback(pos,target+1000)==(strict || (eligible&&near)),"bounded paced-frame matrix");
+            if(offset>100)expect(!strict,"paused tolerance preserved");
+        }
+    id=gate.begin(1000);gate.issue(false);gate.observe(id,true,1070000,1080000,60);
+    expect(gate.readyForPlayback(1180,5000),"100ms lag measured from frame end accepted");
+    expect(!gate.readyForPlayback(1181,5000),"101ms lag refused");
+    id=gate.begin(1000);gate.observe(id,true,1100000,1116667,60);gate.issue(false);
+    expect(!gate.readyForPlayback(1150,5000),"pre-issue lagging frame refused");
+    gate.observe(id,true,-1,-1,60);
+    expect(!gate.readyForPlayback(1150,5000),"unknown timestamps do not gain lag fallback");
+
     // Rapid scrub simulation. A stale queued callback must not unlock a later seek.
     for(int i=0;i<1000;++i){
         const auto stale=id;id=gate.begin(i*37);gate.issue(false);
