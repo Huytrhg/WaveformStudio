@@ -45,7 +45,9 @@ The following documentation-only update records the user's Windows result.
    See docs/OPT1_ACCEPTANCE_2026-11-29.md.
 2. OPT-2 Preview / Export Consistency: active. OPT-2.1a paused Timeline seek
    and correct frame presentation: user reports Loading fixed on b9c75a1;
-   final playback/export regression checks remain pending. OPT-2.1b Spectrum
+   user subsequently reports all four final checks largely OK, but lower apparent
+   FPS and slight visual stutter. Functional progress confirmed; playback
+   performance investigation remains open. OPT-2.1b Spectrum
    sampling/smoothing consistency is next, not started. Remaining effects,
    color, animation and audio consistency still pending.
 3. OPT-3 GPU Export Acceleration: planned.
@@ -95,7 +97,14 @@ not require old media uploads unless genuinely needed and unavailable.
   Record persistent Loading as fixed in the user's tested scenario. This is
   user-reported runtime evidence, not an assistant-run Windows test. The
   individual native-resume, correct-scene, renderer-switch, Source Preview
-  and QSV regression checks have not yet been separately confirmed.
+  and QSV regression checks had not yet been separately confirmed.
+- Subsequent user feedback: "Tất cả 4 mục hầu như ổn, riêng FPS có vẻ thấp,
+  cảm giác có độ giật hình nhẹ". The four-item checklist covered paused
+  seek correctness, Play/Pause/Resume and Playhead, renderer/Source Preview
+  switching, and Intel QSV H.264 export. Record largely successful functional
+  checks with an unresolved subjective FPS/stutter concern. No measured FPS,
+  comparison with pre-patch baseline, native path trace, or export timing
+  was supplied. Do not infer a verified FPS regression or unconditional acceptance.
 - After Open Project, saved Source Preview may be restored; ordinary Play
   can play the source without moving the Timeline Playhead. Enter Timeline
   Preview before testing timeline transport. This is a separate existing
@@ -125,9 +134,11 @@ presentation. Native failure uses a fresh GPU readback or existing CPU
 fallback if rendering fails. No changes to export, Audio mixing, project
 format or timestamp gate policy.
 
-Current status: **Loading symptom fixed per user feedback on b9c75a1;
-final OPT-2.1a regression checks pending.** No further seek/renderer changes
-are warranted without new evidence.
+Current status: **Loading fixed, functional checklist largely OK on
+b9c75a1; apparent low FPS/slight stutter remains unresolved.** Keep the
+working runtime checkpoint. No new timestamp changes or broad rollback.
+Use the existing renderer Diagnostics and WFS-PREVIEW presentation trace
+before proposing a performance patch.
 Standalone exact current Gate header and test Git blobs verified and built
 on Linux: 2056 checks pass with warnings-as-errors and with ASan/UBSan.
 This only covers unchanged timestamp Gate logic; Qt/D3D11 integration has
@@ -140,14 +151,19 @@ test paused responsiveness and resumed native mode.
 1. Fetch current HEAD and read the latest OPT2_1A_GPU_STILL_PRESENTATION.md
    and this file. Confirm whether user has installed the latest candidate.
    Do not overwrite subsequent changes or recreate failed patches.
-2. User has already confirmed the Loading symptom is fixed. Do not ask
-   them to repeat that test unnecessarily. For closure, confirm correct
-   scenes on paused seek, smooth Play/Pause/Resume and Playhead motion,
-   switching renderer/return to Source Preview, and one Intel QSV export.
-   Ask for a short result rather than a screen recording. If needed, check
-   native-dxgi during playback and gpu-current-readback during paused Bars.
-   Transient Loading that clears itself is acceptable; indefinite Loading,
-   wrong/stale frame or lost Playhead motion is not.
+2. User confirms Loading fixed and four final checklist items largely OK,
+   except apparent low FPS and slight stutter. Do not request repeated export
+   or Loading regression tests without new evidence. First measure the same
+   10-15s playing interval in Hybrid GPU and CPU fallback with the same
+   project, viewport and effects. Note approximate HUD Preview FPS while
+   playing (paint rate, not unique video frame or display FPS), whether
+   stutter is steady or only follows resume, and copy the existing renderer
+   Diagnostics report for Hybrid GPU after the run, plus a few recent
+   WFS-PREVIEW presentation= lines. No new build or screen recording.
+   Compare native-dxgi still=false versus repeated gpu-current-readback,
+   gpu-async-readback or cpu-render-fallback. Inspect render/readback/Present
+   timing, frame callback/accepted cadence and paint gaps. A blocking readback
+   on every failed native Present is a plausible risk, not a diagnosis.
 3. Compare WFS-SEEK committed-preview-image-ready, WFS-PREVIEW blank=false,
    paint loading=false and presentation= lines. Expected GPU paused Bars
    path: gpu-current-readback (still=true); Play: native-dxgi (still=false)
@@ -164,8 +180,10 @@ test paused responsiveness and resumed native mode.
    resize/minimize and fallback path. Avoid broad changes to stable
    continuous playback. If needed rollback only the candidate runtime
    files to 716c46e (not the OPT-1 export hotfix).
-5. Once Hybrid GPU and CPU fallback behave correctly, verify Play/Pause,
-   Source Preview, renderer switch and a single QSV export smoke test.
+5. The user has broadly completed the four-item functional checklist.
+   Resolve or explicitly agree on the remaining playback smoothness concern
+   before closing OPT-2.1a. If a performance patch is necessary, preserve
+   fixed Loading and retest affected paths only; do not re-run all benchmarks.
    Record user acceptance on GitHub and update roadmap and this file.
    Only then begin OPT-2.1b: shared Spectrum timing/smoothing. Compare
    Preview sampling (50ms gate, 16ms animation timer) against per-frame

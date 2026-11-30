@@ -4,7 +4,8 @@ Base: 716c46ee0cd4026d8dab214774ceb0fc829b7b84
 Branch: feature/b4.3.3-gaussian-glow-filled
 Runtime checkpoint: b9c75a14595197f7838e37a3520f05f6dde4edbb
 Status (2026-11-30): persistent Loading fixed per user's Windows feedback;
-final OPT-2.1a regression checks remain pending.
+four final functional checks largely OK per user; apparent low FPS and slight
+stutter still require investigation before OPT-2.1a closure.
 
 ## Evidence and hypothesis
 
@@ -103,6 +104,29 @@ confirmed native-dxgi resume, or successful export from this short report.
 No code changes are necessary solely for this result. Confirm the remaining
 regression items below before closing OPT-2.1a; no repeated Loading test
 or screen recording is required unless the issue returns.
+
+## Follow-up Windows result and performance triage
+
+User subsequently reported all four checklist items largely OK, with apparent
+low FPS and slight visual stutter. The checklist included correct paused seek,
+Play/Pause/Resume and Playhead, switching renderer/Source Preview, and QSV
+H.264 export. This is a qualitative report; do not claim a measured FPS loss,
+verified native playback or specific export timing. Keep the b9c75a1 runtime
+unchanged. The newly added blocking readback is used for still presentation
+or a failed native Present; repeated fallback during Play could affect frame
+cadence. Other possible causes include decoder callback pacing, paint gaps or
+uneven Present timings. None is established by the report alone.
+
+Next, on the same project and viewport/effect settings, play the same 10-15s
+interval once with Hybrid GPU and once with CPU fallback. Note approximate
+HUD Preview FPS during Play (paint rate, not unique video/display FPS),
+whether stutter occurs continuously or just after Resume, and copy the
+existing Diagnostics report for Hybrid GPU after the run. Include recent
+WFS-PREVIEW presentation= lines, especially native-dxgi still=false or
+fallback paths and detail=. No new runtime files, build, screen recording,
+or repeat export benchmark needed. Use actual diagnostic evidence to decide
+whether a narrow playback-performance change is needed. Do not change
+seek timestamp policy or revert the working Loading fix simply to chase FPS.
 
 ## Windows acceptance test
 
