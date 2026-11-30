@@ -2,16 +2,16 @@
 
 Date: 2026-11-30 (Asia/Ho_Chi_Minh)
 Base: 75a816a0c99cee9c2fd36f8650a995d49ef8edd5
-Latest accepted runtime / rollback: 0ff628ea3a7c865ef4063f949b25094d57429615
+Earlier accepted runtime / rollback: 0ff628ea3a7c865ef4063f949b25094d57429615
 Previous candidate: 3d4f391205ed57ee88667bfd57af673f285db6d0 (transition rejected)
-Published runtime: fc7ebe863180fb0f2db87015a3598084a8870456
+Accepted runtime: fc7ebe863180fb0f2db87015a3598084a8870456
 Delivery-only archive: https://github.com/Huytrhg/WaveformStudio/archive/ea89fc9233144bf9eeb0cf886f44888a3c58957e.zip
 Exact three-file Git tree/blob identities verified against prior candidate;
 GitHub-generated ZIP not downloaded locally.
-Status: candidate, Windows validation pending. Snap changes retained; user did
-not separately confirm the Snap checklist in this report.
+Status: ACCEPTED by user on 2026-11-30 for all six final checklist items,
+including always-on Snap. See OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY_ACCEPTANCE_2026-11-30.md.
 
-## Reported evidence
+## Historical failure evidence (3d4f391)
 
 User reports first and second cold plays stop at upper clip end with Loading;
 after scrubbing into the lower clip, then back, playback still briefly
@@ -68,7 +68,7 @@ that all driver/backend timing is understood.
   ages and running-handoff-exhausted-paused trace. No new video conversions.
 - Three runtime files only: timelinepreviewseek.h, timelineplayback.cpp/.h.
   Preserve 400ms independent boundary snapshot and always-on Snap from
-  previous candidate (not accepted), prior thin borders, VideoPlan,
+  previous candidate (transition rejected), prior thin borders, VideoPlan,
   image commit/native GPU/NV12, Spectrum, effect and export code.
 
 ## Verification
@@ -88,7 +88,7 @@ player clock (not presented as exact simultaneous observation), 24/25/30/
 frame/segment bounds. Tests exercise pure policy, not Qt transport,
 actual audio, paint, native GPU or Windows. Qt SDK unavailable.
 
-## Windows validation
+## Windows validation plan (historical candidate instructions)
 
 1. Cold test: close app, rebuild Release, reopen same project and play from
    before upper clip end without scrubbing lower clip first. Repeat twice.
@@ -104,4 +104,26 @@ actual audio, paint, native GPU or Windows. Qt SDK unavailable.
 4. Confirm Snap always on, absent button, Shift bypass; only if not already
    verified. No unrelated export or Glow benchmarks.
 
-Do not accept before user validation. Full OPT-2 remains open.
+The user has now supplied the six-item final checklist confirmation.
+The exact accepted scope is recorded in OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY_ACCEPTANCE_2026-11-30.md.
+Full OPT-2 remains open.
+
+## Running Handoff Clock Recovery acceptance (2026-11-30)
+
+User explicitly confirms all six final Windows checklist items on
+fc7ebe863180fb0f2db87015a3598084a8870456. See OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY_ACCEPTANCE_2026-11-30.md.
+Both Cold Playback runs, Warm Playback, no persistent Loading/manual
+Playhead intervention, boundary Pause/Seek/Resume and always-on Snap
+with hidden button and Shift bypass passed by user report. The earlier
+3d4f391 transition failure remains historical, not retroactively accepted.
+Freeze fc7ebe8 as latest accepted runtime/rollback; 0ff628e remains the
+previous accepted overlap/thin-border checkpoint. Preserve the 350ms
+exact-seek grace, bounded 100ms frame-lag/250ms forward recovery, retry
+and exhaustion handling, strict paused gate, 400ms independent boundary
+hold and always-on Snap. No new measured latency, A/V offset, FPS, GPU
+or pixel data; no gapless/frame-exact claim or assistant-run Qt/Windows
+test. Historic 342,938 recovery and 4,064 hold policy checks unchanged.
+Documentation only. No new ZIP, rebuild or repeated checklist needed.
+Full OPT-2 remains open; review remaining visual, keyframe/animation/A/V
+and final export/transport/cancel/validation/safe-saving criteria when
+user authorizes next work. Reuse prior evidence and target gaps only.

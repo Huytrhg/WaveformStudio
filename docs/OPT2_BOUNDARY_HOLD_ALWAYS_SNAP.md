@@ -2,10 +2,11 @@
 
 Date: 2026-11-30 (Asia/Ho_Chi_Minh)
 Base: ed81da23fdceb71ccdb7bacb98d11e2112ee0a65
-Accepted rollback runtime: 0ff628ea3a7c865ef4063f949b25094d57429615
-Status: transition validation FAILED in reported cold/warm cases; superseded
-by running handoff clock recovery candidate fc7ebe863180fb0f2db87015a3598084a8870456.
-Snap not separately confirmed; retained in next candidate.
+Earlier accepted rollback runtime: 0ff628ea3a7c865ef4063f949b25094d57429615
+Status: this intermediate runtime FAILED reported transition validation;
+superseded by accepted Running Handoff Clock Recovery fc7ebe863180fb0f2db87015a3598084a8870456.
+The retained boundary hold and always-on Snap are accepted within fc7ebe8's
+six-item user checklist, not retroactively on 3d4f391. See OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY_ACCEPTANCE_2026-11-30.md.
 Published runtime: 3d4f391205ed57ee88667bfd57af673f285db6d0
 Delivery-only archive: https://github.com/Huytrhg/WaveformStudio/archive/63ec310edaa6d2732af242175b6958128dc73e5c.zip
 Exact eight-file Git tree/blob identities verified; binary ZIP generated
@@ -58,7 +59,7 @@ mouse gestures. Updated existing Qt clip test to cover default snap,
 Shift bypass and exact numeric edits; not executed (Qt SDK unavailable).
 No Windows build or performance test performed by assistant.
 
-## Windows checklist
+## Windows checklist (historical intermediate candidate)
 
 1. Play through adjoining and overlapping video clips: no black Loading
    flash on short transitions, correct incoming clip, no persistent wait.
@@ -98,3 +99,23 @@ transition and paused seek; report trace if needed. Delivery-only archive
 ea89fc9233144bf9eeb0cf886f44888a3c58957e contains exactly three runtime files relative to 3d4f391:
 timelineplayback.cpp/.h and timelinepreviewseek.h. Do not merge delivery
 tree. Full OPT-2 remains open; no claim of gapless playback.
+
+## Running Handoff Clock Recovery acceptance (2026-11-30)
+
+User explicitly confirms all six final Windows checklist items on
+fc7ebe863180fb0f2db87015a3598084a8870456. See OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY_ACCEPTANCE_2026-11-30.md.
+Both Cold Playback runs, Warm Playback, no persistent Loading/manual
+Playhead intervention, boundary Pause/Seek/Resume and always-on Snap
+with hidden button and Shift bypass passed by user report. The earlier
+3d4f391 transition failure remains historical, not retroactively accepted.
+Freeze fc7ebe8 as latest accepted runtime/rollback; 0ff628e remains the
+previous accepted overlap/thin-border checkpoint. Preserve the 350ms
+exact-seek grace, bounded 100ms frame-lag/250ms forward recovery, retry
+and exhaustion handling, strict paused gate, 400ms independent boundary
+hold and always-on Snap. No new measured latency, A/V offset, FPS, GPU
+or pixel data; no gapless/frame-exact claim or assistant-run Qt/Windows
+test. Historic 342,938 recovery and 4,064 hold policy checks unchanged.
+Documentation only. No new ZIP, rebuild or repeated checklist needed.
+Full OPT-2 remains open; review remaining visual, keyframe/animation/A/V
+and final export/transport/cancel/validation/safe-saving criteria when
+user authorizes next work. Reuse prior evidence and target gaps only.

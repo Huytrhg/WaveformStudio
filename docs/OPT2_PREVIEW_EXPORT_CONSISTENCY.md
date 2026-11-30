@@ -314,3 +314,23 @@ transition and paused seek; report trace if needed. Delivery-only archive
 ea89fc9233144bf9eeb0cf886f44888a3c58957e contains exactly three runtime files relative to 3d4f391:
 timelineplayback.cpp/.h and timelinepreviewseek.h. Do not merge delivery
 tree. Full OPT-2 remains open; no claim of gapless playback.
+
+## Running Handoff Clock Recovery acceptance (2026-11-30)
+
+User explicitly confirms all six final Windows checklist items on
+fc7ebe863180fb0f2db87015a3598084a8870456. See OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY_ACCEPTANCE_2026-11-30.md.
+Both Cold Playback runs, Warm Playback, no persistent Loading/manual
+Playhead intervention, boundary Pause/Seek/Resume and always-on Snap
+with hidden button and Shift bypass passed by user report. The earlier
+3d4f391 transition failure remains historical, not retroactively accepted.
+Freeze fc7ebe8 as latest accepted runtime/rollback; 0ff628e remains the
+previous accepted overlap/thin-border checkpoint. Preserve the 350ms
+exact-seek grace, bounded 100ms frame-lag/250ms forward recovery, retry
+and exhaustion handling, strict paused gate, 400ms independent boundary
+hold and always-on Snap. No new measured latency, A/V offset, FPS, GPU
+or pixel data; no gapless/frame-exact claim or assistant-run Qt/Windows
+test. Historic 342,938 recovery and 4,064 hold policy checks unchanged.
+Documentation only. No new ZIP, rebuild or repeated checklist needed.
+Full OPT-2 remains open; review remaining visual, keyframe/animation/A/V
+and final export/transport/cancel/validation/safe-saving criteria when
+user authorizes next work. Reuse prior evidence and target gaps only.

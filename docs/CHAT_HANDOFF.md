@@ -6,10 +6,11 @@ Authoritative development branch: feature/b4.3.3-gaussian-glow-filled
 Read this document and docs/OPTIMIZATION_ROADMAP.md before continuing. Fetch
 the current branch HEAD and verify the source; this note is not a substitute
 for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37a3520f05f6dde4edbb.
-Latest accepted runtime: 0ff628ea3a7c865ef4063f949b25094d57429615.
-Current candidate runtime (not accepted): fc7ebe863180fb0f2db87015a3598084a8870456.
-Running clip handoff clock recovery; see OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY.md.
-Previous 3d4f391 transition validation failed; Windows retest pending.
+Latest accepted runtime: fc7ebe863180fb0f2db87015a3598084a8870456.
+Running Handoff Clock Recovery ACCEPTED by user on 2026-11-30 for all six
+final checklist items, including always-on Snap. See OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY_ACCEPTANCE_2026-11-30.md
+and OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY.md. Earlier accepted runtime: 0ff628ea3a7c865ef4063f949b25094d57429615.
+Previous 3d4f391 transition validation failed; superseded by accepted fc7ebe8.
 Timeline overlap handoff / thin clip borders ACCEPTED for seven user items;
 brief boundary Loading remains. See OPT2_TIMELINE_OVERLAP_ACCEPTANCE_2026-11-30.md.
 Earlier accepted runtime: 69c4a3f09f1718b5e5daa5bb9c1f4c5081613e45.
@@ -39,7 +40,8 @@ Preserve a506d35 as the positive basic Bars checkpoint, 2854e77 as the
 accepted Spectrum checkpoint, 6b067bf as the accepted Overlay Timing
 checkpoint, a1acc6e as the accepted shared-shapes checkpoint,
 bd6a760 as the accepted Edge Glow/Bokeh checkpoint, 69c4a3f as the
-Filled/Lines Glow checkpoint and 0ff628e as latest accepted rollback.
+Filled/Lines Glow checkpoint, 0ff628e as the overlap/thin-border checkpoint,
+and fc7ebe8 as the latest accepted runtime/rollback boundary.
 Visual Consistency shared Bars/Particles geometry, normalized Timeline
 1080p design units, GPU analytic antialiasing, black letterbox and fitted
 Edge Glow area accepted for the user's checklist. Initial cf11cb3 failed
@@ -316,11 +318,14 @@ no assistant-run Windows/HLSL test. See OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-
 1. Fetch current HEAD and read CHAT_HANDOFF.md, OPTIMIZATION_ROADMAP.md,
    OPT2_PREVIEW_EXPORT_CONSISTENCY.md, OPT2_VISUAL_EDGE_GLOW_BOKEH.md and
    OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-30.md,
-   OPT2_FILLED_LINES_GLOW.md and OPT2_FILLED_LINES_GLOW_ACCEPTANCE_2026-11-30.md.
+   OPT2_FILLED_LINES_GLOW.md, OPT2_FILLED_LINES_GLOW_ACCEPTANCE_2026-11-30.md,
+   OPT2_TIMELINE_OVERLAP_ACCEPTANCE_2026-11-30.md,
+   OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY.md and OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY_ACCEPTANCE_2026-11-30.md.
    OPT-1, OPT-2.1a/b, Shared Overlay Timing & Response, shared Spectrum
-   shapes, Edge Glow & Bokeh and Filled & Lines Glow Optimization accepted
-   and Timeline overlap/thin borders accepted for reported scenarios.
-   Latest accepted runtime 0ff628e; brief boundary Loading remains.
+   shapes, Edge Glow & Bokeh, Filled & Lines Glow, Timeline overlap/thin
+   borders and Running Handoff Clock Recovery (including Snap) accepted
+   for reported scenarios. Latest accepted runtime fc7ebe8; no persistent
+   Loading in the final reported checklist, not a gapless guarantee.
    No new ZIP, rebuild or repeated acceptance checklist needed. Preserve
    root Waveform Lines Doc.md; review if relevant to a future authorized task.
 2. When user authorizes further work, review remaining OPT-2 exit criteria
@@ -356,8 +361,11 @@ no assistant-run Windows/HLSL test. See OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-
    conversion/downscale, Preview Paint/HUD and OPT-1 TCP transport.
    Preserve accepted Filled/Lines exact sliding-window blur, reusable
    thread-local buffers, original geometry/radius and corrected strength
-   composite. Rollback only implicated future changes to 0ff628e;
-   bd6a760 and a1acc6e are earlier accepted boundaries. No FPS chasing.
+   composite. Preserve accepted strict paused seek, bounded running handoff
+   recovery, independent 400ms boundary hold and always-on Snap with Shift
+   bypass. Rollback only implicated future changes to fc7ebe8; 0ff628e,
+   69c4a3f, bd6a760 and a1acc6e are earlier accepted boundaries.
+   No FPS chasing or speculative transition rewrites.
 5. Keep docs/tests on GitHub and exact changed/new runtime-only delivery
    archives for code changes. Windows user validation; distinguish
    measurements, user reports, standalone assertions and unrun Qt tests.
@@ -481,3 +489,23 @@ transition and paused seek; report trace if needed. Delivery-only archive
 ea89fc9233144bf9eeb0cf886f44888a3c58957e contains exactly three runtime files relative to 3d4f391:
 timelineplayback.cpp/.h and timelinepreviewseek.h. Do not merge delivery
 tree. Full OPT-2 remains open; no claim of gapless playback.
+
+## Running Handoff Clock Recovery acceptance (2026-11-30)
+
+User explicitly confirms all six final Windows checklist items on
+fc7ebe863180fb0f2db87015a3598084a8870456. See OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY_ACCEPTANCE_2026-11-30.md.
+Both Cold Playback runs, Warm Playback, no persistent Loading/manual
+Playhead intervention, boundary Pause/Seek/Resume and always-on Snap
+with hidden button and Shift bypass passed by user report. The earlier
+3d4f391 transition failure remains historical, not retroactively accepted.
+Freeze fc7ebe8 as latest accepted runtime/rollback; 0ff628e remains the
+previous accepted overlap/thin-border checkpoint. Preserve the 350ms
+exact-seek grace, bounded 100ms frame-lag/250ms forward recovery, retry
+and exhaustion handling, strict paused gate, 400ms independent boundary
+hold and always-on Snap. No new measured latency, A/V offset, FPS, GPU
+or pixel data; no gapless/frame-exact claim or assistant-run Qt/Windows
+test. Historic 342,938 recovery and 4,064 hold policy checks unchanged.
+Documentation only. No new ZIP, rebuild or repeated checklist needed.
+Full OPT-2 remains open; review remaining visual, keyframe/animation/A/V
+and final export/transport/cancel/validation/safe-saving criteria when
+user authorizes next work. Reuse prior evidence and target gaps only.

@@ -10,7 +10,7 @@ Development branch: feature/b4.3.3-gaussian-glow-filled
 | Phase | Agreed name | Agreed scope | Current status |
 |---|---|---|---|
 | OPT-1 | Core Performance & Profiling | Optimize FFT, clip lookup and Export; add performance statistics. | Accepted as the working baseline for the reported tests; hotfix published. |
-| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency shared Bars/Particles shapes and Qt emit hotfix accepted by user 2026-11-30 at a1acc6e; both renderers visible and all six visual checklist items OK. Edge Glow & Bokeh Visual Consistency accepted by user 2026-11-30 at bd6a760 (all six checklist items); Filled & Lines Glow Optimization accepted by user 2026-11-30 at 69c4a3f (all seven checklist items); Timeline overlap handoff and thin clip borders accepted at 0ff628e (7/7, brief boundary Loading remains); brief boundary hold candidate 3d4f391 failed reported transition tests; running handoff clock recovery candidate fc7ebe8 (Snap retained) pending Windows validation; remaining other-mode details/keyframe/A/V/end-to-end checks open. NV12 conversion unchanged. |
+| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency shared Bars/Particles shapes and Qt emit hotfix accepted by user 2026-11-30 at a1acc6e; both renderers visible and all six visual checklist items OK. Edge Glow & Bokeh Visual Consistency accepted by user 2026-11-30 at bd6a760 (all six checklist items); Filled & Lines Glow Optimization accepted by user 2026-11-30 at 69c4a3f (all seven checklist items); Timeline overlap handoff and thin clip borders accepted at 0ff628e (7/7, brief boundary Loading remains); brief boundary hold candidate 3d4f391 failed reported transition tests; Running Handoff Clock Recovery accepted by user 2026-11-30 at fc7ebe8 (all six items, including always-on Snap; no persistent Loading in reported cases, not gapless); remaining other-mode details/keyframe/A/V/end-to-end checks open. NV12 conversion unchanged. |
 | OPT-3 | GPU Export Acceleration | Accelerate compositing, reduce CPU/GPU transfers, leverage Intel Quick Sync. | Planned, after OPT-2. |
 | OPT-4 | Long Project Optimization | Manage cache, RAM, Timeline and Audio for long projects. | Planned. |
 | OPT-5 | Stability & Release | Stress testing, error handling, project recovery and release preparation. | Planned. |
@@ -140,6 +140,13 @@ old Phase 6F snapshots must not replace it blindly.
   smooth Filled at Glow 3%, Lines, QSV and Pause/Seek/Resume. No new numeric
   performance or pixel measurements. Latest accepted runtime 69c4a3f;
   bd6a760 remains earlier accepted Edge Glow/Bokeh checkpoint.
+- Running Handoff Clock Recovery ACCEPTED by user on 2026-11-30 at
+  fc7ebe863180fb0f2db87015a3598084a8870456. See
+  OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY_ACCEPTANCE_2026-11-30.md. All six final Windows checklist items passed, including
+  both cold runs, warm playback, boundary Pause/Seek/Resume and always-on
+  Snap. Earlier 3d4f391 transition candidate remains rejected. Latest
+  accepted runtime fc7ebe8, prior overlap/thin-border checkpoint 0ff628e.
+  No new numeric transition or A/V measurements or gapless claim.
 - Remaining OPT-2: audit other Qt Spectrum fixed-pixel details as
   warranted (Lines/Circular/Filled), keyframes/A/V and final end-to-end
   CPU medium/veryfast/QSV, Cancel, bounded transport, validation and
@@ -266,3 +273,23 @@ transition and paused seek; report trace if needed. Delivery-only archive
 ea89fc9233144bf9eeb0cf886f44888a3c58957e contains exactly three runtime files relative to 3d4f391:
 timelineplayback.cpp/.h and timelinepreviewseek.h. Do not merge delivery
 tree. Full OPT-2 remains open; no claim of gapless playback.
+
+## Running Handoff Clock Recovery acceptance (2026-11-30)
+
+User explicitly confirms all six final Windows checklist items on
+fc7ebe863180fb0f2db87015a3598084a8870456. See OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY_ACCEPTANCE_2026-11-30.md.
+Both Cold Playback runs, Warm Playback, no persistent Loading/manual
+Playhead intervention, boundary Pause/Seek/Resume and always-on Snap
+with hidden button and Shift bypass passed by user report. The earlier
+3d4f391 transition failure remains historical, not retroactively accepted.
+Freeze fc7ebe8 as latest accepted runtime/rollback; 0ff628e remains the
+previous accepted overlap/thin-border checkpoint. Preserve the 350ms
+exact-seek grace, bounded 100ms frame-lag/250ms forward recovery, retry
+and exhaustion handling, strict paused gate, 400ms independent boundary
+hold and always-on Snap. No new measured latency, A/V offset, FPS, GPU
+or pixel data; no gapless/frame-exact claim or assistant-run Qt/Windows
+test. Historic 342,938 recovery and 4,064 hold policy checks unchanged.
+Documentation only. No new ZIP, rebuild or repeated checklist needed.
+Full OPT-2 remains open; review remaining visual, keyframe/animation/A/V
+and final export/transport/cancel/validation/safe-saving criteria when
+user authorizes next work. Reuse prior evidence and target gaps only.
