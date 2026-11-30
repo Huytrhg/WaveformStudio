@@ -9,11 +9,11 @@ for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37
 Latest accepted runtime: fc7ebe863180fb0f2db87015a3598084a8870456.
 Keyframes, Animation & A/V Consistency also confirmed OK by user; see
 OPT2_KEYFRAMES_AV_ACCEPTANCE_2026-11-30.md.
-Current candidate runtime (not accepted): 032ada68c35c8af4e1b0e2908fdefac77d88c82e.
-OPT-2.3a c8c42dd reported only slight improvement; UX target not met.
-Active scrub/boundary image preload (2.3a follow-up / first 2.3b step).
-Read OPT2_3_INSTANT_SEEK_SEAMLESS_PLAYBACK.md, OPT2_3A_FRAME_CACHE.md and
-OPT2_3_ACTIVE_PRELOAD.md. Windows validation pending; no decoder promotion yet.
+Current candidate runtime (not accepted): 2acfefe63a79ccf211d71069c15bc81c186d131c.
+OPT-2.3a c8c42dd and active image preload 032ada6 reported insufficient
+UX improvement. User approved indexed Preview proxy/persistent standby.
+Read OPT2_3_INSTANT_SEEK_SEAMLESS_PLAYBACK.md and OPT2_3_INDEXED_PREVIEW_PROXY.md.
+Windows validation pending; true decoder promotion still planned.
 Running Handoff Clock Recovery ACCEPTED by user on 2026-11-30 for all six
 final checklist items, including always-on Snap. See OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY_ACCEPTANCE_2026-11-30.md
 and OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY.md. Earlier accepted runtime: 0ff628ea3a7c865ef4063f949b25094d57429615.
@@ -108,8 +108,8 @@ exit criteria). This acceptance update is documentation only.
    by user on 2026-11-30 at 6b067bf for all six reported checklist items.
    Shared Bars/Particles, Edge Glow/Bokeh and Filled/Lines Soft Glow also
    accepted for reported cases; Keyframes, Animation & A/V Consistency
-   also user-confirmed OK. OPT-2.3 approved; 2.3a candidate pending Windows
-   validation. Remaining visual details as warranted and final OPT-2 exit
+   also user-confirmed OK. OPT-2.3 approved; indexed proxy candidate 2acfefe
+   pending Windows validation. Remaining visual details as warranted and final OPT-2 exit
    criteria still open.
 3. OPT-3 GPU Export Acceleration: planned.
 4. OPT-4 Long Project Optimization: planned.
@@ -337,13 +337,14 @@ no assistant-run Windows/HLSL test. See OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-
    Loading in the final reported checklist, not a gapless guarantee.
    Keyframes/Animation/A/V also confirmed OK; read OPT2_KEYFRAMES_AV_ACCEPTANCE_2026-11-30.md.
    OPT-2.3 approved; read OPT2_3_INSTANT_SEEK_SEAMLESS_PLAYBACK.md and OPT2_3A_FRAME_CACHE.md.
-   Candidate 032ada6: validate targeted active scrub/boundary preload
-   checklist in OPT2_3_ACTIVE_PRELOAD.md from delivery archive.
+   Read OPT2_3_ACTIVE_PRELOAD.md and OPT2_3_INDEXED_PREVIEW_PROXY.md.
+   Candidate 2acfefe: validate indexed proxy after WFS-PROXY ready,
+   random click, scrub, reuse and boundary tests from delivery archive.
    Do not rerun old acceptance checklists merely to record prior results.
    Preserve root Waveform Lines Doc.md; review if relevant to future scope.
-2. Review active preload results before further 2.3b decoder promotion.
-   Consider indexed proxies for cold random Seek if still slow; then
-   validate 2.3c continuous clock and 2.3d final Preview checks.
+2. Review indexed proxy/persistent standby results before further 2.3b
+   actual decoder promotion; then validate 2.3c continuous clock and 2.3d
+   final Preview checks. Do not claim gapless or lower measured latency yet.
    Review remaining OPT-2 exit criteria against accepted evidence and
    exact current source. Audit Lines,
    Circular and Filled Spectrum fixed-pixel details, normalized geometry
@@ -574,3 +575,31 @@ files relative to c8c42dd; never merge delivery tree. Validate actual
 preload start/ready/use, scrub, same-file cuts and A/V before promoting
 decoder. Evaluate indexed Preview proxies for cold random access if needed.
 Full OPT-2 remains open; Keyframes/Animation/A/V prior user report preserved.
+
+## OPT-2.3 indexed Preview proxy and persistent standby candidate (2026-11-30)
+
+User reports 032ada6 only slight improvement, approves Preview Proxy Media
+& Persistent Dual Decoder direction. Recounted new log: 12/63 RAM hits,
+51 misses, 64 images/132710400 bytes, 10 cache-paint-start samples 11..67ms
+(median 19.5), 13 preload starts/8 ready 43..267ms (median 127), repeated
+same-file AV1 reopen, no automatic running cut trace. 032ada6 not accepted.
+New candidate 2acfefe63a79ccf211d71069c15bc81c186d131c, see OPT2_3_INDEXED_PREVIEW_PROXY.md.
+One asynchronous worker builds persistent indexed MJPEG packs <=640x360:
+exact known PTS/duration from same FFmpeg encode and verified packet offsets;
+zero-start square-pixel progressive SDR scope, unsupported/timing/gap miss
+uses original. 512MiB pack/source, 2GiB disk cache budget, 120000 frames,
+16 resident sources; one job, bounded time, temp+validated publish. 128MiB
+RAM cache unchanged; proxy read only presentation, actual main seek gate,
+original playback/audio/Export unchanged. Exact image hit uses 180ms drag
+idle debounce, final release immediate. Boundary images can come from
+proxy but original decoder still reopens/seeks; no promotion/gapless.
+Standby retains same valid decoder between jobs, releases after 15s idle
+or on incompatible source/project/leave/export. Build may continue during
+play; cancel on export/leave. Qt SDK/Windows unavailable; policy 500,523
+PASS optimized and ASan/UBSan, five real synthetic FFmpeg fixtures passed,
+warm HD JPEG open/read/Pillow decode median 0.66ms p95 0.864ms only, not GUI
+latency. Verified eight-file delivery-only snapshot e25a41afd8c6b764dd140599b625626f25541779;
+do not merge. Validate after WFS-PROXY ready, random seek, scrub, reuse,
+boundary and A/V; report actual logs. Next true decoder promotion and
+continuous project/audio clock still pending. Accepted rollback fc7ebe8;
+full OPT-2 open.

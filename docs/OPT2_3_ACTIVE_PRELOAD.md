@@ -6,8 +6,9 @@ Previous candidate: c8c42dd603f55c567658b37ef1a89ad2725f327b
 Latest accepted rollback: fc7ebe863180fb0f2db87015a3598084a8870456
 Candidate runtime: 032ada68c35c8af4e1b0e2908fdefac77d88c82e
 Delivery-only archive: https://github.com/Huytrhg/WaveformStudio/archive/b1bfcff0fb71dff1abe8f6a18d68d971d485e797.zip
-Status: candidate; Windows validation pending. First part of 2.3b plus
-2.3a performance follow-up, not full decoder promotion or gapless playback.
+Status: Windows user reports only slight improvement; UX target not met,
+not accepted. Superseded for retest by indexed proxy/persistent standby
+candidate 2acfefe63a79ccf211d71069c15bc81c186d131c. See OPT2_3_INDEXED_PREVIEW_PROXY.md.
 
 ## User report and trace analysis
 
@@ -140,3 +141,31 @@ not merely increasing passive cache or suppressing status text. For true
 cross-source continuous playback, validate actual decoder promotion with
 independent sink identity then continuous project/audio clock (2.3b/c).
 Do not claim 2.3a, 2.3b, or full OPT-2 accepted before explicit user feedback.
+
+## OPT-2.3 indexed Preview proxy and persistent standby candidate (2026-11-30)
+
+User reports 032ada6 only slight improvement, approves Preview Proxy Media
+& Persistent Dual Decoder direction. Recounted new log: 12/63 RAM hits,
+51 misses, 64 images/132710400 bytes, 10 cache-paint-start samples 11..67ms
+(median 19.5), 13 preload starts/8 ready 43..267ms (median 127), repeated
+same-file AV1 reopen, no automatic running cut trace. 032ada6 not accepted.
+New candidate 2acfefe63a79ccf211d71069c15bc81c186d131c, see OPT2_3_INDEXED_PREVIEW_PROXY.md.
+One asynchronous worker builds persistent indexed MJPEG packs <=640x360:
+exact known PTS/duration from same FFmpeg encode and verified packet offsets;
+zero-start square-pixel progressive SDR scope, unsupported/timing/gap miss
+uses original. 512MiB pack/source, 2GiB disk cache budget, 120000 frames,
+16 resident sources; one job, bounded time, temp+validated publish. 128MiB
+RAM cache unchanged; proxy read only presentation, actual main seek gate,
+original playback/audio/Export unchanged. Exact image hit uses 180ms drag
+idle debounce, final release immediate. Boundary images can come from
+proxy but original decoder still reopens/seeks; no promotion/gapless.
+Standby retains same valid decoder between jobs, releases after 15s idle
+or on incompatible source/project/leave/export. Build may continue during
+play; cancel on export/leave. Qt SDK/Windows unavailable; policy 500,523
+PASS optimized and ASan/UBSan, five real synthetic FFmpeg fixtures passed,
+warm HD JPEG open/read/Pillow decode median 0.66ms p95 0.864ms only, not GUI
+latency. Verified eight-file delivery-only snapshot e25a41afd8c6b764dd140599b625626f25541779;
+do not merge. Validate after WFS-PROXY ready, random seek, scrub, reuse,
+boundary and A/V; report actual logs. Next true decoder promotion and
+continuous project/audio clock still pending. Accepted rollback fc7ebe8;
+full OPT-2 open.
