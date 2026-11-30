@@ -14,6 +14,7 @@
 #include <QScopedValueRollback>
 #include "timelineeffectplan.h"
 #include "timelinevisualsettings.h"
+#include "timelinespectrumframes.h"
 #include "effectclipeditor.h"
 #include <QDrag>
 #include <QMimeData>
@@ -596,7 +597,7 @@ public:
         motionTimer = new QTimer(this);
         motionTimer->setInterval(16);
         connect(motionTimer, &QTimer::timeout, this, [this]() {
-            if (targetBands.isEmpty()) { motionTimer->stop(); return; }
+            if (scheduledEffects || targetBands.isEmpty()) { motionTimer->stop(); return; }
             bool changed = false;
             for (int i = 0; i < bands.size(); ++i) {
                 const float delta = targetBands[i] - bands[i];
@@ -704,13 +705,26 @@ public:
         if(timelineVideoFrame==frame)return;
         timelineVideoFrame=frame;gpuBackgroundDirty=true;update();
     }
-    void setTimelineEffectLayers(bool scheduled,bool spectrumVisible,const QVector<SpectrumRenderSettings> &layers)
+    void setTimelineEffectLayers(bool scheduled,bool spectrumVisible,const QVector<WfsTimelineSpectrum::Layer> &layers)
     {
-        const bool changed=scheduledEffects!=scheduled || timelineSpectrumVisible!=spectrumVisible ||
+        bool changed=scheduledEffects!=scheduled || timelineSpectrumVisible!=spectrumVisible ||
             timelineSpectrumLayers.size()!=layers.size();
         scheduledEffects=scheduled;timelineSpectrumVisible=spectrumVisible;timelineSpectrumLayers=layers;
-        if(scheduled && layers.size()==1){
-            gradientPhase=layers.first().gradientPhase;curvePhase=layers.first().curvePhase;
+        if(scheduled){
+            motionTimer->stop();
+            // Timeline owns displayed Spectrum state; setBands() still
+            // supplies the legacy overlay envelopes, not a second smoother.
+            const auto nextBands=layers.isEmpty()?targetBands:layers.first().bands;
+            const auto nextPeaks=layers.isEmpty()?QVector<float>{}:layers.first().peaks;
+            changed=changed || bands!=nextBands || peakLevels!=nextPeaks;
+            bands=nextBands;peakLevels=nextPeaks;peakTicks.clear();
+            if(layers.size()==1){
+                const auto &settings=layers.first().settings;
+                // Do not request extra paints for phases unused by this mode.
+                changed=changed || (settings.gradient && gradientPhase!=settings.gradientPhase) ||
+                    (settings.mode==1 && curvePhase!=settings.curvePhase);
+                gradientPhase=settings.gradientPhase;curvePhase=settings.curvePhase;
+            }
         }
         if(changed || (scheduled && layers.size()>1))update();
     }
@@ -813,6 +827,14 @@ public:
         // Do not rebuild the full-size background for ordinary Spectrum animation.
         // Only audio-reactive background effects consume these smoothed energy values.
         if (hasAudioReactiveBackgroundEffects()) gpuBackgroundDirty = true;
+        if (scheduledEffects) {
+            motionTimer->stop();
+            // Preserve raw band presence for non-Spectrum overlays in gaps.
+            if (timelineSpectrumLayers.isEmpty() && bands!=targetBands) {
+                bands=targetBands;peakLevels.clear();update();
+            }
+            return;
+        }
         if (bands.size() != targetBands.size()) {
             bands = targetBands; // First sample: no ramp from stale values.
             peakLevels = targetBands;
@@ -1636,9 +1658,11 @@ protected:
         if(specialSpectrum){
             // Multi-Spectrum composition uses the existing offscreen CPU renderer.
             // Top track is painted last. Single-layer rendering retains the GPU path.
-            if(timelineSpectrumVisible && !bands.isEmpty())
+            if(timelineSpectrumVisible)
                 for(auto it=timelineSpectrumLayers.crbegin();it!=timelineSpectrumLayers.crend();++it)
-                    SpectrumRenderer::paint(p,QRectF(rect()),bands,*it,peakLevels);
+                    if(!it->bands.isEmpty())
+                        SpectrumRenderer::paint(p,QRectF(rect()),it->bands,it->settings,
+                            it->settings.peakHold?it->peaks:QVector<float>{});
             if(!timelineBlank && videoImage.isNull() && !message.isEmpty()){
                 p.setPen(QColor(235,238,242,210));
                 p.drawText(rect().adjusted(10,10,-10,-10),Qt::AlignCenter|Qt::TextWordWrap,message);
@@ -2338,7 +2362,7 @@ private:
     bool timelineBlank=false;
     WfsAnimation::VideoFrame timelineVideoFrame;
     bool scheduledEffects=false,timelineSpectrumVisible=false;
-    QVector<SpectrumRenderSettings> timelineSpectrumLayers;
+    QVector<WfsTimelineSpectrum::Layer> timelineSpectrumLayers;
     QString timelineBlankReason;
     std::function<void(qint64,qint64,double)> imageCommittedCallback;
     qint64 committedFrameStartUs=-1,committedFrameEndUs=-1;
@@ -5326,6 +5350,7 @@ void MainWindow::setTimelinePreviewBlank(bool blank,const QString &reason,bool r
 }
 void MainWindow::clearTimelineAudio()
 {
+    resetTimelineSpectrum();
     spectrumTimer->stop();spectrumAnalyzer->stop();
     spectrumDisplay->setBands(QVector<float>());
     spectrumOverlay->setBands(QVector<float>());
@@ -5435,17 +5460,19 @@ void MainWindow::leaveTimelineEffects()
     spectrumOverlay->setTimelineEffectLayers(false,false,{});
     spectrumDisplay->setTimelineEffectLayers(false,false,{});
     timelineEffectsActive=false;appliedEffectState=QJsonObject();
+    resetTimelineSpectrum();
     timelineEffectCache.clear();appliedEffectIds.clear();effectSelectionValid=false;
 }
 void MainWindow::refreshTimelineEffectCache(const WfsEffectPlan::Plan &plan)
 {
     // Decode only when the Timeline model changes, not on every transport tick.
+    resetTimelineSpectrum();
     timelineEffectCache.clear();
     for(const auto &item:plan.items)
         timelineEffectCache.insert(quint64(item.id),QJsonDocument::fromJson(QByteArray::fromStdString(item.properties)).object());
     appliedEffectIds.clear();effectSelectionValid=false;
 }
-void MainWindow::applyTimelineEffects(const WfsEffectPlan::Plan &plan,qint64 position)
+void MainWindow::applyTimelineEffects(const WfsEffectPlan::Plan &plan,qint64 position,bool spectrumReady)
 {
     if(!timelineEffectsActive)return;
     const auto active=plan.at(position);
@@ -5453,7 +5480,7 @@ void MainWindow::applyTimelineEffects(const WfsEffectPlan::Plan &plan,qint64 pos
     for(const auto *item:active)ids.append(quint64(item->id));
     const bool animated=std::any_of(active.begin(),active.end(),[](const auto *item){return !item->animation.curves.empty();});
     const bool selectionChanged=!effectSelectionValid || ids!=appliedEffectIds || animated;
-    QVector<SpectrumRenderSettings> layers;
+    QVector<WfsTimelineSpectrum::Layer> layers;
     if(selectionChanged){
         QJsonObject state=sourceEffectState;
         {
@@ -5485,11 +5512,30 @@ void MainWindow::applyTimelineEffects(const WfsEffectPlan::Plan &plan,qint64 pos
         }
         appliedEffectIds=ids;effectSelectionValid=true;
     }
-    for(const auto *item:active)if(item->type=="Spectrum")
-        layers.append(spectrumClipSettings(WfsEffects::animatedProperties(timelineEffectCache.value(quint64(item->id)),
-            item->animation,position-item->start,item->end-item->start),position-item->start));
+    std::set<std::uint64_t> spectrumIds;
+    const auto sample=[this](WfsTimelineSpectrum::Time at){
+        return WfsTimelineSpectrum::fromVector(timelineAudio->spectrum(at));
+    };
+    for(const auto *item:active)if(item->type=="Spectrum"){
+        spectrumIds.insert(item->id);
+        layers.append(WfsTimelineSpectrum::layerAt(timelineSpectrumBank,*item,
+            timelineEffectCache.value(quint64(item->id)),position,sample,spectrumReady));
+    }
+    if(spectrumReady)timelineSpectrumBank.retain(spectrumIds);
     spectrumOverlay->setTimelineEffectLayers(plan.scheduled,!layers.isEmpty(),layers);
     spectrumDisplay->setTimelineEffectLayers(plan.scheduled,!layers.isEmpty(),layers);
+}
+
+void MainWindow::resetTimelineSpectrum()
+{
+    timelineSpectrumBank.reset();
+}
+QVector<float> MainWindow::sampleTimelineSpectrum(qint64 position)
+{
+    return WfsTimelineSpectrum::toVector(timelineSpectrumBank.rawAt(position,
+        [this](WfsTimelineSpectrum::Time at){
+            return WfsTimelineSpectrum::fromVector(timelineAudio->spectrum(at));
+        }));
 }
 
 void MainWindow::showTimelineSpectrum(const QVector<float> &bands)

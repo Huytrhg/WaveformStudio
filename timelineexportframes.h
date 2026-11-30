@@ -2,6 +2,8 @@
 #define WFS_TIMELINE_EXPORT_FRAMES_H
 #include "timelineeffectplan.h"
 #include "timelinevisualsettings.h"
+#include "timelinespectrumframes.h"
+#include <functional>
 #include "timelinespectrumfft.h"
 #include "timelineaudiorules.h"
 #include "effectprojectstate.h"
@@ -73,7 +75,9 @@ public:
     }
     bool needsBands(qint64 pos) const {return !effects_.at(pos).empty();}
     qint64 directFrames() const{return directFrames_;}
-    QImage compose(const QImage &source,std::uint64_t videoId,qint64 pos,const QVector<float> &bands,bool knownOpaque=false){
+    using SampleAt=std::function<QVector<float>(qint64)>;
+    QImage compose(const QImage &source,std::uint64_t videoId,qint64 pos,const QVector<float> &bands,
+                   bool knownOpaque=false,const SampleAt &sampleAt={}){
         struct Active{const WfsEffectPlan::Item *item;QJsonObject properties;};
         std::vector<Active> active;
         for(const auto *item:effects_.at(pos))active.push_back({item,WfsEffects::animatedProperties(
@@ -105,7 +109,7 @@ public:
         const auto transform=video==videos_.end()?WfsAnimation::VideoFrame{}:
             WfsAnimation::videoAt(video->second.animation,pos-video->second.timing.start,video->second.timing.duration);
         if(active.empty()){
-            spectra_.clear();bokehId_=0;
+            spectra_.retain({});bokehId_=0;
             if(knownOpaque && transform==WfsAnimation::VideoFrame{} && source.size()==size_ &&
                source.format()==QImage::Format_RGBA8888){
                 ++directFrames_;return source; // Borrowed decoder bytes remain alive through encoder.send().
@@ -154,33 +158,31 @@ public:
         }
         if(glow)EffectOverlayRenderer::paintGlow(p,target,overlaySettings(glow->properties,glow->item->type),
             glowEnergy_,(pos-glow->item->start)/1000.0);
-        // All Spectrum layers use the shared CPU renderer, bottom to top.
+        // Spectrum uses the same 30Hz project-time state as Timeline Preview,
+        // independent of encoder FPS. Production supplies intermediate and
+        // history FFT windows; synthetic callers without a sampler supply a
+        // constant target for the current compose call.
+        const auto sample=[&](WfsTimelineSpectrum::Time at){
+            return WfsTimelineSpectrum::fromVector(at==pos || !sampleAt?bands:sampleAt(at));
+        };
         std::set<std::uint64_t> present;
         for(auto it=active.rbegin();it!=active.rend();++it)if(it->item->type=="Spectrum"){
-            present.insert(it->item->id);auto &memory=spectra_[it->item->id];
-            const auto s=spectrumClipSettings(it->properties,pos-it->item->start);
-            if(memory.bands.size()!=bands.size()){memory.bands=bands;memory.peaks=bands;memory.holds.fill(0,bands.size());}
-            for(int i=0;i<bands.size();++i){
-                const float delta=bands[i]-memory.bands[i];
-                const qreal rate=delta>0?0.52:(s.mode==1?0.08+0.92*s.curveReleaseSpeed/100.0:0.32);
-                memory.bands[i]+=float(delta*response(rate,30));
-                if(bands[i]>=memory.peaks[i]){memory.peaks[i]=bands[i];memory.holds[i]=qMax(1,qRound(fps_*0.264));}
-                else if(memory.holds[i]>0)--memory.holds[i];
-                else memory.peaks[i]=qMax(memory.bands[i],memory.peaks[i]-float(0.008*30/fps_));
-            }
-            SpectrumRenderer::paint(p,canvas,memory.bands,s,s.peakHold?memory.peaks:QVector<float>{});
+            present.insert(it->item->id);
+            const auto layer=WfsTimelineSpectrum::layerAt(spectra_,*it->item,
+                snapshots_.at(it->item->id),pos,sample);
+            SpectrumRenderer::paint(p,canvas,layer.bands,layer.settings,
+                layer.settings.peakHold?layer.peaks:QVector<float>{});
         }
-        for(auto it=spectra_.begin();it!=spectra_.end();)if(!present.count(it->first))it=spectra_.erase(it);else ++it;
+        spectra_.retain(present);
         p.end();return image;
     }
 private:
     qreal response(qreal rate,int updatesPerSecond)const{return 1-std::pow(1-rate,double(updatesPerSecond)/fps_);}
-    struct Memory{QVector<float> bands,peaks;QVector<int> holds;};
     QSize size_;int fps_;
     WfsEffectPlan::Plan effects_;
     std::map<std::uint64_t,QJsonObject> snapshots_;
     std::map<std::uint64_t,WfsProject::Clip> videos_;
-    std::map<std::uint64_t,Memory> spectra_;
+    WfsTimelineSpectrum::Bank spectra_;
     SpectrumExportFrames bokeh_;EffectOverlayRenderer ambient_;
     std::uint64_t bokehId_=0;
     qint64 directFrames_=0;

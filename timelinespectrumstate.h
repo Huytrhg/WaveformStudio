@@ -1,0 +1,79 @@
+#ifndef WFS_TIMELINE_SPECTRUM_STATE_H
+#define WFS_TIMELINE_SPECTRUM_STATE_H
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <map>
+#include <set>
+namespace WfsTimelineSpectrum {
+using Time=std::int64_t;
+using Bands=std::array<float,64>;
+constexpr Time Rate=30,HistorySteps=150;
+constexpr Time HoldMs=264;
+constexpr double PeakDecayPerSecond=0.24;
+inline Time sampleIndex(Time ms){return ms<0?0:((ms+1)*Rate-1)/1000;}
+inline Time sampleTime(Time index){return index*1000/Rate;}
+struct Response {int mode=0,release=80;};
+struct State {
+    Bands bands{},peaks{};
+    std::array<Time,64> holdUntil{};
+    Time time=-1;
+    void advance(const Bands &raw,Time at,Response settings){
+        if(time<0){bands=peaks=raw;holdUntil.fill(at+HoldMs);time=at;return;}
+        if(at<=time)return;
+        const double steps=double(at-time)*Rate/1000.0;
+        const double attack=settings.mode==4?0.34:0.52;
+        const double release=settings.mode==4?0.22:(settings.mode==1?
+            0.08+0.92*std::clamp(settings.release,0,100)/100.0:0.32);
+        const double up=1-std::pow(1-attack,steps),down=1-std::pow(1-release,steps);
+        for(std::size_t i=0;i<bands.size();++i){
+            const float delta=raw[i]-bands[i];
+            bands[i]+=float(delta*(delta>0?up:down));
+            if(raw[i]>=peaks[i]){peaks[i]=raw[i];holdUntil[i]=at+HoldMs;}
+            else if(at>holdUntil[i]){
+                const Time decay=at-std::max(time,holdUntil[i]);
+                peaks[i]=std::max(bands[i],peaks[i]-float(PeakDecayPerSecond*decay/1000.0));
+            }
+        }
+        time=at;
+    }
+};
+// One bank per Timeline consumer. Raw samples are shared between layers, but
+// response/peak history is owned by clip ID. No unbounded project-size cache.
+class Bank {
+public:
+    void reset(){states_.clear();raw_.clear();}
+    void retain(const std::set<std::uint64_t> &active){
+        for(auto it=states_.begin();it!=states_.end();)
+            if(!active.count(it->first))it=states_.erase(it);else ++it;
+    }
+    template<class Sample> Bands rawAt(Time at,Sample &&sample){
+        const auto found=raw_.find(at);if(found!=raw_.end())return found->second;
+        const Bands values=sample(at);
+        raw_.emplace(at,values);
+        while(raw_.size()>256)raw_.erase(raw_.begin());
+        return values;
+    }
+    template<class Sample,class Settings> const State &evaluate(std::uint64_t id,Time start,Time position,
+                                                                Sample &&sample,Settings &&settings){
+        const Time current=sampleIndex(position),first=sampleIndex(start);
+        auto &entry=states_[id];
+        if(entry.start!=start || entry.index>current || current-entry.index>HistorySteps){
+            entry=Entry{};entry.start=start;
+        }
+        const Time from=entry.index<0?std::max(first,current-HistorySteps):entry.index+1;
+        for(Time index=from;index<=current;++index){
+            const Time at=std::max(start,sampleTime(index));
+            entry.state.advance(rawAt(at,sample),at,settings(at));
+            entry.index=index;
+        }
+        return entry.state;
+    }
+private:
+    struct Entry {Time start=-1,index=-1;State state;};
+    std::map<std::uint64_t,Entry> states_;
+    std::map<Time,Bands> raw_;
+};
+}
+#endif

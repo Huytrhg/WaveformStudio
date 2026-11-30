@@ -213,6 +213,16 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         mixed.close();
         for(auto &entry:sources){entry.second.pcm.reset();if(!entry.second.pcmPath.isEmpty())QFile::remove(entry.second.pcmPath);}
         if(!mixed.open(QIODevice::ReadOnly))throw QStringLiteral("Cannot reopen mixed audio cache.");
+        const auto readMixedSpectrum=[&](qint64 position){
+            check(control);
+            const qint64 offset=position*FramesPerMs*BytesPerFrame;
+            if(!mixed.seek(offset))throw QStringLiteral("Cannot seek mixed audio cache.");
+            QByteArray pcm=mixed.read(FftSize*BytesPerFrame);
+            const qint64 expected=std::min<qint64>(FftSize*BytesPerFrame,mixed.size()-offset);
+            if(pcm.size()!=expected || expected<0)throw QStringLiteral("Cannot read mixed audio cache.");
+            pcm.append(QByteArray(FftSize*BytesPerFrame-pcm.size(),'\0'));
+            return spectrumFromPcm(pcm);
+        };
         const qint64 mixMs=wall.elapsed()-probeMs-audioDecodeMs;
         const qint64 renderStartMs=wall.elapsed();
         const QString staged=tmp.filePath("result.mp4");
@@ -294,17 +304,10 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
                 }
                 decodeNs+=step.nsecsElapsed();step.restart();
                 QVector<float> bands;
-                if(composer.needsBands(position)){
-                    const qint64 offset=position*FramesPerMs*BytesPerFrame;
-                    if(!mixed.seek(offset))throw QStringLiteral("Cannot seek mixed audio cache.");
-                    QByteArray pcm=mixed.read(FftSize*BytesPerFrame);
-                    const qint64 expected=std::min<qint64>(FftSize*BytesPerFrame,mixed.size()-offset);
-                    if(pcm.size()!=expected || expected<0)throw QStringLiteral("Cannot read mixed audio cache.");
-                    pcm.append(QByteArray(FftSize*BytesPerFrame-pcm.size(),'\0'));
-                    bands=spectrumFromPcm(pcm);
-                }
+                if(composer.needsBands(position))bands=readMixedSpectrum(position);
                 fftNs+=step.nsecsElapsed();step.restart();
-                const auto output=composer.compose(input,segment.clipId,position,bands,source && source->opaque);
+                const auto output=composer.compose(input,segment.clipId,position,bands,
+                    source && source->opaque,readMixedSpectrum);
                 composeNs+=step.nsecsElapsed();step.restart();
                 if(output.bytesPerLine()!=o.size.width()*4)throw QStringLiteral("Invalid output frame stride.");
                 encoder.send(output.constBits(),output.sizeInBytes());

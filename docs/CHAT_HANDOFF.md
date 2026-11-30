@@ -13,8 +13,10 @@ FPS, 8.376ms average paint, 2359/2391 GPU frames native, zero GPU errors.
 See OPT2_1A_HUD_SUMMARY.md and OPT2_1A_HUD_RESULTS_2026-11-30.md.
 The user has explicitly accepted OPT-2.1a on 2026-11-30: smoother
 Preview and no remaining Loading symptom. Accepted runtime dc0d8b0.
-See OPT2_1A_ACCEPTANCE_2026-11-30.md. This acceptance update changes
-documentation only. OPT-2.1b is next, not yet implemented.
+See OPT2_1A_ACCEPTANCE_2026-11-30.md. Current candidate: OPT-2.1b shared
+Timeline Spectrum timing/state, based on 0f7596a4e9c3016b1a1ac919b067cf1b3a465a8c.
+See OPT2_1B_SHARED_SPECTRUM_STATE.md. Candidate awaiting Windows validation;
+accepted OPT-2.1a runtime remains dc0d8b0.
 
 ## User agreement and delivery workflow
 
@@ -55,7 +57,7 @@ documentation only. OPT-2.1b is next, not yet implemented.
    correct frame presentation and associated Preview smoothness: ACCEPTED
    by user on 2026-11-30 at dc0d8b0. Keep this runtime as the stable
    rollback boundary. OPT-2.1b Spectrum sampling/smoothing consistency
-   is next, not started. Remaining effects, color, animation and audio
+   has begun: common 30Hz state candidate awaiting Windows validation. Remaining effects, color, animation and audio
    consistency still pending.
 3. OPT-3 GPU Export Acceleration: planned.
 4. OPT-4 Long Project Optimization: planned.
@@ -194,7 +196,8 @@ CPU fallback 30.2 paint FPS at 2584cc1. Latest GPU report zero errors,
 2359 native presents of 2391 GPU frames. See the acceptance and results
 documents for scope and metric caveats. Do not reopen FPS work without
 new evidence; preserve the accepted runtime and user NV12 constraint.
-OPT-2.1b is next, not started.
+OPT-2.1b candidate implemented; see its own technical note and test scope.
+Do not reopen accepted OPT-2.1a unless an actual regression is observed.
 Standalone exact current Gate header and test Git blobs verified and built
 on Linux: 2056 checks pass with warnings-as-errors and with ASan/UBSan.
 This only covers unchanged timestamp Gate logic; Qt/D3D11 integration has
@@ -204,29 +207,35 @@ test paused responsiveness and resumed native mode.
 
 ## Next chat: what to do
 
-1. Fetch current HEAD; read this file, OPTIMIZATION_ROADMAP.md and
-   OPT2_1A_ACCEPTANCE_2026-11-30.md. OPT-2.1a is accepted. Do not ask
-   for repeated Loading/FPS/Diagnostics/QSV tests to close it. No
-   additional runtime changes in the acceptance commit.
-2. Start OPT-2.1b with a read-only audit of Preview and Export Spectrum
-   timing/sampling/smoothing and state. Reopen the exact current source.
-   Review Timeline's 50ms spectrum sampling and 16ms motion updates
-   versus per-export-frame smoothing; compare reset/seek, per-clip
-   state, Peak Hold, FFT source, sample timestamps and renderer settings.
-   Use the OPT-2 baseline review as the initial Bars test case. Numeric
-   band response and rendering/color differences must be distinguished.
-3. Preserve dc0d8b0 as the accepted runtime rollback boundary. Do not
-   modify NV12 conversion/downscale, frame ownership/pacing, native
-   D3D11 presentation, seek image handoff, HUD or OPT-1 TCP transport
-   incidentally. No FPS chasing or previous failed conversion experiment
-   without new evidence and explicit approval.
-4. If old media/project attachments are needed and unavailable, request
-   only the required file again. Do not ask for a recording while the app
-   runs. Keep source changes narrowly scoped and tests meaningful. Update
-   roadmap and handoff on each meaningful result; deliver an exact
-   runtime-only overlay after source changes. Windows visual/runtime
-   validation remains the user's role.
-5. If a specific Preview regression returns, investigate actual evidence
-   (WFS-SEEK/WFS-PREVIEW, renderer state, timings) against the accepted
-   checkpoint. Avoid reopening earlier failed timestamp patches. Preserve
-   the Loading fix and OPT-1; roll back only the implicated new change.
+1. Fetch current HEAD and read this file, OPTIMIZATION_ROADMAP.md,
+   OPT2_1A_ACCEPTANCE_2026-11-30.md and OPT2_1B_SHARED_SPECTRUM_STATE.md.
+   OPT-2.1a is accepted; OPT-2.1b first candidate delivered, not accepted.
+2. Candidate shares a fixed 30Hz project-time FFT sample grid, per-clip
+   attack/release and timed Peak Hold between Timeline Preview and Export.
+   Source Preview and legacy source export are unchanged. Timeline
+   Spectrum bypasses its old 16ms motion smoother; raw overlay envelopes
+   retain the old 50ms Preview sampling gate and per-output-frame export
+   path. No GPU rendering or NV12 rewrite. Cold seek/large jump warms up
+   at most 151 samples per clip (~5s); it is not exact full-history
+   reconstruction and may add synchronous GUI work. Raw cache capped
+   at 256 timestamps. Repeated position does not advance state.
+3. Exact published pure C++ core/test blobs executed on Linux: 25,441
+   checks pass, also ASan/UBSan. Qt FrameComposer parity test added but
+   not run; no Windows/Qt SDK here. User should install the runtime-only
+   overlay, Rebuild Release, compare original OPT-2 project at matching
+   times (e.g. 8s, 15s) with a fresh 30fps QSV export. Test Pause/seek,
+   continuous playback, CPU/Hybrid, Peak Hold and overlapping Spectrum
+   clips after the simple Bars case. Ask for concise observations,
+   optionally paired still screenshots, not screen recording. If seek
+   is slower, record it; do not undo the Loading fix. No repeated
+   three-encoder performance benchmark.
+4. Preserve dc0d8b0 as accepted rollback boundary. Do not alter NV12,
+   QVideoFrame conversion/downscale, native presentation, timestamp
+   Gate, HUD, audio mix/FFT algorithm, or OPT-1 TCP export transport.
+   If candidate regresses, roll back only its runtime files (and remove
+   the two new headers). No forced CPU fallback or arbitrary amplitude
+   correction. Exact raster/overlay consistency remains subsequent work.
+5. Update handoff and roadmap after user feedback; do not mark OPT-2.1b
+   accepted solely from standalone tests. If old attachments are needed
+   and unavailable, request only those files. Keep notes/tests on GitHub
+   and deliver exact changed/new runtime files only.

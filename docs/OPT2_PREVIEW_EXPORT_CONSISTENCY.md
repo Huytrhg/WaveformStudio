@@ -92,3 +92,14 @@ compression and video-player color conversion.
   output validation and safe saving continue working.
 - The user accepts the Windows visual and interaction results. Only then mark
   OPT-2 complete and move to OPT-3.
+
+## OPT-2.1b implementation follow-up (2026-11-30)
+
+OPT-2.1a was accepted at dc0d8b0. The first OPT-2.1b candidate is
+implemented from 0f7596a: common fixed project-time Spectrum grid,
+per-clip response and timed Peak Hold. See OPT2_1B_SHARED_SPECTRUM_STATE.md
+for source audit, scope, limitations, exact standalone tests and Windows
+validation. The initial audit above is historical; the request for a
+Preview recording is superseded by the user's constraint against
+recording while the app runs. Use short observations or paired still
+images if necessary. No complete OPT-2 consistency claim yet.

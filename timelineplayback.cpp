@@ -28,7 +28,13 @@ TimelinePlayback::TimelinePlayback(MainWindow *window) : QObject(window),window_
     connect(&tickTimer_,&QTimer::timeout,this,[this]{tick();});
     connect(&seekTimer_,&QTimer::timeout,this,[this]{if(active_)beginAt(position_);});
     connect(window_->timelineAudio,&TimelineAudio::waveformReady,this,[this]{
-        if(active_ && !running_){spectrumClock_.invalidate();updateUi();}
+        if(active_){
+            // Audio cache readiness invalidates any samples computed
+            // before the source became available.
+            window_->resetTimelineSpectrum();
+            spectrumClock_.invalidate();
+            if(!running_)updateUi();
+        }
     });
     connect(window_->timelineWidget,&TimelineWidget::historyChanged,this,[this]{
         if(!active_ || refreshQueued_)return;
@@ -145,6 +151,7 @@ void TimelinePlayback::seek(qint64 position)
         updateUi();return;
     }
     stopSeekFrameWatch();
+    window_->resetTimelineSpectrum();
     position_=target;
     window_->showTimelineSpectrum(QVector<float>());
     window_->setTimelinePreviewBlank(true,tr("Seeking Timeline frame"),false);
@@ -347,13 +354,17 @@ void TimelinePlayback::updateUi()
     const auto frame=it==videoAnimations_.end()?WfsAnimation::VideoFrame{}:
         WfsAnimation::videoAt(it->second.animation,position_-it->second.timing.start,it->second.timing.duration);
     window_->applyTimelineVideoFrame(frame);
-    window_->applyTimelineEffects(effectPlan_,position_);
+    const bool spectrumReady=!seekTimer_.isActive() &&
+        (phase_==Phase::Media || phase_==Phase::Gap);
+    window_->applyTimelineEffects(effectPlan_,position_,spectrumReady);
     const bool playing=running_ && !seekTimer_.isActive() && (phase_==Phase::Gap ||
         (phase_==Phase::Media && window_->player->playbackState()==QMediaPlayer::PlayingState &&
          window_->player->mediaStatus()!=QMediaPlayer::StalledMedia));
     window_->timelineAudio->sync(position_,playing,sourceMuted_?0.0f:window_->audioOutput->volume());
-    if(!effectPlan_.items.empty() && phase_!=Phase::Waiting && phase_!=Phase::End && (!spectrumClock_.isValid() || (running_ && spectrumClock_.elapsed()>=50))){
-        spectrumClock_.restart();window_->showTimelineSpectrum(window_->timelineAudio->spectrum(position_));
+    // Preserve the existing envelope cadence for non-Spectrum overlays.
+    // Spectrum layers themselves use the shared project-time grid.
+    if(!effectPlan_.items.empty() && spectrumReady && (!spectrumClock_.isValid() || (running_ && spectrumClock_.elapsed()>=50))){
+        spectrumClock_.restart();window_->showTimelineSpectrum(window_->sampleTimelineSpectrum(position_));
     }
     window_->timelineWidget->setPlayhead(position_);
     if(!window_->isSeeking){

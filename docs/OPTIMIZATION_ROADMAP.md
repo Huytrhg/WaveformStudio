@@ -10,7 +10,7 @@ Development branch: feature/b4.3.3-gaussian-glow-filled
 | Phase | Agreed name | Agreed scope | Current status |
 |---|---|---|---|
 | OPT-1 | Core Performance & Profiling | Optimize FFT, clip lookup and Export; add performance statistics. | Accepted as the working baseline for the reported tests; hotfix published. |
-| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b Spectrum timing/smoothing next, not started. NV12 conversion unchanged. |
+| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b shared Spectrum timing/state candidate implemented; Windows validation pending. NV12 conversion unchanged. |
 | OPT-3 | GPU Export Acceleration | Accelerate compositing, reduce CPU/GPU transfers, leverage Intel Quick Sync. | Planned, after OPT-2. |
 | OPT-4 | Long Project Optimization | Manage cache, RAM, Timeline and Audio for long projects. | Planned. |
 | OPT-5 | Stability & Release | Stress testing, error handling, project recovery and release preparation. | Planned. |
@@ -71,10 +71,11 @@ old Phase 6F snapshots must not replace it blindly.
   paused current-frame readback, image-commit seek gate, paint/HUD
   optimization and the OPT-1 TCP export hotfix. User rejected NV12
   conversion experiments. No additional FPS work needed for acceptance.
-- Next: OPT-2.1b Spectrum Preview/Export Consistency, beginning with
-  source audit of timing, FFT sampling, smoothing, per-clip state,
-  seek/reset and Peak Hold. No implementation yet. Shared Spectrum
-  timing/state and remaining effects/color/animation/audio consistency
-  work have not been completed by OPT-2.1a.
+- OPT-2.1b first candidate: shared project-time 30Hz FFT sampling
+  and per-clip response/Peak Hold state, bounded seek warm-up.
+  See OPT2_1B_SHARED_SPECTRUM_STATE.md. Standalone tests pass; Qt
+  integration/Windows visual and performance validation pending.
+  Remaining overlay envelopes, raster/geometry/color/animation
+  consistency and full OPT-2 acceptance are not yet complete.
 - Read CHAT_HANDOFF.md when continuing in a new chat; update it with
   current commits, Windows evidence and next steps.

@@ -64,6 +64,30 @@ private slots:
         FrameComposer wipe(size,30,doc.timeline);const auto frame=wipe.compose(source,1,250,{});
         QVERIFY(frame.pixelColor(50,45).red()>200);QCOMPARE(frame.pixelColor(110,45),QColor(Qt::black));
     }
+    void spectrumTimeGridParity(){
+        auto doc=WfsProject::emptyDocument();const QSize size(160,90);
+        auto clip=spectrum(1,17,3000,0);
+        auto props=QJsonDocument::fromJson(QByteArray::fromStdString(clip.effectJson)).object();
+        props["PeakHoldEnabled"]=1;clip.effectJson=QJsonDocument(props).toJson(QJsonDocument::Compact).toStdString();
+        doc.timeline.tracks[2].clips={clip};
+        QImage source(size,QImage::Format_RGBA8888);source.fill(Qt::black);
+        const FrameComposer::SampleAt sample=[](qint64 t){
+            QVector<float> values(64);
+            for(int i=0;i<64;++i)values[i]=float((t/37+i*13)%101)/100;
+            return values;
+        };
+        QImage reference;
+        for(int fps:{24,25,30,50,60}){
+            FrameComposer composer(size,fps,doc.timeline);
+            QImage frame;
+            for(qint64 i=0;i<=fps*2;++i){
+                const qint64 t=i*1000/fps;
+                frame=composer.compose(source,0,t,sample(t),false,sample);
+            }
+            QVERIFY(!frame.isNull());
+            if(reference.isNull())reference=frame;else QCOMPARE(frame,reference);
+        }
+    }
     void silentAndMixedFft(){
         QByteArray pcm(FftSize*4,'\0');
         const auto silent=spectrumFromPcm(pcm);QCOMPARE(silent.size(),64);
