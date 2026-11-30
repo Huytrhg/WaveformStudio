@@ -4,7 +4,9 @@ Date: 2026-11-30
 Branch: feature/b4.3.3-gaussian-glow-filled
 Base: 27003d57c15f6e2ecc0d48a8f88e8f162366d412
 Known working Loading-fix runtime: b9c75a14595197f7838e37a3520f05f6dde4edbb
-Status: implemented, awaiting Windows testing; OPT-2.1a not yet accepted.
+Status: Windows user Diagnostics received; intended paint routing and
+reported performance improvement validated for the sampled Bars runs.
+OPT-2.1a final visual/smoothness acceptance remains pending.
 
 ## Evidence and scope
 
@@ -98,3 +100,12 @@ unchanged. The full GPU runtimeStats text is still generated for the GPU
 HUD; it may be another profiling overhead if needed later. Do not promise
 25-30 FPS, or decide to change NV12 conversion/threads or Spectrum pacing
 before measuring this candidate.
+
+## Windows results follow-up
+
+See OPT2_1A_PREVIEW_PAINT_RESULTS_2026-11-30.md for both user reports and
+interpretation. Hybrid GPU 23.5 rolling paint FPS, 304/305 native frames,
+no errors; CPU fallback 30.2 rolling paint FPS, zero GPU scene prep/builds.
+Preserve NV12/QVideoFrame conversion and downscale at explicit user request.
+A lightweight HUD summary is a possible next optimization; no new runtime
+change made in that review.

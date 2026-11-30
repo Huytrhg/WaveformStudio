@@ -93,3 +93,12 @@ on 27003d5; see OPT2_1A_PREVIEW_PAINT_OPTIMIZATION.md. This review is the
 historical before-patch baseline. No NV12 conversion/worker-thread change.
 The missing GPU diagnostics section was traced to a missing %6 placeholder
 in SpectrumDisplay::diagnosticsText and is corrected in the candidate.
+
+## Post-patch results and conversion constraint
+
+See OPT2_1A_PREVIEW_PAINT_RESULTS_2026-11-30.md. Both renderer Diagnostics
+were supplied for 2584cc1. User explicitly rejected further NV12 conversion
+experiments because the prior attempt was much worse. Preserve the existing
+conversion/downscale pipeline; earlier speculative NV12/worker-thread options
+are not authorized. The next optional low-scope target is HUD diagnostics
+construction in the hot paint path, not video conversion.

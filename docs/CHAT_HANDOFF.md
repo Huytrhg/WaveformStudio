@@ -6,9 +6,10 @@ Authoritative development branch: feature/b4.3.3-gaussian-glow-filled
 Read this document and docs/OPTIMIZATION_ROADMAP.md before continuing. Fetch
 the current branch HEAD and verify the source; this note is not a substitute
 for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37a3520f05f6dde4edbb.
-Current candidate: single-file Preview paint optimization in the commit carrying
-this document, based on 27003d57c15f6e2ecc0d48a8f88e8f162366d412.
-Its mainwindow.cpp Git blob is 0c3d5a09476c294fbdabff08e23a9c37a01c4a2f.
+Latest tested runtime: 2584cc13a3f755a89718da323a982545233d61d5
+(Preview paint optimization; mainwindow.cpp blob
+0c3d5a09476c294fbdabff08e23a9c37a01c4a2f).
+This update records the user's two Diagnostics reports; documentation only.
 
 ## User agreement and delivery workflow
 
@@ -121,6 +122,18 @@ not require old media uploads unless genuinely needed and unavailable.
   avg 0.607ms. Cumulative 57.7s includes a ~29.5s gap; do not treat the
   cumulative FPS as steady-state. User report ends before native counters.
   This diagnostic baseline remains the comparison point for the next candidate.
+- 2584cc1: user supplied both Renderer Diagnostics after the single-file
+  paint optimization. Hybrid GPU 23.5 rolling paint FPS vs 18.9 before
+  (+24.3%), paint avg 9.537ms vs 12.262ms (-22.2%), coalesced updates
+  92/392 vs 262/823. Native ACTIVE, 304/305 GPU frames native, errors 0,
+  DXGI Present avg 0.3036ms. CPU fallback 30.2 rolling paint FPS,
+  paint avg 6.706ms, zero GPU scene prep/builds, 591 direct Qt paints.
+  CPU report includes earlier cumulative GPU/callback samples; compare
+  per-mode reset counters and avoid treating HUD FPS as unique video FPS.
+  See OPT2_1A_PREVIEW_PAINT_RESULTS_2026-11-30.md. The user explicitly
+  rejected repeating NV12 conversion changes: previous attempt was much
+  worse. Preserve current QVideoFrame::toImage/downscale/pacing. No
+  conversion rewrite or worker-thread change without explicit approval.
 - After Open Project, saved Source Preview may be restored; ordinary Play
   can play the source without moving the Timeline Playhead. Enter Timeline
   Preview before testing timeline transport. This is a separate existing
@@ -157,7 +170,14 @@ in explicit CPU fallback. See OPT2_1A_PREVIEW_PAINT_OPTIMIZATION.md for exact
 scope, delivery, limits and validation. The user's diagnostics snapshot now
 has its missing sixth format placeholder restored, and FPS appears first in
 the HUD. Keep timestamp gate, native presentation and export untouched.
-The candidate has static checks only; Windows validation is pending.
+Windows Diagnostics now confirms the intended paint routes and improved
+reported FPS in both modes (CPU has no numerical prior baseline). Full
+closure still requires user visual/smoothness acceptance; latest short
+message supplies metrics, not explicit visual confirmation. Optional next
+narrow target: HUD calls runtimeStats().section(...) each paint, building
+the full report and invoking 14 percentile sorts unnecessarily. Keep
+full diagnostics on demand and use a lightweight first-line summary
+for HUD only. Exact overhead is unmeasured; no new source patch yet.
 Standalone exact current Gate header and test Git blobs verified and built
 on Linux: 2056 checks pass with warnings-as-errors and with ASan/UBSan.
 This only covers unchanged timestamp Gate logic; Qt/D3D11 integration has
@@ -170,20 +190,16 @@ test paused responsiveness and resumed native mode.
 1. Fetch current HEAD and read the latest OPT2_1A_GPU_STILL_PRESENTATION.md
    and this file. Confirm whether user has installed the latest candidate.
    Do not overwrite subsequent changes or recreate failed patches.
-2. Candidate paint optimization delivered: only mainwindow.cpp changes.
-   Read OPT2_1A_PREVIEW_PAINT_OPTIMIZATION.md and the pre-patch
-   OPT2_1A_PREVIEW_CADENCE_REVIEW_2026-11-30.md. User should replace the
-   single source file, rebuild Release and compare same project/viewport/
-   effects. Test paused seek and Play/Resume with Hybrid GPU, then check
-   CPU fallback and FPS; copy the full Hybrid GPU Diagnostics during
-   playback after ~10-15s. The missing D3D11 diagnostics section should
-   now appear. Expected successful GPU route: zero direct Qt background
-   paints for those frames, native backing blits or GPU composite blits;
-   selected CPU Bars/Particles: zero GPU scene prep samples and GPU
-   background builds since renderer reset. Counters include transitional
-   Qt-only/loading paths, so interpret accordingly. Only if needed
-   investigate conversion or extra GUI work after this result. No new
-   timestamp/Spectrum pacing policy or export benchmark.
+2. Diagnostics for both renderers on 2584cc1 already received; read
+   OPT2_1A_PREVIEW_PAINT_RESULTS_2026-11-30.md. Do not repeat A/B or export
+   just to obtain the same metrics. User rejected NV12 conversion changes
+   because prior experiments were worse; preserve existing conversion and
+   downscale. If further performance work is agreed, first remove full
+   runtimeStats percentile/report computation from hot HUD paint paths,
+   retaining full Diagnostics on demand and all GPU/seek/export behavior.
+   Do not claim a measured HUD overhead before profiling. Alternatively,
+   if actual smoothness and correct paused seek are satisfactory, close
+   OPT-2.1a with explicit user acceptance and proceed to OPT-2.1b.
 3. Compare WFS-SEEK committed-preview-image-ready, WFS-PREVIEW blank=false,
    paint loading=false and presentation= lines. Expected GPU paused Bars
    path: gpu-current-readback (still=true); Play: native-dxgi (still=false)
