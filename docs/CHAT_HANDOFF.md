@@ -5,8 +5,10 @@ Repository: Huytrhg/WaveformStudio
 Authoritative development branch: feature/b4.3.3-gaussian-glow-filled
 Read this document and docs/OPTIMIZATION_ROADMAP.md before continuing. Fetch
 the current branch HEAD and verify the source; this note is not a substitute
-for the latest commit. Runtime checkpoint under validation: b9c75a14595197f7838e37a3520f05f6dde4edbb.
-The following documentation-only update records the user's Windows result.
+for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37a3520f05f6dde4edbb.
+Current candidate: single-file Preview paint optimization in the commit carrying
+this document, based on 27003d57c15f6e2ecc0d48a8f88e8f162366d412.
+Its mainwindow.cpp Git blob is 0c3d5a09476c294fbdabff08e23a9c37a01c4a2f.
 
 ## User agreement and delivery workflow
 
@@ -118,7 +120,7 @@ not require old media uploads unless genuinely needed and unavailable.
   16.202ms, paint avg 12.262ms, background build avg 7.044ms, D3D11 CPU wall
   avg 0.607ms. Cumulative 57.7s includes a ~29.5s gap; do not treat the
   cumulative FPS as steady-state. User report ends before native counters.
-  Next prioritize redundant background paint/GPU prep; keep b9c75a1 runtime.
+  This diagnostic baseline remains the comparison point for the next candidate.
 - After Open Project, saved Source Preview may be restored; ordinary Play
   can play the source without moving the Timeline Playhead. Enter Timeline
   Preview before testing timeline transport. This is a separate existing
@@ -149,11 +151,13 @@ fallback if rendering fails. No changes to export, Audio mixing, project
 format or timestamp gate policy.
 
 Current status: **Loading fixed, functional checklist largely OK on
-b9c75a1; apparent low FPS/slight stutter remains unresolved.** Keep the
-working runtime checkpoint. No new timestamp changes or broad rollback.
-Existing Diagnostics has now been received and reviewed. See
-OPT2_1A_PREVIEW_CADENCE_REVIEW_2026-11-30.md for observed baseline and scoped
-next optimization. No new runtime patch yet.
+b9c75a1; low FPS/slight stutter remains open.** The next candidate removes
+redundant background computation and skips unused GPU Spectrum preparation
+in explicit CPU fallback. See OPT2_1A_PREVIEW_PAINT_OPTIMIZATION.md for exact
+scope, delivery, limits and validation. The user's diagnostics snapshot now
+has its missing sixth format placeholder restored, and FPS appears first in
+the HUD. Keep timestamp gate, native presentation and export untouched.
+The candidate has static checks only; Windows validation is pending.
 Standalone exact current Gate header and test Git blobs verified and built
 on Linux: 2056 checks pass with warnings-as-errors and with ASan/UBSan.
 This only covers unchanged timestamp Gate logic; Qt/D3D11 integration has
@@ -166,16 +170,20 @@ test paused responsiveness and resumed native mode.
 1. Fetch current HEAD and read the latest OPT2_1A_GPU_STILL_PRESENTATION.md
    and this file. Confirm whether user has installed the latest candidate.
    Do not overwrite subsequent changes or recreate failed patches.
-2. The A/B comparison and Hybrid GPU Diagnostics are complete; read
-   OPT2_1A_PREVIEW_CADENCE_REVIEW_2026-11-30.md. Do not request the same
-   tests again before the next patch. Source review found duplicate video
-   background painting and unnecessary GPU scene/cache preparation even
-   in CPU fallback. First develop a narrow paint optimization preserving
-   the current-image/native/exposed-region fallback, Loading fix, effects
-   and all export paths. Test same project/viewport/play interval with
-   rolling FPS, callback/paint/background timing and coalescing afterward.
-   Only consider NV12 conversion optimization if still necessary. No
-   timestamp or Spectrum sampling change just to raise paint FPS.
+2. Candidate paint optimization delivered: only mainwindow.cpp changes.
+   Read OPT2_1A_PREVIEW_PAINT_OPTIMIZATION.md and the pre-patch
+   OPT2_1A_PREVIEW_CADENCE_REVIEW_2026-11-30.md. User should replace the
+   single source file, rebuild Release and compare same project/viewport/
+   effects. Test paused seek and Play/Resume with Hybrid GPU, then check
+   CPU fallback and FPS; copy the full Hybrid GPU Diagnostics during
+   playback after ~10-15s. The missing D3D11 diagnostics section should
+   now appear. Expected successful GPU route: zero direct Qt background
+   paints for those frames, native backing blits or GPU composite blits;
+   selected CPU Bars/Particles: zero GPU scene prep samples and GPU
+   background builds since renderer reset. Counters include transitional
+   Qt-only/loading paths, so interpret accordingly. Only if needed
+   investigate conversion or extra GUI work after this result. No new
+   timestamp/Spectrum pacing policy or export benchmark.
 3. Compare WFS-SEEK committed-preview-image-ready, WFS-PREVIEW blank=false,
    paint loading=false and presentation= lines. Expected GPU paused Bars
    path: gpu-current-readback (still=true); Play: native-dxgi (still=false)
@@ -190,8 +198,9 @@ test paused responsiveness and resumed native mode.
    ownership/visibility. If native-dxgi cannot resume, investigate
    configureNativePresentation/Present HRESULT, child size/visibility,
    resize/minimize and fallback path. Avoid broad changes to stable
-   continuous playback. If needed rollback only the candidate runtime
-   files to 716c46e (not the OPT-1 export hotfix).
+   continuous playback. If the paint candidate regresses, restore only
+   mainwindow.cpp from b9c75a1 / base 27003d5, preserving the accepted
+   Loading fix and OPT-1 export hotfix. Do not roll back to 716c46e.
 5. The user has broadly completed the four-item functional checklist.
    Resolve or explicitly agree on the remaining playback smoothness concern
    before closing OPT-2.1a. If a performance patch is necessary, preserve

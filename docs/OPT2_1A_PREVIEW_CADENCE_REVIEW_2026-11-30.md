@@ -85,3 +85,11 @@ Proposed narrow next patch:
 No runtime source modified in this diagnostic review. No additional user
 test required before planning the first optimization; no recording or
 repeat export needed. OPT-2.1b remains pending.
+
+## Implementation follow-up
+
+The first two proposed optimizations are implemented in the candidate based
+on 27003d5; see OPT2_1A_PREVIEW_PAINT_OPTIMIZATION.md. This review is the
+historical before-patch baseline. No NV12 conversion/worker-thread change.
+The missing GPU diagnostics section was traced to a missing %6 placeholder
+in SpectrumDisplay::diagnosticsText and is corrected in the candidate.

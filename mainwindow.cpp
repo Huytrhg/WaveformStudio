@@ -833,7 +833,12 @@ public:
     void setOpacityPercent(int value) { opacityPercent = qBound(0, value, 100); update(); }
     void setForceCpuFallback(bool enabled)
     {
-        if (forceCpuFallback != enabled) resetPhase6fRenderStats();
+        if (forceCpuFallback != enabled) {
+            resetPhase6fRenderStats();
+            // CPU fallback no longer builds a GPU background. Rebuild it
+            // when switching back, even if no new video frame arrives.
+            gpuBackgroundDirty=true;
+        }
         forceCpuFallback = enabled;
 #ifdef Q_OS_WIN
         if(enabled && nativePreviewHwnd && IsWindowVisible(nativePreviewHwnd))
@@ -857,7 +862,8 @@ public:
             "Video downscale: last/avg/max %14 / %15 / %16 ms | samples: %17\n"
             "Visualizer scene preparation: last/avg/max %18 / %19 / %20 ms | samples: %21\n"
             "Cached video background rebuild: last/avg/max %22 / %23 / %24 ms | builds: %25\n"
-            "Qt SpectrumRenderer paint: last/avg/max %26 / %27 / %28 ms | samples: %29\n\n")
+            "Qt SpectrumRenderer paint: last/avg/max %26 / %27 / %28 ms | samples: %29\n"
+            "Background routes (since renderer reset): direct Qt paints %30 | native backing blits %31\n\n")
             .arg(modeName)
             .arg(measuredFps, 0, 'f', 1)
             .arg(paintLastMs, 0, 'f', 3)
@@ -884,7 +890,9 @@ public:
             .arg(qtSpectrumLastMs, 0, 'f', 3)
             .arg(qtSpectrumAverageMs, 0, 'f', 3)
             .arg(qtSpectrumMaxMs, 0, 'f', 3)
-            .arg(qtSpectrumSamples);
+            .arg(qtSpectrumSamples)
+            .arg(qtBackgroundPaints)
+            .arg(nativeBackgroundBlits);
         const double profileSeconds = videoProfilingClock.isValid()
             ? qMax(0.001, videoProfilingClock.elapsed() / 1000.0) : 0.001;
         const double callbackFps = videoCallbackIntervalSamples > 0
@@ -1038,7 +1046,7 @@ public:
             .arg(glowStats.samples)
             .arg(glowStats.textureBuilds)
             .arg(glowStats.cacheHits);
-        return QStringLiteral("Preview mode: %1\nMeasured paint rate: %2 FPS\n\n%3%4\n%5")
+        return QStringLiteral("Preview mode: %1\nMeasured paint rate: %2 FPS\n\n%3%4\n%5\n\n%6")
             .arg(forceCpuFallback ? QStringLiteral("CPU fallback (QPainter)")
                                   : QStringLiteral("Hybrid GPU (D3D11; native presentation when supported)"))
             .arg(measuredFps, 0, 'f', 1)
@@ -1579,17 +1587,22 @@ protected:
         // than the Qt-owned widget surface. Qt paints the fallback path; the
         // compact native HUD is a separate child above the swap-chain surface.
 
+        // Select the paint route before building any GPU scene or background.
+        // Empty/special/CPU Spectrum paths must not pay for unused GPU prep.
+        const bool specialSpectrum=!timelineSpectrumVisible ||
+            (scheduledEffects && timelineSpectrumLayers.size()>1);
+        const bool gpuSpectrumMode=visualMode==0 || visualMode==4;
+        const bool gpuSpectrumPaint=!specialSpectrum && gpuSpectrumMode &&
+            !forceCpuFallback && !bands.isEmpty() && width()>=2 && height()>=2;
 #ifdef Q_OS_WIN
         const bool nativeVisibleAtPaintStart =
             nativePreviewHwnd && IsWindowVisible(nativePreviewHwnd);
-        if (nativePreviewHwnd && (timelineStillPresentation || forceCpuFallback ||
-                (visualMode != 0 && visualMode != 4)))
+        if (nativePreviewHwnd && (!gpuSpectrumPaint || timelineStillPresentation))
             hideNativePreviewSurfaces();
 #endif
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
         p.setCompositionMode(QPainter::CompositionMode_SourceOver);
-        p.fillRect(rect(), QColor("#101114"));
         const bool loadingPaint=timelineBlank && bands.isEmpty();
         if(loadingPaint!=lastTimelinePaintBlank ||
            (loadingPaint && (!timelinePaintTraceClock.isValid() || timelinePaintTraceClock.elapsed()>=1000))){
@@ -1599,23 +1612,28 @@ protected:
                 <<"hasImage="<<!videoImage.isNull()
                 <<"imagePtsUs="<<committedFrameStartUs;
         }
-        if (timelineBlank && bands.isEmpty()) {
-#ifdef Q_OS_WIN
-            hideNativePreviewSurfaces();
-#endif
+        if (loadingPaint) {
             p.fillRect(rect(),Qt::black);
             p.setPen(QColor(220,224,230));
             p.drawText(rect().adjusted(12,12,-12,-12),Qt::AlignCenter|Qt::TextWordWrap,timelineBlankReason);
             return;
         }
-        // Paint the video frame and the audio visualization in the SAME widget.
-        // This avoids QVideoWidget's native surface covering the overlay.
-        const bool specialSpectrum=!timelineSpectrumVisible || (scheduledEffects && timelineSpectrumLayers.size()>1);
-        paintVideoBackground(p, QRectF(rect()), specialSpectrum || !((visualMode == 0 || visualMode == 4) && !forceCpuFallback));
+        // GPU composition already needs a complete opaque background.
+        // Do not render the same video, transforms and effects to Qt first.
+        // Direct Qt rendering remains available for non-GPU and failed paths.
+        const auto paintQtBackground=[&](bool includeGlow){
+            ++qtBackgroundPaints;
+            paintVideoBackground(p,QRectF(rect()),includeGlow);
+        };
+        const auto paintQtMessage=[&]{
+            if (!timelineBlank && !message.isEmpty()) {
+                p.setPen(QColor(235,238,242,210));
+                p.drawText(rect().adjusted(10,10,-10,-10),Qt::AlignCenter,message);
+            }
+        };
+        if(!gpuSpectrumPaint)
+            paintQtBackground(specialSpectrum || !(gpuSpectrumMode && !forceCpuFallback));
         if(specialSpectrum){
-#ifdef Q_OS_WIN
-            hideNativePreviewSurfaces();
-#endif
             // Multi-Spectrum composition uses the existing offscreen CPU renderer.
             // Top track is painted last. Single-layer rendering retains the GPU path.
             if(timelineSpectrumVisible && !bands.isEmpty())
@@ -1629,17 +1647,12 @@ protected:
             recordPhase6fTiming(paintTimer.nsecsElapsed(),paintLastMs,paintAverageMs,paintMaxMs,paintSamples);
             return;
         }
-        if (!timelineBlank && !message.isEmpty()) {
-            p.setPen(QColor(235, 238, 242, 210));
-            p.drawText(rect().adjusted(10, 10, -10, -10), Qt::AlignCenter, message);
-        }
+        if(!gpuSpectrumPaint)paintQtMessage();
         if (bands.isEmpty() || width() < 2 || height() < 2) {
-#ifdef Q_OS_WIN
-            if (nativePreviewHwnd) hideNativePreviewSurfaces();
-#endif
             const QString idleHudText =
-                GpuRenderer::instance().runtimeStats().section('\n', 0, 0)
-                + QStringLiteral("  |  Preview FPS: %1").arg(measuredFps, 0, 'f', 1);
+                QStringLiteral("Preview FPS: %1  |  ").arg(measuredFps, 0, 'f', 1)
+                + (forceCpuFallback ? QStringLiteral("CPU fallback")
+                    : GpuRenderer::instance().runtimeStats().section('\n', 0, 0));
             p.save();
             p.setOpacity(0.92);
             p.setFont(QFont(QStringLiteral("Consolas"), 9));
@@ -1659,15 +1672,13 @@ protected:
         }
 
         p.save();
-        p.setOpacity(opacityPercent / 100.0);
-        const qreal cx = width() * positionX / 100.0;
-        const qreal cy = height() * positionY / 100.0;
-        const qreal maxW = width() * (scalePercent / 100.0);
-        const qreal maxH = height() * 0.42 * (scalePercent / 72.0) * (heightPercent / 100.0);
-
-        if (visualMode == 0 || visualMode == 4) { // Bars / Dancing Particles: shared D3D11 GPU path.
+        if (gpuSpectrumPaint) { // Bars / Dancing Particles: shared D3D11 GPU path.
             QElapsedTimer scenePrepTimer;
             scenePrepTimer.start();
+            const qreal cx = width() * positionX / 100.0;
+            const qreal cy = height() * positionY / 100.0;
+            const qreal maxW = width() * (scalePercent / 100.0);
+            const qreal maxH = height() * 0.42 * (scalePercent / 72.0) * (heightPercent / 100.0);
             const int count = columnCount;
             const qreal cellW = maxW / count;
             const qreal barW = visualMode == 4
@@ -1828,14 +1839,15 @@ protected:
                 QElapsedTimer backgroundBuildTimer;
                 backgroundBuildTimer.start();
                 cachedGpuBackground = QImage(size(), QImage::Format_ARGB32);
-                cachedGpuBackground.fill(QColor("#101114"));
-                {
+                if(!cachedGpuBackground.isNull()){
+                    // paintVideoBackground fills the entire image, including
+                    // letterboxing/blank, before applying video and effects.
                     QPainter bgPainter(&cachedGpuBackground);
                     bgPainter.setRenderHint(QPainter::Antialiasing, true);
                     paintVideoBackground(bgPainter, QRectF(cachedGpuBackground.rect()), false);
+                    ++gpuBackgroundBuilds;
                 }
-                gpuBackgroundDirty = false;
-                ++gpuBackgroundBuilds;
+                gpuBackgroundDirty = cachedGpuBackground.isNull();
                 recordPhase6fTiming(backgroundBuildTimer.nsecsElapsed(),
                     backgroundBuildLastMs, backgroundBuildAverageMs,
                     backgroundBuildMaxMs, backgroundBuildSamples);
@@ -1915,7 +1927,7 @@ protected:
             }
             QElapsedTimer gpuRenderCallTimer;
             gpuRenderCallTimer.start();
-            const bool gpuRendered = !forceCpuFallback && GpuRenderer::instance().renderColoredRects(
+            const bool gpuRendered = !cachedGpuBackground.isNull() && GpuRenderer::instance().renderColoredRects(
                 width(), height(), gpuRects, gpuColors, &gpuComposite, &cachedGpuBackground,
                 &gpuTopColors, gpuGlowPtr, timelineStillPresentation);
             recordPhase6fTiming(gpuRenderCallTimer.nsecsElapsed(),
@@ -1934,8 +1946,15 @@ protected:
             const bool nativePresented = false;
 #endif
             if (nativePresented) {
+                // Keep the Qt backing surface current for any exposed region
+                // without recomputing the video's scale, transforms or effects.
+                // The native child still presents the complete GPU composite.
+                p.setOpacity(1.0);
+                p.drawImage(QPoint(0,0),cachedGpuBackground);
+                ++nativeBackgroundBlits;
+                paintQtMessage();
                 tracePreviewPresentation("native-dxgi");
-            } else if (gpuRendered) {
+            } else if (gpuRendered && !gpuComposite.isNull()) {
                 tracePreviewPresentation((timelineStillPresentation || nativeConfigured)
                     ? "gpu-current-readback" : "gpu-async-readback",
                     nativeConfigured ? GpuRenderer::instance().nativePresentationError() : QString());
@@ -1947,16 +1966,19 @@ protected:
                     gpuCompositeBlitLastMs, gpuCompositeBlitAverageMs,
                     gpuCompositeBlitMaxMs, gpuCompositeBlitSamples);
             } else {
-                tracePreviewPresentation(forceCpuFallback
-                    ? "cpu-selected" : "cpu-render-fallback",
-                    forceCpuFallback ? QString() : GpuRenderer::instance().lastRenderError());
-                // Keep the established CPU Glow path only when D3D11 cannot render it.
-                if (!forceCpuFallback) {
-                    const EffectOverlaySettings fallbackGlowSettings = currentEffectOverlaySettings();
-                    const qreal fallbackGlowTime = effectClock.isValid() ? effectClock.elapsed() / 1000.0 : 0.0;
-                    EffectOverlayRenderer::paintGlow(p, QRectF(rect()), fallbackGlowSettings,
-                                                      frameGradientEnergy, fallbackGlowTime);
-                }
+                tracePreviewPresentation("cpu-render-fallback",
+                    GpuRenderer::instance().lastRenderError());
+                // No successful GPU result: paint a current Qt background
+                // now, rather than exposing an old/loading backing image.
+                // Preserve the original fallback Glow blend/opacity.
+                p.setOpacity(1.0);
+                paintQtBackground(false);
+                paintQtMessage();
+                p.setOpacity(opacityPercent / 100.0);
+                const EffectOverlaySettings fallbackGlowSettings = currentEffectOverlaySettings();
+                const qreal fallbackGlowTime = effectClock.isValid() ? effectClock.elapsed() / 1000.0 : 0.0;
+                EffectOverlayRenderer::paintGlow(p, QRectF(rect()), fallbackGlowSettings,
+                                                  frameGradientEnergy, fallbackGlowTime);
                 // B2: CPU Bars fallback shares the same drawing engine as export.
                 // Reset opacity: SpectrumRenderer applies its own opacity once.
                 p.setOpacity(1.0);
@@ -1968,8 +1990,10 @@ protected:
                     qtSpectrumLastMs, qtSpectrumAverageMs, qtSpectrumMaxMs, qtSpectrumSamples);
             }
         } else {
-            tracePreviewPresentation("qt-spectrum");
-            // B2: Lines, Circular and Filled share one offscreen-capable renderer.
+            tracePreviewPresentation(forceCpuFallback && gpuSpectrumMode
+                ? "cpu-selected" : "qt-spectrum");
+            // B2: selected CPU Bars/Particles and other Qt Spectrum modes
+            // share the established offscreen-capable renderer.
             p.setOpacity(1.0);
             QElapsedTimer qtSpectrumTimer;
             qtSpectrumTimer.start();
@@ -1978,12 +2002,15 @@ protected:
             recordPhase6fTiming(qtSpectrumTimer.nsecsElapsed(),
                 qtSpectrumLastMs, qtSpectrumAverageMs, qtSpectrumMaxMs, qtSpectrumSamples);
         }
-        const QString gpuFrameLine = GpuRenderer::instance().runtimeStats().section('\n', 0, 0);
+        // Put FPS first so the diagnostic is visible in a narrow CPU viewport.
+        const QString gpuFrameLine = forceCpuFallback ? QStringLiteral("CPU fallback")
+            : GpuRenderer::instance().runtimeStats().section('\n', 0, 0);
         const QString fpsLine = QStringLiteral("Preview FPS: %1")
             .arg(measuredFps, 0, 'f', 1);
-        const QString hudText = gpuFrameLine + QStringLiteral("  |  ") + fpsLine;
+        const QString hudText = fpsLine + QStringLiteral("  |  ") + gpuFrameLine;
 #ifdef Q_OS_WIN
-        const bool nativeHudActive = nativePreviewHwnd
+        const bool nativeHudActive = gpuSpectrumPaint && !timelineStillPresentation &&
+            nativePreviewHwnd && IsWindowVisible(nativePreviewHwnd)
             && GpuRenderer::instance().nativePresentationActive();
         if (nativeHudActive)
             updateNativeHud(true, hudText);
@@ -2070,6 +2097,7 @@ private:
         qtSpectrumLastMs = qtSpectrumAverageMs = qtSpectrumMaxMs = 0.0;
         qtSpectrumSamples = 0;
         gpuBackgroundBuilds = 0;
+        qtBackgroundPaints = nativeBackgroundBlits = 0;
         diagnosticFrameCount = 0;
         measuredFps = 0.0;
         diagnosticsClock.restart();
@@ -2321,6 +2349,7 @@ private:
     QImage cachedGpuBackground;
     bool gpuBackgroundDirty = true;
     quint64 gpuBackgroundBuilds = 0;
+    quint64 qtBackgroundPaints = 0, nativeBackgroundBlits = 0;
     // Phase 6F: CPU-side preview pipeline profiling. Averages/maxima are
     // cumulative from the lifetime of this preview widget.
     quint64 videoFramesReceived = 0;

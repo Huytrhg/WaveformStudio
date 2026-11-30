@@ -10,7 +10,7 @@ Development branch: feature/b4.3.3-gaussian-glow-filled
 | Phase | Agreed name | Agreed scope | Current status |
 |---|---|---|---|
 | OPT-1 | Core Performance & Profiling | Optimize FFT, clip lookup and Export; add performance statistics. | Accepted as the working baseline for the reported tests; hotfix published. |
-| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: CPU fallback seek validated on 716c46e; user reports Loading fixed on b9c75a1 (2026-11-30). Four functional checks largely OK per user; Hybrid GPU ~20 HUD paint FPS and slight stutter; CPU fallback also slightly stutters (FPS unavailable). Diagnostics received: 18.9 rolling paint FPS, 30fps PTS, conversion/paint bottlenecks; scoped background optimization proposed. OPT-2.1b remains pending. |
+| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: CPU fallback seek validated on 716c46e; user reports Loading fixed on b9c75a1 (2026-11-30). Four functional checks largely OK per user; Hybrid GPU ~20 HUD paint FPS and slight stutter; CPU fallback also slightly stutters (FPS unavailable). Diagnostics received: 18.9 rolling paint FPS, 30fps PTS, conversion/paint bottlenecks; single-file paint optimization delivered, Windows validation pending. OPT-2.1b remains pending. |
 | OPT-3 | GPU Export Acceleration | Accelerate compositing, reduce CPU/GPU transfers, leverage Intel Quick Sync. | Planned, after OPT-2. |
 | OPT-4 | Long Project Optimization | Manage cache, RAM, Timeline and Audio for long projects. | Planned. |
 | OPT-5 | Stability & Release | Stress testing, error handling, project recovery and release preparation. | Planned. |
@@ -72,8 +72,9 @@ old Phase 6F snapshots must not replace it blindly.
   slightly stutter. No pre-patch baseline or unique-frame/display FPS
   measurement, so a numerical regression is not established. OPT-1
   acceptance is unchanged.
-- See OPT2_1A_PREVIEW_CADENCE_REVIEW_2026-11-30.md for the current measured
-  baseline and source-backed proposal to remove duplicate background paint
-  and unnecessary GPU prep. No runtime changes in this review.
+- See OPT2_1A_PREVIEW_CADENCE_REVIEW_2026-11-30.md for the measured baseline.
+  OPT2_1A_PREVIEW_PAINT_OPTIMIZATION.md documents the implemented candidate
+  (mainwindow.cpp only), static checks and Windows test. Preserve b9c75a1
+  as the Loading-fix rollback boundary. No measured gain claimed yet.
 - Shared Spectrum timing/smoothing, per-clip state, Peak Hold and remaining
   visual consistency work are not completed by this seek-only patch.
