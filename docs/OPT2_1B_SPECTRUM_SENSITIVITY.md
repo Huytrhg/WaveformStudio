@@ -4,8 +4,9 @@ Date: 2026-11-30
 Branch: feature/b4.3.3-gaussian-glow-filled
 Base runtime: a506d35e565ca23e78e78924b2b5fc63abe69eb7
 Accepted OPT-2.1a rollback: dc0d8b00ca25cd06aaa8a6a5e5ddeed74faab35d
-Status: positive basic Bars consistency result, Sensitivity follow-up
-implemented; final OPT-2.1b Windows acceptance pending.
+Accepted runtime: 2854e7753bf4aeac17a8f9c96f52b40b90d5bc4e
+Status: OPT-2.1b ACCEPTED by user on 2026-11-30 after all six checklist
+items passed. See OPT2_1B_ACCEPTANCE_2026-11-30.md.
 
 ## User evidence and scope
 
@@ -104,3 +105,13 @@ geometry/raster and overlay consistency remain later OPT-2 work.
 No guarantee of no regression before user validation. Roll back seven
 runtime files to a506d35 if needed; use original/neutral project copy.
 Docs/tests only on GitHub, not runtime overlay.
+
+## Final user acceptance (2026-11-30)
+
+The user confirmed all six Spectrum Sensitivity checklist items passed
+and explicitly requested acceptance. See OPT2_1B_ACCEPTANCE_2026-11-30.md for
+checklist scope and measurement limitations. The original Windows validation
+instructions above are historical; do not require the same tests again to
+close OPT-2.1b. Preserve 2854e77 as the accepted runtime. No new source
+changes or ZIP needed. Remaining OPT-2 overlay/effect and visual consistency
+work is not accepted by this milestone.

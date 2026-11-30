@@ -6,21 +6,18 @@ Authoritative development branch: feature/b4.3.3-gaussian-glow-filled
 Read this document and docs/OPTIMIZATION_ROADMAP.md before continuing. Fetch
 the current branch HEAD and verify the source; this note is not a substitute
 for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37a3520f05f6dde4edbb.
-Latest tested runtime: dc0d8b00ca25cd06aaa8a6a5e5ddeed74faab35d
-(lightweight HUD summary, based on the successful paint optimization
-2584cc1). User Windows Diagnostics received: Hybrid GPU 27.8 rolling paint
-FPS, 8.376ms average paint, 2359/2391 GPU frames native, zero GPU errors.
-See OPT2_1A_HUD_SUMMARY.md and OPT2_1A_HUD_RESULTS_2026-11-30.md.
-The user has explicitly accepted OPT-2.1a on 2026-11-30: smoother
-Preview and no remaining Loading symptom. Accepted runtime dc0d8b0.
-See OPT2_1A_ACCEPTANCE_2026-11-30.md. Current candidate: OPT-2.1b shared
-Timeline Spectrum timing/state, based on 0f7596a4e9c3016b1a1ac919b067cf1b3a465a8c.
-See OPT2_1B_SHARED_SPECTRUM_STATE.md. User now confirms the basic Bars
-Preview/Export comparison appears consistent on a506d35. Full OPT-2.1b
-acceptance still pending remaining cases. Current follow-up adds user-requested
-Timeline Spectrum Sensitivity; see OPT2_1B_SPECTRUM_SENSITIVITY.md.
-Accepted OPT-2.1a runtime remains dc0d8b0; preserve a506d35 as the
-positive basic Bars checkpoint.
+Latest accepted runtime: 2854e7753bf4aeac17a8f9c96f52b40b90d5bc4e.
+OPT-2.1b ACCEPTED by user on 2026-11-30 after confirming all six
+Spectrum Sensitivity checklist items. See OPT2_1B_ACCEPTANCE_2026-11-30.md,
+OPT2_1B_SHARED_SPECTRUM_STATE.md and OPT2_1B_SPECTRUM_SENSITIVITY.md.
+OPT-2.1a remains accepted at dc0d8b00ca25cd06aaa8a6a5e5ddeed74faab35d.
+Its historical Windows Diagnostics: Hybrid GPU 27.8 rolling paint FPS,
+8.376ms average paint, 2359/2391 GPU frames native, zero GPU errors.
+See OPT2_1A_ACCEPTANCE_2026-11-30.md and OPT2_1A_HUD_RESULTS_2026-11-30.md.
+Preserve a506d35 as the positive basic Bars checkpoint and 2854e77 as the
+new accepted baseline for further OPT-2 work. The acceptance commit is
+documentation only. Remaining OPT-2 effects/overlay and visual consistency
+work has not started in this acceptance update.
 
 ## User agreement and delivery workflow
 
@@ -60,10 +57,10 @@ positive basic Bars checkpoint.
 2. OPT-2 Preview / Export Consistency: active. OPT-2.1a paused Timeline seek,
    correct frame presentation and associated Preview smoothness: ACCEPTED
    by user on 2026-11-30 at dc0d8b0. Keep this runtime as the stable
-   rollback boundary. OPT-2.1b Spectrum sampling/smoothing consistency
-   in progress: basic Bars comparison confirmed on a506d35; new
-   Sensitivity candidate awaiting Windows validation. Remaining effects, color, animation and audio
-   consistency still pending.
+   earlier rollback boundary. OPT-2.1b Spectrum sampling/smoothing,
+   per-clip state, Peak Hold and Sensitivity: ACCEPTED by user on
+   2026-11-30 at 2854e77. Remaining effects/overlay envelopes,
+   geometry, color, animation and audio consistency still pending.
 3. OPT-3 GPU Export Acceleration: planned.
 4. OPT-4 Long Project Optimization: planned.
 5. OPT-5 Stability & Release: planned.
@@ -201,8 +198,9 @@ CPU fallback 30.2 paint FPS at 2584cc1. Latest GPU report zero errors,
 2359 native presents of 2391 GPU frames. See the acceptance and results
 documents for scope and metric caveats. Do not reopen FPS work without
 new evidence; preserve the accepted runtime and user NV12 constraint.
-OPT-2.1b candidate implemented; see its own technical note and test scope.
-Do not reopen accepted OPT-2.1a unless an actual regression is observed.
+OPT-2.1b accepted at 2854e77. See OPT2_1B_ACCEPTANCE_2026-11-30.md.
+User reports all six final checklist items passed. Do not reopen either
+accepted subphase unless an actual regression is observed.
 Standalone exact current Gate header and test Git blobs verified and built
 on Linux: 2056 checks pass with warnings-as-errors and with ASan/UBSan.
 This only covers unchanged timestamp Gate logic; Qt/D3D11 integration has
@@ -210,45 +208,53 @@ NOT been built or tested here. No Windows SDK or Qt6 Multimedia is available.
 Native presentation and blocking readback may have performance implications;
 test paused responsiveness and resumed native mode.
 
+## OPT-2.1b accepted checkpoint
+
+User: "Tôi đã kiểm tra thành công tất cả các mục Spectrum Sensitivity.
+Hãy nghiệm thu OPT-2.1b và cập nhật tài liệu bàn giao trên GitHub."
+
+The six-item Windows checklist covered legacy OPT-2 project default 50%,
+response at 0/50/100, Save As and reopen, fresh QSV comparison near 80%,
+Peak Hold/Lines/Dancing Particles and independent overlapping clips,
+and smooth Preview without recurring Loading. This is user confirmation
+of the checklist, not separate measured FPS/export timing/pixel parity.
+Historical assistant-run pure C++ tests: 25,441 state checks and 47,855
+sensitivity checks, both Release and ASan/UBSan PASS (73,296 checks per
+configuration). Qt integration tests were added but not run by assistant.
+See OPT2_1B_ACCEPTANCE_2026-11-30.md for acceptance scope and limitations.
+
 ## Next chat: what to do
 
-1. Fetch current HEAD; read this file, OPTIMIZATION_ROADMAP.md,
-   OPT2_1A_ACCEPTANCE_2026-11-30.md, OPT2_1B_SHARED_SPECTRUM_STATE.md
-   and OPT2_1B_SPECTRUM_SENSITIVITY.md. OPT-2.1a accepted. User says
-   Preview/Export are now consistent on a506d35 in the basic Bars
-   test context. Do not claim full OPT-2.1b acceptance: Peak Hold,
-   other modes and overlapping layers are not yet user-confirmed.
-2. User requested Spectrum Sensitivity, explicitly response speed rather
-   than height/amplitude. Current candidate adds 0..100 per-clip
-   property in Spectrum Properties, neutral 50. Multiply elapsed
-   response steps by 0.5..2.0, not FFT values, geometry or audio volume.
-   Both Timeline paths already use shared layerAt/State::advance.
-   No additional sample rate, FFT count, new timer or renderer change.
-   Source Preview/legacy source export unchanged. Existing animation
-   property system includes the new key; not yet Windows-tested.
-3. Old project snapshots missing only the new key validate and normalize
-   to 50. Save omits neutral 50 for previous strict property readers;
-   non-neutral saved values or new sensitivity animation require the
-   updated app. Use Save As/test copy before changing project.
-   No other validation weakened, no project version change.
-4. Executed exact pure header 1823cce0e438555b73addafadfcf3447eab66337
-   with original state test (25,441 checks) and new sensitivity test
-   1aa68b6dba0bcde007158eceacbe858055f0945c (47,855 checks), Release
-   and ASan/UBSan PASS. Includes exact neutral state equivalence,
-   monotonic response, common steady target, per-clip state, FPS parity
-   and unchanged sampling count. Qt persistence and FrameComposer
-   parity tests added/extended but not run; Windows build unavailable.
-5. Install seven-file overlay, Rebuild Release. Open old OPT-2 project
-   (slider 50), then test 0/50/100 with unchanged Bar Height. Save As
-   a copy with non-neutral value and reopen. Compare one fresh 30fps
-   QSV export with same setting, pause/seek, Peak Hold, and distinct
-   sensitivity on two overlapping Spectrum clips; check Lines/Particles
-   briefly. No screen recording or three-encoder benchmark. If these
-   behave satisfactorily, record explicit OPT-2.1b acceptance before
-   remaining OPT-2 work. A 5s bounded seek warm-up remains approximate,
-   especially slow Lines at low sensitivity. Do not claim pixel parity.
-6. Preserve accepted dc0d8b0 and positive a506d35 checkpoint; if new
-   feature regresses, restore only seven changed runtime files from
-   a506d35 and use original/neutral project copy. Do not reopen NV12,
-   Loading, frame Gate, native presentation, HUD or OPT-1 TCP transport
-   unless new evidence warrants. Update handoff after feedback.
+1. Fetch current HEAD and read this file, OPTIMIZATION_ROADMAP.md,
+   OPT2_PREVIEW_EXPORT_CONSISTENCY.md, OPT2_1A_ACCEPTANCE_2026-11-30.md
+   and OPT2_1B_ACCEPTANCE_2026-11-30.md. OPT-1, OPT-2.1a and OPT-2.1b are
+   accepted for their reported scenarios. No repeat acceptance tests,
+   ZIP or build needed for this docs-only update.
+2. When user authorizes the next implementation, audit remaining OPT-2
+   Preview/Export consistency on exact current HEAD. Prioritize shared
+   audio-reactive overlay envelopes and clip/project-time clocks, then
+   compare geometry, opacity, gradient, glow/color, keyframe/animation
+   behavior and A/V timing separately. Choose a narrow next patch based
+   on source evidence; do not assume a new substep name or all effects
+   are already aligned. Full OPT-2 is not accepted yet. OPT-3 GPU
+   export acceleration remains a later phase.
+3. Preserve accepted 2854e77 runtime: fixed 30Hz shared Spectrum grid,
+   per-clip state, 264ms Peak Hold and 0..100 Sensitivity (neutral 50,
+   speed factor 0.5..2, no FFT gain or height multiplier). Source
+   Preview/legacy source export are unchanged. Keep bounded 5s
+   cold-seek warm-up (approximate, especially slow Lines) and raw
+   cache capacity 256; do not silently change these to chase parity.
+   Old project snapshots missing Sensitivity normalize to 50; neutral
+   omitted when saving, non-neutral or new sensitivity animation
+   needs updated build. Keep strict validation of all other fields.
+4. Preserve accepted dc0d8b0 native presentation, actual image-commit
+   seek gate, still readback, Preview Paint/HUD optimizations and OPT-1
+   bounded TCP transport. User explicitly rejected changing NV12
+   conversion/downscale. No FPS chasing. Investigate only evidenced
+   regressions; rollback only the implicated scoped patch.
+5. Keep docs/tests on GitHub; verify HEAD and exact runtime-only overlay
+   identities on each new code delivery. User performs Windows tests;
+   report standalone tests and Qt limitations separately. Use short
+   observations or paired stills, never ask for recording while app
+   runs. If old attachments are necessary but expired, request only
+   needed files. Update handoff and Roadmap after meaningful feedback.

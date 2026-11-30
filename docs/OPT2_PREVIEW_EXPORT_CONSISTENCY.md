@@ -103,3 +103,16 @@ validation. The initial audit above is historical; the request for a
 Preview recording is superseded by the user's constraint against
 recording while the app runs. Use short observations or paired still
 images if necessary. No complete OPT-2 consistency claim yet.
+
+## OPT-2.1b acceptance (2026-11-30)
+
+User confirmed basic Bars consistency on a506d35 and subsequently passed
+all six Spectrum Sensitivity checklist items on 2854e77, explicitly accepting
+OPT-2.1b. See OPT2_1B_ACCEPTANCE_2026-11-30.md. Shared Spectrum state and
+response speed are accepted for the tested scenarios. The original audit and
+comparison cases above remain historical/planning references; do not repeat
+completed tests without new evidence. Continue with the remaining OPT-2
+source audit of non-Spectrum audio-reactive envelopes, clocks, geometry,
+opacity, gradients, glow/color and animation/keyframes when authorized.
+No claim of complete OPT-2 acceptance, bit-exact raster parity, or newly
+measured export performance. OPT-3 remains pending.

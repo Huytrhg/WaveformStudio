@@ -10,7 +10,7 @@ Development branch: feature/b4.3.3-gaussian-glow-filled
 | Phase | Agreed name | Agreed scope | Current status |
 |---|---|---|---|
 | OPT-1 | Core Performance & Profiling | Optimize FFT, clip lookup and Export; add performance statistics. | Accepted as the working baseline for the reported tests; hotfix published. |
-| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b basic Bars comparison positive per user on a506d35; Spectrum Sensitivity follow-up implemented, final validation pending. NV12 conversion unchanged. |
+| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Remaining overlay/effect and visual consistency work pending. NV12 conversion unchanged. |
 | OPT-3 | GPU Export Acceleration | Accelerate compositing, reduce CPU/GPU transfers, leverage Intel Quick Sync. | Planned, after OPT-2. |
 | OPT-4 | Long Project Optimization | Manage cache, RAM, Timeline and Audio for long projects. | Planned. |
 | OPT-5 | Stability & Release | Stress testing, error handling, project recovery and release preparation. | Planned. |
@@ -71,16 +71,23 @@ old Phase 6F snapshots must not replace it blindly.
   paused current-frame readback, image-commit seek gate, paint/HUD
   optimization and the OPT-1 TCP export hotfix. User rejected NV12
   conversion experiments. No additional FPS work needed for acceptance.
-- OPT-2.1b first candidate: shared project-time 30Hz FFT sampling
-  and per-clip response/Peak Hold state, bounded seek warm-up.
-  See OPT2_1B_SHARED_SPECTRUM_STATE.md. User reports Preview and Export
-  now appear consistent; record positive basic Bars validation, not
-  full OPT-2.1b acceptance. User requested a response-speed Sensitivity
-  slider, not gain. Implemented per clip with neutral 50 and compatible
-  legacy load. See OPT2_1B_SPECTRUM_SENSITIVITY.md. Original 25,441
-  checks plus 47,855 new checks pass Release and ASan/UBSan. Final
-  Windows slider, persistence, Peak Hold, mode/layer and QSV checks
-  pending. Remaining overlay envelopes, raster/geometry/color/animation
-  consistency and full OPT-2 acceptance are not yet complete.
+- OPT-2.1b ACCEPTED by user on 2026-11-30. Accepted runtime:
+  2854e7753bf4aeac17a8f9c96f52b40b90d5bc4e. See OPT2_1B_ACCEPTANCE_2026-11-30.md.
+  Shared project-time 30Hz FFT sampling, independent per-clip response/
+  Peak Hold, bounded seek warm-up and Spectrum Sensitivity (0..100,
+  neutral 50, response speed rather than amplitude). User confirmed
+  initial Bars comparison at a506d35, then all six final checklist
+  items on 2854e77, including legacy default, slider, persistence, QSV
+  comparison, Peak Hold/mode/layer checks, and smooth Preview without
+  Loading. Historical pure C++ state (25,441) and sensitivity (47,855)
+  checks pass Release and ASan/UBSan; Qt integration tests not run by
+  assistant. No new performance numbers or exhaustive parity claim.
+- Next: remaining OPT-2 Preview/Export consistency. Audit non-Spectrum
+  audio-reactive overlay envelopes, project/clip-time clocks, geometry,
+  opacity, gradients, color/glow and animation/keyframes against current
+  source. Scope the next implementation after user authorization.
+  Do not mark OPT-2 complete or advance to OPT-3 yet. Preserve 2854e77
+  as new accepted runtime rollback boundary; no runtime change in this
+  acceptance update.
 - Read CHAT_HANDOFF.md when continuing in a new chat; update it with
   current commits, Windows evidence and next steps.
