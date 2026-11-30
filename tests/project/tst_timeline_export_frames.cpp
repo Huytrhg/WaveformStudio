@@ -170,6 +170,45 @@ private slots:
             if(qAlpha(frame.pixel(x,y))>0){any=true;break;}
         QVERIFY(any);
     }
+    void sharedGlowTexture(){
+        EffectOverlaySettings settings;settings.glowEnabled=true;settings.glowOpacity=100;
+        settings.glowRadius=20;settings.glowSensitivity=100;settings.glowGradientSpeed=100;
+        settings.glowGradientStops={{0.0,Qt::red},{0.12,Qt::green},{0.23,Qt::blue},
+                                    {0.48,Qt::yellow},{0.72,Qt::cyan},{1.0,Qt::red}};
+        const QRectF area(20,10,160,90);
+        const auto silent=EffectOverlayRenderer::prepareGlow(area,settings,0,0);
+        QVERIFY(silent.texture.isNull());
+        const auto first=EffectOverlayRenderer::prepareGlow(area,settings,0.5,0);
+        QVERIFY(!first.texture.isNull());QCOMPARE(first.texture.size(),QSize(512,512));
+        QCOMPARE(first.texture.format(),QImage::Format_ARGB32_Premultiplied);
+        QCOMPARE(qAlpha(first.texture.pixel(256,256)),0);
+        const auto second=EffectOverlayRenderer::prepareGlow(area,settings,0.8,2);
+        QCOMPARE(first.texture.cacheKey(),second.texture.cacheKey());
+        QVERIFY(first.pose.angleDegrees!=second.pose.angleDegrees);
+        const auto scaled=EffectOverlayRenderer::prepareGlow(QRectF(0,0,320,180),settings,0.5,0);
+        QCOMPARE(first.texture.cacheKey(),scaled.texture.cacheKey());
+        settings.glowGradientStops[1].second=Qt::magenta;
+        const auto changed=EffectOverlayRenderer::prepareGlow(area,settings,0.5,0);
+        QVERIFY(changed.texture.cacheKey()!=first.texture.cacheKey());
+        QVERIFY(changed.texture!=first.texture);
+        QImage canvas(200,110,QImage::Format_ARGB32_Premultiplied);canvas.fill(Qt::black);
+        QPainter p(&canvas);EffectOverlayRenderer::paintGlow(p,area,settings,0.5,2);p.end();
+        QCOMPARE(canvas.pixelColor(0,0),QColor(Qt::black));QCOMPARE(canvas.pixelColor(100,55),QColor(Qt::black));
+        QVERIFY(canvas.pixelColor(21,11)!=QColor(Qt::black));
+    }
+    void sharedBokehSprite(){
+        BokehExportSettings s;s.enabled=true;s.count=100;s.opacity=100;
+        for(int shape:{0,1,2})for(bool gradient:{false,true}){
+            s.shape=shape;s.gradientEnabled=gradient;QImage sprite;
+            QImage first(320,180,QImage::Format_ARGB32_Premultiplied);first.fill(Qt::black);
+            QPainter p(&first);WfsBokehVisual::paint(p,QRectF(first.rect()),s,2.0,0.6,sprite);p.end();
+            QVERIFY(!sprite.isNull());QCOMPARE(sprite.size(),QSize(128,128));const auto key=sprite.cacheKey();
+            QImage repeated(first.size(),first.format());repeated.fill(Qt::black);
+            QPainter r(&repeated);WfsBokehVisual::paint(r,QRectF(repeated.rect()),s,2.0,0.6,sprite);r.end();
+            QCOMPARE(sprite.cacheKey(),key);QCOMPARE(first,repeated);
+            QImage black(first.size(),first.format());black.fill(Qt::black);QVERIFY(first!=black);
+        }
+    }
     void silentAndMixedFft(){
         QByteArray pcm(FftSize*4,'\0');
         const auto silent=spectrumFromPcm(pcm);QCOMPARE(silent.size(),64);

@@ -1075,7 +1075,7 @@ public:
         const EffectOverlayRenderer::GlowProfile glowStats =
             EffectOverlayRenderer::glowProfile();
         const QString glowProfileStats = QStringLiteral(
-            "Glow profiling (Preview thread; Glow painter only)\\n"
+            "Glow profiling (Preview thread; CPU painter time, shared texture cache)\\n"
             "Paint last/avg/max: %1 / %2 / %3 ms | samples: %4\\n"
             "Cached texture builds: %5 | cache hits: %6\\n")
             .arg(glowStats.lastMs, 0, 'f', 4)
@@ -1329,62 +1329,6 @@ private:
         return qBound(0.0, smoothed * gain, 1.0);
     }
 
-    static qreal bokehHash(int n)
-    {
-        const qreal x = qSin(n * 127.1 + 78.233) * 43758.5453;
-        return x - qFloor(x);
-    }
-
-    void rebuildBokehSprite()
-    {
-        // Cache a high-quality premultiplied sprite; recreate only on parameter changes.
-        constexpr int diameter = 128;
-        bokehSprite = QImage(diameter, diameter, QImage::Format_ARGB32_Premultiplied);
-        bokehSprite.fill(Qt::transparent);
-        QPainter p(&bokehSprite);
-        p.setRenderHint(QPainter::Antialiasing, true);
-        const QPointF center(diameter / 2.0, diameter / 2.0);
-        const qreal radius = diameter / 2.0;
-        QPainterPath shape;
-        if (bokehShape == 1) {
-            QPolygonF polygon;
-            for (int i = 0; i < 6; ++i) {
-                const qreal angle = (i * 60.0 - 30.0) * M_PI / 180.0;
-                polygon << QPointF(center.x() + radius * 0.91 * qCos(angle),
-                                   center.y() + radius * 0.91 * qSin(angle));
-            }
-            shape.addPolygon(polygon);
-            shape.closeSubpath();
-        } else if (bokehShape == 2) {
-            shape.moveTo(center.x(), center.y() + radius * 0.72);
-            shape.cubicTo(center.x() - radius * 1.12, center.y() + radius * 0.05,
-                          center.x() - radius * 0.82, center.y() - radius * 0.88,
-                          center.x(), center.y() - radius * 0.38);
-            shape.cubicTo(center.x() + radius * 0.82, center.y() - radius * 0.88,
-                          center.x() + radius * 1.12, center.y() + radius * 0.05,
-                          center.x(), center.y() + radius * 0.72);
-        } else {
-            shape.addEllipse(QRectF(2, 2, diameter - 4, diameter - 4));
-        }
-        QRadialGradient glow(center, radius);
-        const qreal blur = bokehBlur / 100.0;
-        const qreal glowAmount = bokehGlow / 100.0;
-        QColor inner = bokehColor;
-        inner.setAlpha(qBound(0, qRound(225 * (0.65 + glowAmount * 0.35)), 255));
-        QColor outer = bokehGradientEnabled ? bokehSecondaryColor : bokehColor;
-        outer.setAlpha(qBound(0, qRound(150 * (0.4 + glowAmount * 0.6)), 255));
-        QColor edge = outer;
-        edge.setAlpha(qRound((1.0 - blur) * 65));
-        QColor clear = outer;
-        clear.setAlpha(0);
-        glow.setColorAt(0.0, inner);
-        glow.setColorAt(0.18 + (1.0 - blur) * 0.30, outer);
-        glow.setColorAt(0.78 + (1.0 - blur) * 0.15, edge);
-        glow.setColorAt(1.0, clear);
-        p.setPen(Qt::NoPen);
-        p.fillPath(shape, glow);
-    }
-
     using OverlayKind=WfsTimelineOverlay::Kind;
     qreal overlayEnergy(OverlayKind kind,qreal legacy) const
     {
@@ -1398,55 +1342,30 @@ private:
     void paintBokeh(QPainter &painter, const QRectF &area)
     {
         if (!bokehEnabled || area.isEmpty() || bokehOpacity == 0) return;
-        const qreal t = overlayTime(OverlayKind::Bokeh);
-        const qreal minSide = qMin(area.width(), area.height());
-        const qreal energy = bokehAudioReactive ? overlayEnergy(OverlayKind::Bokeh,bokehSmoothedEnergy) : 0.0;
-        const qreal speed = bokehSpeed / 50.0;
-        QVector<QRectF> gpuBounds; QVector<QColor> gpuColors;
-        gpuBounds.reserve(bokehCount); gpuColors.reserve(bokehCount);
-        for (int i=0; i<bokehCount; ++i) {
-            const qreal seedX=bokehHash(i*7+1), seedY=bokehHash(i*7+2), depth=bokehHash(i*7+6);
-            const qreal depthFactor=1.0+(depth-0.5)*(bokehDepth/100.0)*1.7;
-            const qreal sizeVariance=(0.45+bokehHash(i*7+3)*1.1)*depthFactor;
-            const qreal velocity=(0.012+bokehHash(i*7+4)*0.025)*speed*depthFactor;
-            const qreal cycle=std::fmod(seedY+t*velocity,1.35);
-            const qreal sway=qSin(t*(0.22+depth*0.12)+i*2.3);
-            qreal x=seedX,y=seedY;
-            if (bokehDirection==0) y=1.15-cycle; else if (bokehDirection==1) y=cycle-0.15;
-            else if (bokehDirection==2) x=cycle-0.15; else x=1.15-cycle;
-            if (bokehDirection<2) x+=sway*0.022*depthFactor; else y+=sway*0.022*depthFactor;
-            const qreal phase=t*(1.3+bokehHash(i*7+8)*2.8)+bokehHash(i*7+9)*6.28318530718;
-            const qreal wave=0.5+0.5*qSin(phase);
-            const qreal twinkle=1.0-(bokehTwinkle/100.0)*0.58+(bokehTwinkle/100.0)*0.58*wave;
-            const qreal radius=minSide*(0.008+bokehSize*0.00035)*sizeVariance*(1.0+energy*0.28);
-            const QPointF center(x*area.width(),y*area.height());
-            const qreal layerFade=0.62+depth*0.38;
-            const qreal alpha=qBound(0.0,(bokehOpacity/100.0)*(0.55+energy*0.45)*layerFade*twinkle
-                                      *(0.55+bokehHash(i*7+5)*0.45),0.90);
-            gpuBounds.push_back(QRectF(center.x()-radius,center.y()-radius,radius*2.0,radius*2.0));
-            QColor color=bokehColor; color.setAlphaF(alpha); gpuColors.push_back(color);
-        }
-        // GPU path currently handles circular radial sprites. Preserve the Qt fallback for
-        // hexagon/heart silhouettes and two-color gradients so those modes remain faithful.
-        // The Bokeh GPU ring returns an older completed image. Timeline
-        // stills must use the current analytic sprite, not wait for another
-        // animation tick after Pause/seek. Keep GPU playback and Source as-is.
-        if (bokehShape==0 && !bokehGradientEnabled &&
-                !(scheduledEffects && timelineStillPresentation)) {
+        const qreal t=overlayTime(OverlayKind::Bokeh);
+        const qreal energy=bokehAudioReactive?overlayEnergy(OverlayKind::Bokeh,bokehSmoothedEnergy):0.0;
+        const auto settings=exportBokehSettings();
+
+        // Timeline already prepares a Qt background for native GPU Spectrum.
+        // Composite the same cached sprites as Export into that background:
+        // no stale asynchronous Bokeh image, extra full-frame readback, or
+        // different shape on Pause. Legacy Source circular GPU route remains.
+        if (!scheduledEffects && bokehShape==0 && !bokehGradientEnabled) {
+            QVector<QRectF> gpuBounds;QVector<QColor> gpuColors;
+            gpuBounds.reserve(bokehCount);gpuColors.reserve(bokehCount);
+            WfsOverlayVisual::forEachBokeh(area.width(),area.height(),WfsBokehVisual::motion(settings),t,energy,
+                [&](const WfsOverlayVisual::BokehParticle &particle){
+                    gpuBounds.push_back(QRectF(particle.x,particle.y,particle.diameter,particle.diameter));
+                    QColor color=bokehColor;color.setAlphaF(particle.opacity);gpuColors.push_back(color);
+                });
             QImage overlay;
             if (GpuRenderer::instance().renderBokehCircles(qMax(1,qRound(area.width())),
                     qMax(1,qRound(area.height())),gpuBounds,gpuColors,bokehBlur,&overlay)) {
-                painter.save(); painter.setClipRect(area);
-                painter.drawImage(area.topLeft(), overlay); painter.restore(); return;
+                painter.save();painter.setClipRect(area);
+                painter.drawImage(area.topLeft(),overlay);painter.restore();return;
             }
         }
-        if (bokehSprite.isNull()) rebuildBokehSprite();
-        painter.save(); painter.setClipRect(area); painter.setRenderHint(QPainter::SmoothPixmapTransform,true);
-        for (int i=0;i<gpuBounds.size();++i) {
-            painter.setOpacity(gpuColors[i].alphaF());
-            painter.drawImage(gpuBounds[i].translated(area.topLeft()),bokehSprite);
-        }
-        painter.restore();
+        WfsBokehVisual::paint(painter,area,settings,t,energy,bokehSprite);
     }
 
     QRectF videoTarget(const QRectF &canvas) const
@@ -1793,56 +1712,24 @@ protected:
             const EffectOverlaySettings overlaySettings = currentEffectOverlaySettings();
             const qreal effectTime = overlayTime(OverlayKind::Glow);
             GpuGlowParams gpuGlow;
-            const GpuGlowParams *gpuGlowPtr = nullptr;
             const QRectF glowArea=videoTarget(QRectF(rect()));
-            if (!glowArea.isEmpty() && overlaySettings.glowEnabled && overlaySettings.glowOpacity > 0) {
-                const qreal sensitivity = 0.25 + qBound(0, overlaySettings.glowSensitivity, 100) / 50.0;
-                const qreal rawLevel = qBound(0.0, overlayEnergy(OverlayKind::Glow,frameGradientEnergy) * sensitivity, 1.0);
-                constexpr qreal silenceThreshold = 0.008;
-                if (rawLevel > silenceThreshold) {
-                    const qreal audioLevel = qBound(0.0, (rawLevel - silenceThreshold) / (1.0 - silenceThreshold), 1.0);
-                    gpuGlow.strength = float((overlaySettings.glowOpacity / 100.0) * qPow(audioLevel, 0.72));
-                    const qreal radiusPercent = qBound(5, overlaySettings.glowRadius, 20);
-                    const qreal scale = 1.0 + (20.0 - radiusPercent) / 15.0 * 1.35;
-                    gpuGlow.holeRadius = float(0.42 * scale);
-                    gpuGlow.outerRadius = float(0.62 * scale);
-                    gpuGlow.phase = float(effectTime * (qBound(0, overlaySettings.glowGradientSpeed, 100) / 100.0) * 0.18);
-                    gpuGlow.width=float(glowArea.width());gpuGlow.height=float(glowArea.height());
-                    gpuGlow.left=float(glowArea.left());gpuGlow.top=float(glowArea.top());
-                    QVector<QPair<qreal, QColor>> stops = overlaySettings.glowGradientStops;
-                    std::sort(stops.begin(), stops.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
-                    if (stops.size() < 2) stops = {{0.0, overlaySettings.glowColors[0]}, {0.33, overlaySettings.glowColors[1]},
-                                                  {0.66, overlaySettings.glowColors[2]}, {1.0, overlaySettings.glowColors[3]}};
-                    auto sampleGlowColor = [&stops](qreal position) {
-                        if (position <= stops.first().first) return stops.first().second;
-                        for (int i = 1; i < stops.size(); ++i) {
-                            if (position <= stops[i].first) {
-                                const qreal span = qMax<qreal>(0.0001, stops[i].first - stops[i-1].first);
-                                return QColor::fromRgbF(
-                                    stops[i-1].second.redF() + (stops[i].second.redF()-stops[i-1].second.redF()) * ((position-stops[i-1].first)/span),
-                                    stops[i-1].second.greenF() + (stops[i].second.greenF()-stops[i-1].second.greenF()) * ((position-stops[i-1].first)/span),
-                                    stops[i-1].second.blueF() + (stops[i].second.blueF()-stops[i-1].second.blueF()) * ((position-stops[i-1].first)/span));
-                            }
-                        }
-                        return stops.last().second;
-                    };
-                    for (int i = 0; i < 4; ++i) {
-                        const qreal position = qreal(i) / 3.0;
-                        const QColor color = sampleGlowColor(position);
-                        gpuGlow.stops[i] = float(position);
-                        gpuGlow.colors[i][0] = float(color.redF());
-                        gpuGlow.colors[i][1] = float(color.greenF());
-                        gpuGlow.colors[i][2] = float(color.blueF());
-                        gpuGlow.colors[i][3] = 1.0f;
-                    }
-                    if (gpuGlow.strength > 0.001f) gpuGlowPtr = &gpuGlow;
-                }
+            const auto glowFrame=EffectOverlayRenderer::prepareGlow(glowArea,overlaySettings,
+                overlayEnergy(OverlayKind::Glow,frameGradientEnergy),effectTime);
+            const GpuGlowParams *gpuGlowPtr=nullptr;
+            if(!glowFrame.texture.isNull()){
+                gpuGlow.strength=float(glowFrame.pose.strength);
+                gpuGlow.inverseDiagonal=float(1.0/glowFrame.pose.diagonal);
+                gpuGlow.cosAngle=float(glowFrame.pose.cosAngle);
+                gpuGlow.sinAngle=float(glowFrame.pose.sinAngle);
+                gpuGlow.width=float(glowArea.width());gpuGlow.height=float(glowArea.height());
+                gpuGlow.left=float(glowArea.left());gpuGlow.top=float(glowArea.top());
+                gpuGlowPtr=&gpuGlow;
             }
             QElapsedTimer gpuRenderCallTimer;
             gpuRenderCallTimer.start();
             const bool gpuRendered = !cachedGpuBackground.isNull() && GpuRenderer::instance().renderColoredRects(
                 width(), height(), gpuRects, gpuColors, &gpuComposite, &cachedGpuBackground,
-                nullptr, gpuGlowPtr, timelineStillPresentation, &gpuRadii);
+                nullptr, gpuGlowPtr, timelineStillPresentation, &gpuRadii, &glowFrame.texture);
             recordPhase6fTiming(gpuRenderCallTimer.nsecsElapsed(),
                 gpuRenderCallLastMs, gpuRenderCallAverageMs,
                 gpuRenderCallMaxMs, gpuRenderCallSamples);

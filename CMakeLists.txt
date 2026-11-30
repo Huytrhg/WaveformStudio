@@ -59,6 +59,8 @@ qt_add_executable(WaveformStudio
     spectrumshapegeometry.h
     spectrumexportframes.h
     effectoverlays.h
+    overlayvisualmath.h
+    bokehvisuals.h
     gpurenderer.cpp
     gpurenderer.h
     nativegpupresenter.cpp

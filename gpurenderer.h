@@ -19,9 +19,7 @@
 
 // GPU Glow parameters are sampled from UI settings once per preview frame.
 struct GpuGlowParams {
-    float colors[4][4] = {};
-    float stops[4] = {0.0f, 0.33f, 0.66f, 1.0f};
-    float strength = 0.0f, holeRadius = 0.0f, outerRadius = 0.0f, phase = 0.0f;
+    float strength=0.0f,inverseDiagonal=0.0f,cosAngle=1.0f,sinAngle=0.0f;
     float width = 0.0f, height = 0.0f, left = 0.0f, top = 0.0f;
 };
 
@@ -42,7 +40,8 @@ public:
                             const QVector<QColor> *topColors = nullptr,
                             const GpuGlowParams *glow = nullptr,
                             bool requireFreshReadback = false,
-                            const QVector<qreal> *cornerRadii = nullptr);
+                            const QVector<qreal> *cornerRadii = nullptr,
+                            const QImage *glowTexture = nullptr);
     bool renderBokehCircles(int width, int height,
                             const QVector<QRectF> &bounds,
                             const QVector<QColor> &colors,
@@ -146,6 +145,11 @@ private:
     Microsoft::WRL::ComPtr<ID3D11VertexShader> glowVertexShader;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> glowPixelShader;
     Microsoft::WRL::ComPtr<ID3D11Buffer> glowConstantBuffer;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> glowTextureGpu;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> glowTextureSrv;
+    Microsoft::WRL::ComPtr<ID3D11SamplerState> glowTextureSampler;
+    qint64 glowTextureKey=0;
+    quint64 glowTextureUploads=0;
     double glowGpuLastMs = 0.0, glowGpuAverageMs = 0.0, glowGpuMaxMs = 0.0;
     double glowCpuSubmitLastMs = 0.0, glowCpuSubmitAverageMs = 0.0, glowCpuSubmitMaxMs = 0.0;
     quint64 glowGpuSamples = 0, glowCpuSubmitSamples = 0, glowDraws = 0;

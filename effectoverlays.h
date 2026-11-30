@@ -1,6 +1,7 @@
 #ifndef EFFECTOVERLAYS_H
 #define EFFECTOVERLAYS_H
 
+#include "overlayvisualmath.h"
 #include <QColor>
 #include <QElapsedTimer>
 #include <QConicalGradient>
@@ -180,29 +181,22 @@ public:
         p.restore();
     }
 
-    static void paintGlow(QPainter &p, const QRectF &area,
-                          const EffectOverlaySettings &s, qreal audioEnergy = 0.0,
-                          qreal timeSeconds = 0.0) {
-        if (!s.glowEnabled || area.isEmpty() || s.glowOpacity <= 0) return;
-        QElapsedTimer glowTimer;
-        glowTimer.start();
+    struct GlowFrame {
+        QImage texture;
+        WfsOverlayVisual::GlowPose pose;
+    };
+    static GlowFrame prepareGlow(const QRectF &area,const EffectOverlaySettings &s,
+                                 qreal audioEnergy,qreal timeSeconds) {
+        if(!s.glowEnabled)return {};
+        const auto pose=WfsOverlayVisual::glowPose(area.width(),area.height(),s.glowOpacity,
+            s.glowSensitivity,s.glowGradientSpeed,audioEnergy,timeSeconds);
+        if(pose.strength<=0.001)return {};
 
-        // Audio controls only the final opacity; silence means no Glow draw at all.
-        const qreal sensitivity = 0.25 + qBound(0, s.glowSensitivity, 100) / 50.0;
-        const qreal rawLevel = qBound(0.0, audioEnergy * sensitivity, 1.0);
-        constexpr qreal silenceThreshold = 0.008;
-        if (rawLevel <= silenceThreshold) return;
-        const qreal audioLevel = qBound(0.0,
-            (rawLevel - silenceThreshold) / (1.0 - silenceThreshold), 1.0);
-        const qreal strength = (s.glowOpacity / 100.0) * qPow(audioLevel, 0.72);
-        if (strength <= 0.001) return;
-
-        QVector<QPair<qreal, QColor>> stops = s.glowGradientStops;
-        if (stops.size() < 2)
-            stops = {{0.0, s.glowColors[0]}, {0.33, s.glowColors[1]},
-                     {0.66, s.glowColors[2]}, {1.0, s.glowColors[3]}};
-        std::sort(stops.begin(), stops.end(),
-                  [](const auto &a, const auto &b) { return a.first < b.first; });
+        QVector<QPair<qreal, QColor>> fallbackStops;
+        if (s.glowGradientStops.size() < 2)
+            fallbackStops = {{0.0, s.glowColors[0]}, {0.33, s.glowColors[1]},
+                             {0.66, s.glowColors[2]}, {1.0, s.glowColors[3]}};
+        const auto &inputStops=fallbackStops.isEmpty()?s.glowGradientStops:fallbackStops;
 
         // Radius is a Photoshop-style scale control for the complete radial
         // gradient layer. A low value expands the layer: the transparent center
@@ -216,28 +210,26 @@ public:
         const qreal holeRadius = 0.42 * scale;
         const qreal featherWidth = 0.20 * scale;
         const qreal outerHoleRadius = qMin(1.50, holeRadius + featherWidth);
-        const qreal phase = timeSeconds *
-            (qBound(0, s.glowGradientSpeed, 100) / 100.0) * 0.18;
 
         // Rasterize the gradient only when its settings change. During animation
         // rotate the cached square texture; the diagonal destination covers the
         // viewport at every angle without exposing empty corners.
-        constexpr int textureSize = 512;
-        const qreal diagonal = qSqrt(area.width() * area.width() +
-                                     area.height() * area.height());
+        constexpr int textureSize = WfsOverlayVisual::GlowTextureSize;
+        const qreal diagonal = pose.diagonal;
         const qreal radialUnit = (qMin(area.width(), area.height()) / diagonal) *
                                  (textureSize * 0.5);
-        QString cacheKey = QString::number(qBound(5, s.glowRadius, 20)) + QLatin1Char('|')
-            + QString::number(qRound(radialUnit * 1000.0));
-        for (const auto &stop : stops) {
-            cacheKey += QLatin1Char('|') + QString::number(stop.first, 'f', 4)
-                + QLatin1Char(':') + stop.second.name(QColor::HexArgb);
-        }
-
-        // Thread-local cache avoids cross-thread access between Preview and Export.
+        const int radiusKey=qBound(5,s.glowRadius,20);
+        const int radialKey=qRound(radialUnit*1000.0);
+        // The GPU also calls this per paint. Compare the actual stop vector
+        // without a formatted string or sorting/detaching it on cache hits.
         static thread_local QImage cachedGlowTexture;
-        static thread_local QString cachedGlowKey;
-        if (cachedGlowTexture.isNull() || cachedGlowKey != cacheKey) {
+        static thread_local QVector<QPair<qreal,QColor>> cachedGlowStops;
+        static thread_local int cachedRadius=-1,cachedRadialUnit=-1;
+        if (cachedGlowTexture.isNull() || cachedRadius!=radiusKey ||
+                cachedRadialUnit!=radialKey || cachedGlowStops!=inputStops) {
+            auto stops=inputStops;
+            std::sort(stops.begin(),stops.end(),
+                [](const auto &a,const auto &b){return a.first<b.first;});
             ++glowProfileData().textureBuilds;
             QImage texture(textureSize, textureSize, QImage::Format_ARGB32_Premultiplied);
             texture.fill(Qt::transparent);
@@ -267,24 +259,35 @@ public:
                 }
                 texturePainter.fillRect(texture.rect(), mask);
             }
-            cachedGlowTexture = texture;
-            cachedGlowKey = cacheKey;
+            cachedGlowTexture=texture;
+            cachedGlowStops=inputStops;cachedRadius=radiusKey;cachedRadialUnit=radialKey;
         } else {
             ++glowProfileData().cacheHits;
         }
 
+        // QImage copies are implicitly shared. The same cache key also
+        // identifies the immutable texture contents for the GPU upload.
+        return {cachedGlowTexture,pose};
+    }
+    static void paintGlow(QPainter &p, const QRectF &area,
+                          const EffectOverlaySettings &s, qreal audioEnergy = 0.0,
+                          qreal timeSeconds = 0.0) {
+        QElapsedTimer glowTimer;glowTimer.start();
+        const auto frame=prepareGlow(area,s,audioEnergy,timeSeconds);
+        if(frame.texture.isNull())return;
+        const qreal diagonal=frame.pose.diagonal;
         p.save();
         p.setClipRect(area);
         p.setRenderHint(QPainter::SmoothPixmapTransform, true);
         p.setCompositionMode(QPainter::CompositionMode_Screen);
-        p.setOpacity(strength);
+        p.setOpacity(frame.pose.strength);
         p.translate(area.center());
-        p.rotate(std::fmod(phase, 1.0) * 360.0);
+        p.rotate(frame.pose.angleDegrees);
         p.translate(-area.center());
         const QRectF textureTarget(area.center().x() - diagonal * 0.5,
                                    area.center().y() - diagonal * 0.5,
                                    diagonal, diagonal);
-        p.drawImage(textureTarget, cachedGlowTexture);
+        p.drawImage(textureTarget,frame.texture);
         p.restore();
         GlowProfile &profile = glowProfileData();
         profile.lastMs = glowTimer.nsecsElapsed() / 1000000.0;

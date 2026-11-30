@@ -170,3 +170,15 @@ runtime a1acc6e. Remaining Edge Glow gradient/phase, Bokeh GPU raster/lag,
 other pixel-size details and keyframe/A/V/end-to-end exit criteria require
 scoped review when authorized. No new performance or pixel comparison
 measurements. No new runtime changes in acceptance update.
+
+## Edge Glow & Bokeh visual candidate (2026-11-30)
+
+User authorized the next Visual Consistency patch after accepting a1acc6e.
+See OPT2_VISUAL_EDGE_GLOW_BOKEH.md. Edge Glow GPU samples the same cached premultiplied
+Qt reference texture and inverse rotation/fit, preserving all stops and
+existing screen blend. Timeline Bokeh composites shared cached sprites and
+scene into existing Qt background; replaces stale circular GPU overlay
+readback. Source circular GPU Bokeh remains. No change to accepted Spectrum
+geometry/timing, NV12, seek/native presentation or export transport.
+Standalone math tests pass; Windows Qt/D3D11 visual/latency/performance
+validation pending. No measured pixel equivalence or complete OPT-2 claim.

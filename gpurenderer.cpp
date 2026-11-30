@@ -1,4 +1,5 @@
 #include "gpurenderer.h"
+#include "overlayvisualmath.h"
 #include <QElapsedTimer>
 
 #ifdef Q_OS_WIN
@@ -10,7 +11,7 @@
 #include <cmath>
 
 namespace {
-static_assert(sizeof(GpuGlowParams) == 112, "GpuGlowParams must match the 112-byte HLSL constant buffer.");
+static_assert(sizeof(GpuGlowParams) == 32, "GpuGlowParams must match the 32-byte HLSL constant buffer.");
 QString featureName(D3D_FEATURE_LEVEL level)
 {
     switch (level) {
@@ -107,27 +108,22 @@ VSOut VSMain(uint id : SV_VertexID) {
     o.pos = float4(p, 0.0, 1.0); return o;
 }
 cbuffer GlowParams : register(b0) {
-    float4 colors[4]; float4 stops;
-    float4 params0; // strength, hole radius, outer radius, phase
+    float4 params0; // strength, inverse diagonal, cosine, sine
     float4 params1; // width, height, left, top
 };
+Texture2D glowTexture : register(t0);
+SamplerState glowSampler : register(s0);
 float4 PSMain(VSOut input) : SV_TARGET {
     float2 localPos=input.pos.xy-params1.zw;
     if(any(localPos<0.0) || any(localPos>=params1.xy))discard;
-    float2 center=params1.zw+params1.xy*0.5;
-    float minHalf = max(min(params1.x, params1.y) * 0.5, 1.0);
-    float2 radial = (input.pos.xy - center) / minHalf;
-    float radius = length(radial);
-    float fade = saturate((radius - params0.y) / max(params0.z - params0.y, 0.0001));
-    float alpha = fade * fade * (3.0 - 2.0 * fade) * params0.x * 0.8039216;
-    if (alpha <= 0.0005) discard;
-    float angle = frac(atan2(radial.y, radial.x) * 0.15915494309 + params0.w);
-    float4 color = colors[0];
-    if (angle >= stops.x && angle < stops.y) color = lerp(colors[0], colors[1], saturate((angle-stops.x)/max(stops.y-stops.x,0.0001)));
-    else if (angle >= stops.y && angle < stops.z) color = lerp(colors[1], colors[2], saturate((angle-stops.y)/max(stops.z-stops.y,0.0001)));
-    else if (angle >= stops.z) color = lerp(colors[2], colors[3], saturate((angle-stops.z)/max(1.0-stops.z,0.0001)));
-    else color = lerp(colors[3], colors[0], saturate(angle/max(stops.x,0.0001)));
-    return float4(color.rgb * alpha, alpha);
+    float2 delta=localPos-params1.xy*0.5;
+    // Undo the exact clockwise painter rotation and diagonal fit.
+    float2 rotated=float2(params0.z*delta.x+params0.w*delta.y,
+                         -params0.w*delta.x+params0.z*delta.y);
+    float2 uv=rotated*params0.y+0.5;
+    // Cached Qt texture is premultiplied BGRA. Existing screen blend
+    // uses (1-dst)*src + dst; scale premultiplied channels exactly once.
+    return glowTexture.SampleLevel(glowSampler,uv,0.0)*params0.x;
 }
 )HLSL";
 const char *nativeCopyShaderSource = R"HLSL(
@@ -419,7 +415,8 @@ bool GpuRenderer::presentNativeTexture()
 bool GpuRenderer::renderColoredRects(int width, int height, const QVector<QRectF> &rects,
                                      const QVector<QColor> &colors, QImage *output, const QImage *background,
                                      const QVector<QColor> *topColors, const GpuGlowParams *glow,
-                                     bool requireFreshReadback,const QVector<qreal> *cornerRadii)
+                                     bool requireFreshReadback,const QVector<qreal> *cornerRadii,
+                                     const QImage *glowTexture)
 {
 #ifdef Q_OS_WIN
     nativeFramePresented = false;
@@ -549,19 +546,53 @@ bool GpuRenderer::renderColoredRects(int width, int height, const QVector<QRectF
     context->RSSetViewports(1, &vp); ID3D11RenderTargetView *rtvRaw = cachedRtv.Get(); context->OMSetRenderTargets(1, &rtvRaw, nullptr);
     const float blendFactor[4] = {0,0,0,0};
     if (glow && glow->strength > 0.001f) {
+        // A single persistent shader resource, independent of viewport and
+        // native swap-chain size. Upload only on actual Qt texture change.
+        constexpr int side=WfsOverlayVisual::GlowTextureSize;
+        if(!glowTexture || glowTexture->size()!=QSize(side,side) ||
+                glowTexture->format()!=QImage::Format_ARGB32_Premultiplied){
+            ++failedFrames;renderError=QStringLiteral("Invalid cached Glow texture.");return false;
+        }
+        if(!glowTextureGpu || !glowTextureSrv || !glowTextureSampler){
+            Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+            Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> srv;
+            Microsoft::WRL::ComPtr<ID3D11SamplerState> sampler;
+            D3D11_TEXTURE2D_DESC td{};
+            td.Width=side;td.Height=side;td.MipLevels=1;td.ArraySize=1;
+            td.Format=DXGI_FORMAT_B8G8R8A8_UNORM;td.SampleDesc.Count=1;
+            td.Usage=D3D11_USAGE_DEFAULT;td.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+            HRESULT result=device->CreateTexture2D(&td,nullptr,texture.GetAddressOf());
+            if(SUCCEEDED(result))result=device->CreateShaderResourceView(texture.Get(),nullptr,srv.GetAddressOf());
+            D3D11_SAMPLER_DESC sd{};sd.Filter=D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+            sd.AddressU=sd.AddressV=sd.AddressW=D3D11_TEXTURE_ADDRESS_CLAMP;
+            sd.ComparisonFunc=D3D11_COMPARISON_NEVER;sd.MaxAnisotropy=1;sd.MaxLOD=D3D11_FLOAT32_MAX;
+            if(SUCCEEDED(result))result=device->CreateSamplerState(&sd,sampler.GetAddressOf());
+            if(FAILED(result)){++failedFrames;renderError=QStringLiteral("Glow texture resources failed: %1").arg(hexResult(result));return false;}
+            glowTextureGpu=texture;glowTextureSrv=srv;glowTextureSampler=sampler;glowTextureKey=0;
+        }
+        if(glowTextureKey!=glowTexture->cacheKey()){
+            context->UpdateSubresource(glowTextureGpu.Get(),0,nullptr,glowTexture->constBits(),
+                UINT(glowTexture->bytesPerLine()),0);
+            glowTextureKey=glowTexture->cacheKey();++glowTextureUploads;
+        }
         if (!glowVertexShader || !glowPixelShader || !glowConstantBuffer) {
-            Microsoft::WRL::ComPtr<ID3DBlob> vs, ps, shaderErrors;
-            HRESULT glowHr = D3DCompile(glowShaderSource, std::strlen(glowShaderSource), nullptr, nullptr, nullptr, "VSMain", "vs_4_0", D3DCOMPILE_ENABLE_STRICTNESS, 0, vs.GetAddressOf(), shaderErrors.GetAddressOf());
-            if (FAILED(glowHr)) { renderError = QStringLiteral("Glow VS compile failed: %1").arg(hexResult(glowHr)); return false; }
-            glowHr = D3DCompile(glowShaderSource, std::strlen(glowShaderSource), nullptr, nullptr, nullptr, "PSMain", "ps_4_0", D3DCOMPILE_ENABLE_STRICTNESS, 0, ps.GetAddressOf(), shaderErrors.ReleaseAndGetAddressOf());
-            if (FAILED(glowHr)) { renderError = QStringLiteral("Glow PS compile failed: %1").arg(hexResult(glowHr)); return false; }
-            glowHr = device->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, glowVertexShader.GetAddressOf());
-            if (FAILED(glowHr)) { renderError = QStringLiteral("Glow VS creation failed: %1").arg(hexResult(glowHr)); return false; }
-            glowHr = device->CreatePixelShader(ps->GetBufferPointer(), ps->GetBufferSize(), nullptr, glowPixelShader.GetAddressOf());
-            if (FAILED(glowHr)) { renderError = QStringLiteral("Glow PS creation failed: %1").arg(hexResult(glowHr)); return false; }
-            D3D11_BUFFER_DESC cbd{}; cbd.ByteWidth = sizeof(GpuGlowParams); cbd.Usage = D3D11_USAGE_DYNAMIC; cbd.BindFlags = D3D11_BIND_CONSTANT_BUFFER; cbd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-            glowHr = device->CreateBuffer(&cbd, nullptr, glowConstantBuffer.GetAddressOf());
-            if (FAILED(glowHr)) { renderError = QStringLiteral("Glow constant buffer creation failed: %1").arg(hexResult(glowHr)); return false; }
+            Microsoft::WRL::ComPtr<ID3DBlob> vs,ps,shaderErrors;
+            Microsoft::WRL::ComPtr<ID3D11VertexShader> vertex;
+            Microsoft::WRL::ComPtr<ID3D11PixelShader> pixel;
+            Microsoft::WRL::ComPtr<ID3D11Buffer> constants;
+            HRESULT glowHr=D3DCompile(glowShaderSource,std::strlen(glowShaderSource),nullptr,nullptr,nullptr,
+                "VSMain","vs_4_0",D3DCOMPILE_ENABLE_STRICTNESS,0,vs.GetAddressOf(),shaderErrors.GetAddressOf());
+            if(FAILED(glowHr)){++failedFrames;renderError=QStringLiteral("Glow VS compile failed: %1").arg(hexResult(glowHr));return false;}
+            glowHr=D3DCompile(glowShaderSource,std::strlen(glowShaderSource),nullptr,nullptr,nullptr,
+                "PSMain","ps_4_0",D3DCOMPILE_ENABLE_STRICTNESS,0,ps.GetAddressOf(),shaderErrors.ReleaseAndGetAddressOf());
+            if(FAILED(glowHr)){++failedFrames;renderError=QStringLiteral("Glow PS compile failed: %1").arg(hexResult(glowHr));return false;}
+            glowHr=device->CreateVertexShader(vs->GetBufferPointer(),vs->GetBufferSize(),nullptr,vertex.GetAddressOf());
+            if(SUCCEEDED(glowHr))glowHr=device->CreatePixelShader(ps->GetBufferPointer(),ps->GetBufferSize(),nullptr,pixel.GetAddressOf());
+            D3D11_BUFFER_DESC cbd{};cbd.ByteWidth=sizeof(GpuGlowParams);cbd.Usage=D3D11_USAGE_DYNAMIC;
+            cbd.BindFlags=D3D11_BIND_CONSTANT_BUFFER;cbd.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
+            if(SUCCEEDED(glowHr))glowHr=device->CreateBuffer(&cbd,nullptr,constants.GetAddressOf());
+            if(FAILED(glowHr)){++failedFrames;renderError=QStringLiteral("Glow pipeline resources failed: %1").arg(hexResult(glowHr));return false;}
+            glowVertexShader=vertex;glowPixelShader=pixel;glowConstantBuffer=constants;
         }
         if (!glowGpuTimingQueriesReady) {
             bool created = true;
@@ -595,19 +626,23 @@ bool GpuRenderer::renderColoredRects(int width, int height, const QVector<QRectF
             int idx=(nextGlowGpuTimingSlot+n)%4;
             if (!glowGpuTimingSlots[idx].pending) { timing=&glowGpuTimingSlots[idx]; nextGlowGpuTimingSlot=(idx+1)%4; break; }
         }
-        if (timing) context->Begin(timing->disjoint.Get());
-        if (timing) context->End(timing->start.Get());
         QElapsedTimer glowSubmitTimer; glowSubmitTimer.start();
         D3D11_MAPPED_SUBRESOURCE mappedGlow{};
         HRESULT mapHr=context->Map(glowConstantBuffer.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mappedGlow);
-        if (FAILED(mapHr)) { renderError=QStringLiteral("Glow constant buffer map failed: %1").arg(hexResult(mapHr)); return false; }
+        if (FAILED(mapHr)) { ++failedFrames;renderError=QStringLiteral("Glow constant buffer map failed: %1").arg(hexResult(mapHr)); return false; }
         std::memcpy(mappedGlow.pData,glow,sizeof(GpuGlowParams)); context->Unmap(glowConstantBuffer.Get(),0);
+        if (timing) context->Begin(timing->disjoint.Get());
+        if (timing) context->End(timing->start.Get());
         context->OMSetBlendState(glowBlendState.Get(),blendFactor,0xffffffff);
         context->IASetInputLayout(nullptr); context->IASetVertexBuffers(0,0,nullptr,nullptr,nullptr);
         context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         context->VSSetShader(glowVertexShader.Get(),nullptr,0); context->PSSetShader(glowPixelShader.Get(),nullptr,0);
         ID3D11Buffer *cb=glowConstantBuffer.Get(); context->PSSetConstantBuffers(0,1,&cb);
+        ID3D11ShaderResourceView *glowSrv=glowTextureSrv.Get();
+        ID3D11SamplerState *glowSampler=glowTextureSampler.Get();
+        context->PSSetShaderResources(0,1,&glowSrv);context->PSSetSamplers(0,1,&glowSampler);
         context->Draw(3,0);
+        ID3D11ShaderResourceView *nullSrv=nullptr;context->PSSetShaderResources(0,1,&nullSrv);
         if (timing) context->End(timing->end.Get());
         if (timing) { context->End(timing->disjoint.Get()); timing->pending=true; }
         glowCpuSubmitLastMs=glowSubmitTimer.nsecsElapsed()/1000000.0;
@@ -772,7 +807,7 @@ bool GpuRenderer::renderColoredRects(int width, int height, const QVector<QRectF
     return true;
 #else
     Q_UNUSED(width); Q_UNUSED(height); Q_UNUSED(rects); Q_UNUSED(colors); Q_UNUSED(output); Q_UNUSED(background);
-    Q_UNUSED(topColors); Q_UNUSED(glow); Q_UNUSED(requireFreshReadback); Q_UNUSED(cornerRadii);
+    Q_UNUSED(topColors); Q_UNUSED(glow); Q_UNUSED(requireFreshReadback); Q_UNUSED(cornerRadii); Q_UNUSED(glowTexture);
     renderError = QStringLiteral("Direct3D 11 unavailable on this platform."); return false;
 #endif
 }
@@ -1148,7 +1183,8 @@ QString GpuRenderer::runtimeStats() const
         + QStringLiteral("\nGlow D3D11 shader: draws %1 | GPU last/avg/max %2 / %3 / %4 ms (%5 samples; %6) | CPU submit last/avg/max %7 / %8 / %10 ms (%9 samples)")
             .arg(glowDraws).arg(glowGpuLastMs,0,'f',4).arg(glowGpuAverageMs,0,'f',4)
             .arg(glowGpuMaxMs,0,'f',4).arg(glowGpuSamples).arg(glowGpuTimingStatus)
-            .arg(glowCpuSubmitLastMs,0,'f',4).arg(glowCpuSubmitAverageMs,0,'f',4).arg(glowCpuSubmitSamples).arg(glowCpuSubmitMaxMs,0,'f',4);
+            .arg(glowCpuSubmitLastMs,0,'f',4).arg(glowCpuSubmitAverageMs,0,'f',4).arg(glowCpuSubmitSamples).arg(glowCpuSubmitMaxMs,0,'f',4)
+        + QStringLiteral("\nGlow cached texture uploads: %1").arg(glowTextureUploads);
 }
 
 QString GpuRenderer::diagnostics() const
