@@ -6,19 +6,22 @@ Authoritative development branch: feature/b4.3.3-gaussian-glow-filled
 Read this document and docs/OPTIMIZATION_ROADMAP.md before continuing. Fetch
 the current branch HEAD and verify the source; this note is not a substitute
 for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37a3520f05f6dde4edbb.
-Latest accepted runtime: 2854e7753bf4aeac17a8f9c96f52b40b90d5bc4e.
-OPT-2.1b ACCEPTED by user on 2026-11-30 after confirming all six
+Latest accepted runtime: 6b067bfaa75b0dc977781bfbc95cfaf63c485e5b.
+Shared Overlay Timing & Response ACCEPTED by user on 2026-11-30
+after confirming all six checklist items. See OPT2_SHARED_OVERLAY_ACCEPTANCE_2026-11-30.md
+and OPT2_SHARED_OVERLAY_TIMING.md.
+OPT-2.1b ACCEPTED at 2854e7753bf4aeac17a8f9c96f52b40b90d5bc4e by user on 2026-11-30 after confirming all six
 Spectrum Sensitivity checklist items. See OPT2_1B_ACCEPTANCE_2026-11-30.md,
 OPT2_1B_SHARED_SPECTRUM_STATE.md and OPT2_1B_SPECTRUM_SENSITIVITY.md.
 OPT-2.1a remains accepted at dc0d8b00ca25cd06aaa8a6a5e5ddeed74faab35d.
 Its historical Windows Diagnostics: Hybrid GPU 27.8 rolling paint FPS,
 8.376ms average paint, 2359/2391 GPU frames native, zero GPU errors.
 See OPT2_1A_ACCEPTANCE_2026-11-30.md and OPT2_1A_HUD_RESULTS_2026-11-30.md.
-Preserve a506d35 as the positive basic Bars checkpoint and 2854e77 as the
-new accepted baseline for further OPT-2 work. The new candidate begins remaining OPT-2 work from the docs-only acceptance
-commit 3e06f200d93e0c9a1bea46f1c44ded33ac203f9c. See OPT2_SHARED_OVERLAY_TIMING.md.
-Shared Timeline overlay energy and clip clocks implemented; Windows testing
-pending. Keep 2854e77 as the accepted rollback boundary.
+Preserve a506d35 as the positive basic Bars checkpoint, 2854e77 as the
+earlier accepted Spectrum checkpoint, and 6b067bf as the latest accepted
+runtime/rollback boundary for further OPT-2 work. This acceptance update
+changes documentation only. Remaining OPT-2 visual geometry, opacity,
+gradient/glow/color, keyframe and A/V consistency are still open.
 
 ## User agreement and delivery workflow
 
@@ -60,9 +63,9 @@ pending. Keep 2854e77 as the accepted rollback boundary.
    by user on 2026-11-30 at dc0d8b0. Keep this runtime as the stable
    earlier rollback boundary. OPT-2.1b Spectrum sampling/smoothing,
    per-clip state, Peak Hold and Sensitivity: ACCEPTED by user on
-   2026-11-30 at 2854e77. Shared overlay timing/response candidate
-   implemented for seven Timeline overlay types; user Windows validation
-   pending. Geometry/raster/color/keyframe and overall OPT-2 still open.
+   2026-11-30 at 2854e77. Shared Overlay Timing & Response: ACCEPTED
+   by user on 2026-11-30 at 6b067bf for all six reported checklist items.
+   Geometry/raster/color/keyframe and overall OPT-2 still open.
 3. OPT-3 GPU Export Acceleration: planned.
 4. OPT-4 Long Project Optimization: planned.
 5. OPT-5 Stability & Release: planned.
@@ -225,44 +228,62 @@ sensitivity checks, both Release and ASan/UBSan PASS (73,296 checks per
 configuration). Qt integration tests were added but not run by assistant.
 See OPT2_1B_ACCEPTANCE_2026-11-30.md for acceptance scope and limitations.
 
+## Shared Overlay Timing & Response accepted checkpoint
+
+User: "Tôi đã kiểm tra thành công tất cả các mục Shared Overlay Timing & Response. Hãy ghi nhận kết quả và cập nhật tài liệu bàn giao trên GitHub."
+
+User confirmed the six checklist items on runtime 6b067bf: Audio Zoom,
+Audio Shake, Exposure Pulse and Glow audio response; Bokeh, Rain Glass
+and Particles with Audio Reactive on/off; Pause held for seconds, seek
+and resume; multiple effect clips, clip boundaries and some Animation
+Keyframes; fresh QSV 1080p30 comparison of response and motion;
+Spectrum Sensitivity, smooth Preview and no Loading regression.
+This is aggregate qualitative user confirmation, not separate timing
+measurements, pixel comparisons, renderer-specific benchmarks or
+exhaustive validation. Historical standalone test_overlay_state.cpp:
+26,812 checks PASS with optimized warnings-as-errors and ASan/UBSan.
+Qt parity tests added but not run by assistant. See
+OPT2_SHARED_OVERLAY_ACCEPTANCE_2026-11-30.md for scope, decisions and known limits.
+
 ## Next chat: what to do
 
 1. Fetch current HEAD and read CHAT_HANDOFF.md, OPTIMIZATION_ROADMAP.md,
-   OPT2_1B_ACCEPTANCE_2026-11-30.md and OPT2_SHARED_OVERLAY_TIMING.md.
-   OPT-1 and OPT-2.1a/b remain accepted. Current shared-overlay candidate
-   is not yet accepted. Stable rollback runtime is 2854e77.
-2. Current candidate: separate overlay state per selected clip for AudioZoom,
-   AudioShake, ExposurePulse, Glow, Bokeh, RainGlass, Particles. Common 30Hz
-   grid, existing raw FFT cache, prior 20Hz envelope coefficients scaled
-   by elapsed time, Bokeh second stage calibrated at 30Hz. Bokeh/Rain/
-   Particles have own broad-energy response instead of depending on
-   Exposure Pulse. Clip-local movement clocks, no scheduled wall-clock
-   ambient timer or double filtering. Preview extra paint requests limited
-   to grid/state/still changes; actual clip time can be used in video paint.
-   Preserve existing selected-layer precedence. No overlay property/schema
-   changes. Paused Timeline Bokeh uses existing Qt sprite instead of async
-   GPU ring; GPU playing path unchanged and may have readback lag.
-3. User should install exact eight-file runtime overlay and rebuild Release.
-   Test one effect at a time with transient-rich audio, including non-reactive
-   Bokeh/Rain/Particles, then combined Spectrum/overlays. Compare Play from
-   same start, Pause held for seconds, seek back/forth, clip boundaries,
-   one fresh QSV 1080p30 export. Check both renderers and simple keyframe
-   changes. Report short observations or paired stills, not recording.
-   No repeat three-encoder benchmark. Cold seek warm-up is at most 151
-   grid samples per reactive clip; adaptive Zoom/Shake baseline is
-   approximate after long seeks. Observe latency. Geometry/alpha/glow/
-   color discrepancies may remain; distinguish timing from raster.
-4. Pure C++ test_overlay_state.cpp PASS 26,812 checks, optimized
-   warnings-as-errors and ASan/UBSan. Exact core/test blobs are recorded
-   in OPT2_SHARED_OVERLAY_TIMING.md. Qt FrameComposer per-effect parity tests added but not
-   run; Windows/Qt SDK unavailable. Do not infer visual success or FPS.
-5. Preserve accepted Spectrum grid, sensitivity, Peak Hold, native
-   presentation, committed-image gate, NV12 conversion/downscale,
-   Paint/HUD optimization and OPT-1 TCP export. If regression, restore
-   only candidate runtime files from 2854e77, remove two added headers.
-   Source Preview/source export retain their legacy response. No new
-   patch to GpuRenderer. Do not move to OPT-3 until full OPT-2 accepted.
-6. Update docs after actual user feedback, then audit remaining geometry,
-   color/glow, keyframes and A/V consistency on exact current source.
-   Keep docs/tests on GitHub and deliver exact changed/new runtime
-   files only. Some old attachments expired; request only needed ones.
+   OPT2_PREVIEW_EXPORT_CONSISTENCY.md, OPT2_1B_ACCEPTANCE_2026-11-30.md,
+   OPT2_SHARED_OVERLAY_TIMING.md and OPT2_SHARED_OVERLAY_ACCEPTANCE_2026-11-30.md.
+   OPT-1, OPT-2.1a/b and Shared Overlay Timing & Response are accepted
+   for the reported scenarios. Latest stable rollback runtime 6b067bf.
+   No repeated acceptance tests, ZIP or build needed for this docs-only
+   update.
+2. When user authorizes the next implementation, audit remaining OPT-2
+   visual consistency on exact current HEAD. Compare CPU/GPU and
+   Preview/Export geometry/placement, opacity, gradient and Glow/color,
+   Bokeh raster differences, keyframe/animation behavior and A/V
+   alignment. Review existing exit criteria in
+   OPT2_PREVIEW_EXPORT_CONSISTENCY.md. Identify a narrow next patch from
+   evidence; do not reopen accepted envelope/timing work or invent a
+   new substep name without need. Full OPT-2 is not accepted yet.
+   OPT-3 GPU Export Acceleration remains a later phase.
+3. Preserve accepted overlay implementation: independent state per
+   selected effect clip, common 30Hz grid and shared Spectrum raw FFT
+   cache, existing 20Hz envelope coefficients scaled by elapsed time,
+   independent Bokeh/Rain/Particles response, clip-local movement
+   clocks, no wall-clock Timeline animation timer, no double filtering.
+   Keep existing selected-layer precedence and property schema.
+   Timeline still Bokeh uses existing Qt sprite rather than async GPU
+   ring; GPU playback remains and may have readback lag. The bounded
+   seek warm-up (151 samples, about 5s) is approximate, particularly
+   for adaptive Zoom/Shake baseline. Do not promise bit-exact parity.
+4. Preserve accepted 2854e77 Spectrum grid, per-clip state, 264ms
+   Peak Hold, Sensitivity neutral 50 (response speed not FFT gain),
+   legacy project defaults and strict validation, and dc0d8b0 native
+   presentation, committed-image seek gate, still readback, Paint/HUD.
+   Keep NV12 conversion/downscale unchanged per user and preserve OPT-1
+   bounded TCP export. Source Preview/source export keep legacy
+   behavior. No FPS chasing; roll back only implicated scoped changes.
+5. Keep docs/tests on GitHub, verify HEAD and exact changed/new
+   runtime-only overlay identities on each future delivery. User does
+   Windows validation; separate actual measurements from standalone
+   and unrun integration tests. Request short observations or paired
+   stills, never recording while app runs. Some old attachments
+   expired; request only needed files. Update handoff and Roadmap
+   after meaningful feedback.

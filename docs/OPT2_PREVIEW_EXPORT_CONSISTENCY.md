@@ -124,3 +124,15 @@ See OPT2_SHARED_OVERLAY_TIMING.md for the first implementation, decisions and te
 Seven scheduled Timeline overlay types now consume common per-clip energy
 and clip-local clocks. This does not claim CPU/GPU raster equivalence.
 User Windows validation pending. Preserve accepted 2854e77 baseline.
+
+## Shared Overlay Timing & Response acceptance (2026-11-30)
+
+User confirmed all six Shared Overlay Timing & Response checklist items
+on runtime 6b067bfaa75b0dc977781bfbc95cfaf63c485e5b. See
+OPT2_SHARED_OVERLAY_ACCEPTANCE_2026-11-30.md. This closes the shared overlay timing and response
+checkpoint for the reported scenarios, not full OPT-2. Preserve 6b067bf
+as latest accepted runtime; earlier OPT-1 and OPT-2.1a/b acceptance remain.
+Next audit geometry/placement, opacity, gradient/glow/color, remaining
+keyframe/animation and A/V alignment on exact current HEAD when authorized.
+Keep the original OPT-2 exit criteria; no duplicate tests solely to close
+this checkpoint and no claim of new benchmarks or pixel-identical output.

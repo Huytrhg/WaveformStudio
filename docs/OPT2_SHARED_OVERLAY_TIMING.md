@@ -3,8 +3,10 @@
 Date: 2026-11-30
 Branch: feature/b4.3.3-gaussian-glow-filled
 Base: 3e06f200d93e0c9a1bea46f1c44ded33ac203f9c (docs-only acceptance)
-Accepted runtime rollback: 2854e7753bf4aeac17a8f9c96f52b40b90d5bc4e
-Status: implementation candidate; Windows validation pending.
+Earlier accepted runtime rollback: 2854e7753bf4aeac17a8f9c96f52b40b90d5bc4e
+Accepted runtime: 6b067bfaa75b0dc977781bfbc95cfaf63c485e5b
+Status: ACCEPTED by user on 2026-11-30 after all six checklist items
+passed. See OPT2_SHARED_OVERLAY_ACCEPTANCE_2026-11-30.md.
 
 ## Source audit and design
 
@@ -19,7 +21,7 @@ Preview Bokeh/Rain/Particles depended on framePulseEnergy; changing
 ExposureSmoothing could affect other overlays. These are source-backed
 differences, not new measured Windows visual failures.
 
-New pure C++ timelinesoverlay logic (timelineoverlaystate.h) and Qt adapter
+New pure C++ Timeline overlay logic (timelineoverlaystate.h) and Qt adapter
 timelineoverlayframes.h:
 - Both Timeline consumers use accepted WfsTimelineSpectrum sampleIndex /
   sampleTime grid (30Hz). Clip start clamped off-grid as before. Raw FFT
@@ -125,3 +127,16 @@ in this implementation step.
    and responsiveness; if remaining discrepancy identify effect,
    properties, timestamp and renderer. Do not repeat all encoders.
    No claim full OPT-2 accepted until further visual checks.
+
+## Final user acceptance (2026-11-30)
+
+User: "Tôi đã kiểm tra thành công tất cả các mục Shared Overlay Timing & Response. Hãy ghi nhận kết quả và cập nhật tài liệu bàn giao trên GitHub."
+
+The six final checklist items are accepted as an aggregate Windows user
+report. Earlier validation instructions are historical; no need to repeat
+them solely to close this checkpoint. Preserve 6b067bf as latest accepted
+runtime. The previous rollback instructions apply only if this particular
+patch is implicated in a new regression. No fresh measured performance
+or exhaustive visual parity result, no assistant-run Windows integration
+build/test, and no claim of complete OPT-2 acceptance. See
+OPT2_SHARED_OVERLAY_ACCEPTANCE_2026-11-30.md for the checklist and next audit scope.
