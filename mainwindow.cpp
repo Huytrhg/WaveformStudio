@@ -675,12 +675,16 @@ public:
     // pacing timestamps or committed-frame metadata; the real decoder must
     // still satisfy its existing seek gate before Timeline Play can resume.
     void setTimelineSeekImage(const QImage &image,qint64 targetMs,qint64 ptsUs,
-                              const QElapsedTimer &requestClock)
+                              const QElapsedTimer &requestClock,int maxVisibleMs=0)
     {
         if(!timelineBlank || image.isNull())return;
+        const auto token=++seekImageGeneration;
         timelineSeekImage=image;seekCacheTargetMs=targetMs;seekCachePtsUs=ptsUs;
         seekCachePaintClock=requestClock;
         gpuBackgroundDirty=true;presentationTracePending=true;update();
+        if(maxVisibleMs>0)QTimer::singleShot(maxVisibleMs,Qt::PreciseTimer,this,[this,token]{
+            if(token==seekImageGeneration && hasTimelineSeekImage())clearTimelineSeekImage();
+        });
     }
     bool hasTimelineSeekImage() const {return timelineBlank && !timelineSeekImage.isNull();}
     const QImage &displayedVideoImage() const
@@ -690,7 +694,7 @@ public:
     void clearTimelineSeekImage()
     {
         if(timelineSeekImage.isNull())return;
-        timelineSeekImage=QImage();seekCachePaintClock.invalidate();
+        ++seekImageGeneration;timelineSeekImage=QImage();seekCachePaintClock.invalidate();
         gpuBackgroundDirty=true;presentationTracePending=true;update();
     }
     bool adoptCachedSinkFrameAt(qint64 targetMs)
@@ -2246,6 +2250,7 @@ private:
     QImage timelineSeekImage;
     QElapsedTimer seekCachePaintClock;
     qint64 seekCacheTargetMs=-1,seekCachePtsUs=-1;
+    quint64 seekImageGeneration=0;
     QImage boundaryHoldImage;
     QElapsedTimer boundaryHoldClock;
     QImage cachedGpuBackground;
@@ -5214,9 +5219,9 @@ QImage MainWindow::committedTimelineFrameImage() const
     return spectrumOverlay?spectrumOverlay->committedFrameImage():QImage();
 }
 void MainWindow::setTimelineSeekImage(const QImage &image,qint64 targetMs,qint64 ptsUs,
-                                      const QElapsedTimer &requestClock)
+                                      const QElapsedTimer &requestClock,int maxVisibleMs)
 {
-    if(spectrumOverlay)spectrumOverlay->setTimelineSeekImage(image,targetMs,ptsUs,requestClock);
+    if(spectrumOverlay)spectrumOverlay->setTimelineSeekImage(image,targetMs,ptsUs,requestClock,maxVisibleMs);
 }
 bool MainWindow::hasTimelineSeekImage() const
 {

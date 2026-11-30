@@ -82,7 +82,7 @@ private:
                                  bool preserveBoundaryHold = false);
     QImage committedTimelineFrameImage() const;
     void setTimelineSeekImage(const QImage &image,qint64 targetMs,qint64 ptsUs,
-                              const QElapsedTimer &requestClock);
+                              const QElapsedTimer &requestClock,int maxVisibleMs=0);
     bool hasTimelineSeekImage() const;
     bool adoptCachedTimelineFrame(qint64 targetMs);
     bool committedTimelineFrameMetadata(qint64 &startUs,qint64 &endUs,double &rate) const;

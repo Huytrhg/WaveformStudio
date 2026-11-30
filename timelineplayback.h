@@ -5,6 +5,7 @@
 #include "timelineeffectplan.h"
 #include "timelinepreviewseek.h"
 #include "timelineframecache.h"
+#include "timelinepreloader.h"
 #include <QImage>
 #include <QUrl>
 #include <QObject>
@@ -48,6 +49,12 @@ private:
     void rememberCurrentFrame();
     void presentCachedSeekFrame();
     void dispatchSeek();
+    void cancelPreload();
+    void collectPreload(bool showScrub);
+    void servicePreload();
+    TimelinePreloader preloader_;
+    WfsPreload::Request preloadWanted_,preloadAttempted_;
+    std::optional<TimelinePreloader::Prepared> preparedBoundary_;
     WfsFrameCache::Cache<QImage> frameCache_;
     WfsFrameCache::Source cacheDecoderKey_;
     QUrl cacheDecoderSource_;
