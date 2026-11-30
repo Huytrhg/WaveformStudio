@@ -7,6 +7,9 @@ Read this document and docs/OPTIMIZATION_ROADMAP.md before continuing. Fetch
 the current branch HEAD and verify the source; this note is not a substitute
 for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37a3520f05f6dde4edbb.
 Latest accepted runtime: bd6a76047a235079d04295774db9224122640ec7.
+Current candidate runtime (not accepted): 69c4a3f09f1718b5e5daa5bb9c1f4c5081613e45.
+Filled/Lines Soft Glow optimization; Windows validation pending.
+See OPT2_FILLED_LINES_GLOW.md before further OPT-2 changes.
 Edge Glow & Bokeh Visual Consistency ACCEPTED by user on 2026-11-30
 after confirming all six final checklist items. See OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-30.md
 and OPT2_VISUAL_EDGE_GLOW_BOKEH.md.
@@ -344,3 +347,19 @@ no assistant-run Windows/HLSL test. See OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-
    No screen recording while app runs, no unnecessary repeated encoder
    benchmarks. Some prior attachments expired; request only needed
    files if unavailable. Update handoff and roadmap on meaningful results.
+
+## Filled & Lines Soft Glow optimization candidate (2026-11-30)
+
+User reported strong Filled Waveform stutter with Glow even at 3% and
+explicitly authorized the fix. Candidate runtime: 69c4a3f09f1718b5e5daa5bb9c1f4c5081613e45.
+See OPT2_FILLED_LINES_GLOW.md. Shared Qt Lines/Filled full-canvas blur now
+uses exact sliding-window sums, reusable per-thread buffers and combined
+Glow/Intensity/Opacity applied once at composition. No changes to shape,
+blur radius, FFT/state, other visual paths, NV12, native Preview or export
+transport. Standalone 6,069,910 checks pass optimized and ASan/UBSan with
+verified blob hashes. Qt integration test added but not run; no Windows
+FPS/visual/Export claims. User Windows validation pending. Accepted rollback
+runtime remains bd6a760; full OPT-2 remains open. Delivery-only archive tree
+52b7d46a3646b4e423ef4d1ca2d52bf4b3ebf8cd contains exactly the three runtime/build files
+CMakeLists.txt, spectrumrenderer.h and spectrumglowblur.h, verified against
+candidate blobs. Never merge the delivery tree into development.

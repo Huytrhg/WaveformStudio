@@ -197,3 +197,19 @@ CPU medium/veryfast/QSV export, Cancel, bounded transport, validation and
 safe-saving exit criteria. Reuse prior evidence; no unnecessary repeat
 benchmarks or regression work. Full OPT-2 is not yet accepted. This update
 changes documentation only.
+
+## Filled & Lines Soft Glow optimization candidate (2026-11-30)
+
+User reported strong Filled Waveform stutter with Glow even at 3% and
+explicitly authorized the fix. Candidate runtime: 69c4a3f09f1718b5e5daa5bb9c1f4c5081613e45.
+See OPT2_FILLED_LINES_GLOW.md. Shared Qt Lines/Filled full-canvas blur now
+uses exact sliding-window sums, reusable per-thread buffers and combined
+Glow/Intensity/Opacity applied once at composition. No changes to shape,
+blur radius, FFT/state, other visual paths, NV12, native Preview or export
+transport. Standalone 6,069,910 checks pass optimized and ASan/UBSan with
+verified blob hashes. Qt integration test added but not run; no Windows
+FPS/visual/Export claims. User Windows validation pending. Accepted rollback
+runtime remains bd6a760; full OPT-2 remains open. Delivery-only archive tree
+52b7d46a3646b4e423ef4d1ca2d52bf4b3ebf8cd contains exactly the three runtime/build files
+CMakeLists.txt, spectrumrenderer.h and spectrumglowblur.h, verified against
+candidate blobs. Never merge the delivery tree into development.

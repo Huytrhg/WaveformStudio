@@ -10,7 +10,7 @@ Development branch: feature/b4.3.3-gaussian-glow-filled
 | Phase | Agreed name | Agreed scope | Current status |
 |---|---|---|---|
 | OPT-1 | Core Performance & Profiling | Optimize FFT, clip lookup and Export; add performance statistics. | Accepted as the working baseline for the reported tests; hotfix published. |
-| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency shared Bars/Particles shapes and Qt emit hotfix accepted by user 2026-11-30 at a1acc6e; both renderers visible and all six visual checklist items OK. Edge Glow & Bokeh Visual Consistency accepted by user 2026-11-30 at bd6a760 (all six checklist items); remaining other-mode details/keyframe/A/V/end-to-end checks open. NV12 conversion unchanged. |
+| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency shared Bars/Particles shapes and Qt emit hotfix accepted by user 2026-11-30 at a1acc6e; both renderers visible and all six visual checklist items OK. Edge Glow & Bokeh Visual Consistency accepted by user 2026-11-30 at bd6a760 (all six checklist items); Filled & Lines Glow fix candidate 69c4a3f pending Windows validation; remaining other-mode details/keyframe/A/V/end-to-end checks open. NV12 conversion unchanged. |
 | OPT-3 | GPU Export Acceleration | Accelerate compositing, reduce CPU/GPU transfers, leverage Intel Quick Sync. | Planned, after OPT-2. |
 | OPT-4 | Long Project Optimization | Manage cache, RAM, Timeline and Audio for long projects. | Planned. |
 | OPT-5 | Stability & Release | Stress testing, error handling, project recovery and release preparation. | Planned. |
@@ -141,3 +141,19 @@ old Phase 6F snapshots must not replace it blindly.
   Do not mark OPT-2 complete or advance to OPT-3 until user acceptance.
 - Read CHAT_HANDOFF.md when continuing in a new chat; update it with
   current commits, Windows evidence and next steps.
+
+## Filled & Lines Soft Glow optimization candidate (2026-11-30)
+
+User reported strong Filled Waveform stutter with Glow even at 3% and
+explicitly authorized the fix. Candidate runtime: 69c4a3f09f1718b5e5daa5bb9c1f4c5081613e45.
+See OPT2_FILLED_LINES_GLOW.md. Shared Qt Lines/Filled full-canvas blur now
+uses exact sliding-window sums, reusable per-thread buffers and combined
+Glow/Intensity/Opacity applied once at composition. No changes to shape,
+blur radius, FFT/state, other visual paths, NV12, native Preview or export
+transport. Standalone 6,069,910 checks pass optimized and ASan/UBSan with
+verified blob hashes. Qt integration test added but not run; no Windows
+FPS/visual/Export claims. User Windows validation pending. Accepted rollback
+runtime remains bd6a760; full OPT-2 remains open. Delivery-only archive tree
+52b7d46a3646b4e423ef4d1ca2d52bf4b3ebf8cd contains exactly the three runtime/build files
+CMakeLists.txt, spectrumrenderer.h and spectrumglowblur.h, verified against
+candidate blobs. Never merge the delivery tree into development.
