@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstring>
 #include "spectrumshapegeometry.h"
+#include "spectrumglowblur.h"
 
 struct SpectrumRenderSettings {
     int mode = 0; // 0 Bars, 1 Lines, 2 Circular, 3 Filled, 4 Dancing Particles
@@ -119,39 +120,6 @@ public:
             });
     }
 
-    // B4.3.3: separable box-blur approximation to a Gaussian. Run on a
-    // reduced-resolution layer for a soft halo at a reasonable export cost.
-    static QImage blurGlowLayer(const QImage &source, int radius) {
-        if (source.isNull() || radius <= 0) return source;
-        QImage image = source.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-        const int w = image.width(), h = image.height();
-        QImage temp(image.size(), QImage::Format_ARGB32_Premultiplied);
-        radius = qBound(1, radius, 32);
-        for (int y = 0; y < h; ++y) {
-            const QRgb *src = reinterpret_cast<const QRgb *>(image.constScanLine(y));
-            QRgb *dst = reinterpret_cast<QRgb *>(temp.scanLine(y));
-            for (int x = 0; x < w; ++x) {
-                int a=0,r=0,g=0,b=0,n=0;
-                for (int k=qMax(0,x-radius); k<=qMin(w-1,x+radius); ++k) {
-                    const QRgb px=src[k]; a+=qAlpha(px); r+=qRed(px); g+=qGreen(px); b+=qBlue(px); ++n;
-                }
-                dst[x]=qRgba(r/n,g/n,b/n,a/n);
-            }
-        }
-        for (int y = 0; y < h; ++y) {
-            QRgb *dst = reinterpret_cast<QRgb *>(image.scanLine(y));
-            for (int x = 0; x < w; ++x) {
-                int a=0,r=0,g=0,b=0,n=0;
-                for (int k=qMax(0,y-radius); k<=qMin(h-1,y+radius); ++k) {
-                    const QRgb px=reinterpret_cast<const QRgb *>(temp.constScanLine(k))[x];
-                    a+=qAlpha(px); r+=qRed(px); g+=qGreen(px); b+=qBlue(px); ++n;
-                }
-                dst[x]=qRgba(r/n,g/n,b/n,a/n);
-            }
-        }
-        return image;
-    }
-
     static void paint(QPainter &p, const QRectF &stage,
                       const QVector<float> &bands, const SpectrumRenderSettings &s,
                       const QVector<float> &peaks = {},
@@ -161,38 +129,54 @@ public:
         p.setRenderHint(QPainter::Antialiasing);
         p.setClipRect(stage);
         p.setOpacity(qBound(0, s.opacity, 100) / 100.0);
-        // Draw a true soft glow layer first, then draw crisp foreground shapes
-        // below with glow disabled to avoid the old hard-edged halo.
+        // OPT-2: preserve the existing full-canvas, two-pass soft halo and
+        // crisp foreground geometry for Lines/Filled, without recomputing
+        // each pixel's neighbourhood or allocating two images every frame.
         if (s.glow > 0 && s.glowIntensity > 0 &&
             (s.mode == 1 || s.mode == 3)) {
-            const QSize layerSize(qMax(1, int(stage.width())), qMax(1, int(stage.height())));
-            QImage glowLayer(layerSize, QImage::Format_ARGB32_Premultiplied);
-            glowLayer.fill(Qt::transparent);
-            SpectrumRenderSettings glowSettings = s;
-            glowSettings.glow = 0;
-            glowSettings.opacity = 100;
-            if (s.mode == 1) {
-                qreal audioPeak = 0.0;
-                for (float band : bands) audioPeak = qMax(audioPeak, qBound(0.0, qreal(band), 1.0));
-                // Let the line halo breathe with the music, while retaining a small idle glow.
-                glowSettings.glowIntensity = qRound(s.glowIntensity * (0.12 + 0.88 * audioPeak));
-            }
-            QPainter gp(&glowLayer);
-            gp.setRenderHint(QPainter::Antialiasing);
-            gp.setOpacity(qBound(0, s.opacity, 100) / 100.0 *
-                          qBound(0, s.glow, 100) / 100.0 *
-                          qBound(0, s.glowIntensity, 100) / 100.0);
-            paint(gp, QRectF(QPointF(0, 0), QSizeF(layerSize)), bands, glowSettings, peaks);
-            gp.end();
-            const int blurRadius = qBound(2, qRound((2.0 + 18.0 * s.glowRadius / 100.0) *
-                qMin(1.0, stage.width() / 900.0)), 24);
-            const QImage blurred = blurGlowLayer(glowLayer, blurRadius);
-            p.save();
-            p.setOpacity(1.0);
-            p.drawImage(stage.topLeft(), blurred);
-            p.restore();
             SpectrumRenderSettings coreSettings = s;
             coreSettings.glow = 0;
+            const qreal haloOpacity = WfsGlowBlur::strength(s.opacity, s.glow, s.glowIntensity);
+            if (haloOpacity > 0.0) {
+                struct GlowBuffers {
+                    QImage layer, scratch;
+                    std::vector<WfsGlowBlur::Sum> columns;
+                };
+                // Preview and Export have separate thread-local scratch.
+                // Never cache waveform content: clear and redraw every frame.
+                static thread_local GlowBuffers buffers;
+                const QSize layerSize(qMax(1, int(stage.width())), qMax(1, int(stage.height())));
+                if (buffers.layer.size() != layerSize)
+                    buffers.layer = QImage(layerSize, QImage::Format_ARGB32_Premultiplied);
+                if (buffers.scratch.size() != layerSize)
+                    buffers.scratch = QImage(layerSize, QImage::Format_ARGB32_Premultiplied);
+                if (!buffers.layer.isNull() && !buffers.scratch.isNull()) {
+                    buffers.layer.fill(Qt::transparent);
+                    SpectrumRenderSettings glowSettings = coreSettings;
+                    glowSettings.opacity = 100;
+                    QPainter gp(&buffers.layer);
+                    if (gp.isActive()) {
+                        gp.setRenderHint(QPainter::Antialiasing);
+                        paint(gp, QRectF(QPointF(0, 0), QSizeF(layerSize)), bands, glowSettings, peaks);
+                        gp.end();
+                        const int blurRadius = qBound(2, qRound((2.0 + 18.0 * s.glowRadius / 100.0) *
+                            qMin(1.0, stage.width() / 900.0)), 24);
+                        WfsGlowBlur::blur(reinterpret_cast<QRgb *>(buffers.layer.bits()),
+                            buffers.layer.bytesPerLine() / int(sizeof(QRgb)),
+                            reinterpret_cast<QRgb *>(buffers.scratch.bits()),
+                            buffers.scratch.bytesPerLine() / int(sizeof(QRgb)),
+                            layerSize.width(), layerSize.height(), blurRadius, buffers.columns);
+                        // paint() sets its own painter opacity, so applying
+                        // strength before the recursive call was ineffective.
+                        // Scale the premultiplied blurred halo exactly once.
+                        p.save();
+                        p.setOpacity(haloOpacity);
+                        p.drawImage(stage.topLeft(), buffers.layer);
+                        p.restore();
+                    }
+                }
+            }
+            // Even if scratch allocation fails, keep the crisp core.
             paint(p, stage, bands, coreSettings, peaks);
             p.restore();
             return;

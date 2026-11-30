@@ -170,6 +170,45 @@ private slots:
             if(qAlpha(frame.pixel(x,y))>0){any=true;break;}
         QVERIFY(any);
     }
+    void spectrumSoftGlowStrength(){
+        const QSize size(640,360);
+        const QVector<float> bands(64,0.8f);
+        QImage transparent(size,QImage::Format_ARGB32_Premultiplied);
+        transparent.fill(Qt::transparent);
+        for(int mode:{1,3}){
+            SpectrumRenderSettings s;
+            s.mode=mode;s.positionY=50;s.opacity=100;s.gradient=false;
+            s.solidColor=Qt::white;s.glowRadius=0;s.glowIntensity=100;s.curvePhase=0.25;
+            s.glow=0;
+            const QImage core=SpectrumRenderer::renderOverlay(size,bands,s);
+            QVERIFY(!core.isNull());QVERIFY(core!=transparent);
+            qint64 previous=-1;
+            QImage low;
+            for(int glow:{0,3,10,50,100}){
+                s.glow=glow;
+                const QImage frame=SpectrumRenderer::renderOverlay(size,bands,s);
+                QVERIFY(!frame.isNull());
+                qint64 outsideAlpha=0;
+                for(int y=0;y<size.height();++y)
+                    for(int x=0;x<size.width();++x)
+                        if(qAlpha(core.pixel(x,y))==0)outsideAlpha+=qAlpha(frame.pixel(x,y));
+                QVERIFY(outsideAlpha>=previous);
+                if(glow==0)QCOMPARE(outsideAlpha,qint64(0));
+                if(glow==3){QVERIFY(outsideAlpha>0);low=frame;}
+                if(glow==100)QVERIFY(outsideAlpha>previous);
+                previous=outsideAlpha;
+            }
+            s.glow=100;s.glowIntensity=0;
+            QCOMPARE(SpectrumRenderer::renderOverlay(size,bands,s),core);
+            s.glowIntensity=100;s.opacity=0;
+            QCOMPARE(SpectrumRenderer::renderOverlay(size,bands,s),transparent);
+            s.opacity=100;s.glow=3;
+            // Resize/reuse scratch with different content, then replay exactly.
+            const auto other=SpectrumRenderer::renderOverlay(QSize(321,181),QVector<float>(64,0.2f),s);
+            QVERIFY(!other.isNull());
+            QCOMPARE(SpectrumRenderer::renderOverlay(size,bands,s),low);
+        }
+    }
     void sharedGlowTexture(){
         EffectOverlaySettings settings;settings.glowEnabled=true;settings.glowOpacity=100;
         settings.glowRadius=20;settings.glowSensitivity=100;settings.glowGradientSpeed=100;
