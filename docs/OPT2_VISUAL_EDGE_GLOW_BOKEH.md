@@ -3,8 +3,10 @@
 Date: 2026-11-30 (Asia/Ho_Chi_Minh)
 Development branch: feature/b4.3.3-gaussian-glow-filled
 Base: ceeaf8c9380f6c7d777aade1d754f20e1d9bab55
-Accepted rollback runtime: a1acc6e2a54e878e8a327c93f9f388037e71cfaa
-Status: scoped visual candidate; Windows validation pending.
+Earlier accepted rollback runtime: a1acc6e2a54e878e8a327c93f9f388037e71cfaa
+Accepted runtime: bd6a76047a235079d04295774db9224122640ec7
+Status: ACCEPTED by user on 2026-11-30 for all six final checklist items.
+See OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-30.md.
 
 ## Source audit
 
@@ -134,3 +136,17 @@ Rollback this scope to a1acc6e if implicated; remove two new headers.
    Spectrum geometry/state, Sensitivity, Peak Hold, shared overlay
    state, NV12, seek/image Gate, Paint/HUD and native presentation/
    fresh readback. No full OPT-2 acceptance yet.
+
+## Final user acceptance (2026-11-30)
+
+User: "Tôi đã kiểm tra thành công tất cả các mục Edge Glow & Bokeh Visual Consistency. Hãy nghiệm thu và cập nhật tài liệu bàn giao trên GitHub."
+
+All six final checklist items confirmed on bd6a760. See OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-30.md
+for exact checklist scope. The preceding installation and validation
+instructions are historical; no repeat tests, build or ZIP required to
+close this checkpoint. No numeric performance or cache counters supplied;
+do not infer that every additional technical diagnostic suggestion in
+this note was measured. Preserve bd6a760 as latest accepted runtime.
+Earlier rollback instructions apply only if this scoped patch is implicated
+in a future regression. No new assistant-run Qt/Windows/HLSL tests.
+Full OPT-2 exit criteria remain open.

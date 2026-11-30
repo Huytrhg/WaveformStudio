@@ -182,3 +182,18 @@ readback. Source circular GPU Bokeh remains. No change to accepted Spectrum
 geometry/timing, NV12, seek/native presentation or export transport.
 Standalone math tests pass; Windows Qt/D3D11 visual/latency/performance
 validation pending. No measured pixel equivalence or complete OPT-2 claim.
+
+## Edge Glow & Bokeh Visual Consistency acceptance (2026-11-30)
+
+User confirms all six final checklist items passed on
+bd6a76047a235079d04295774db9224122640ec7 and requests acceptance.
+See OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-30.md. This accepts the shared Glow texture/rotation
+and Bokeh sprite scene/current-frame Timeline routing for the reported
+visual/playback/QSV scenarios. No new numeric performance, GPU counters,
+cache upload measurements, pixel comparison or assistant-run Windows
+integration tests. Freeze bd6a760 as accepted runtime. Remaining OPT-2:
+review other Qt Spectrum fixed-pixel details as warranted and keyframe/A/V,
+CPU medium/veryfast/QSV export, Cancel, bounded transport, validation and
+safe-saving exit criteria. Reuse prior evidence; no unnecessary repeat
+benchmarks or regression work. Full OPT-2 is not yet accepted. This update
+changes documentation only.

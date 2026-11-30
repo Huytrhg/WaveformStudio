@@ -10,7 +10,7 @@ Development branch: feature/b4.3.3-gaussian-glow-filled
 | Phase | Agreed name | Agreed scope | Current status |
 |---|---|---|---|
 | OPT-1 | Core Performance & Profiling | Optimize FFT, clip lookup and Export; add performance statistics. | Accepted as the working baseline for the reported tests; hotfix published. |
-| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency shared Bars/Particles shapes and Qt emit hotfix accepted by user 2026-11-30 at a1acc6e; both renderers visible and all six visual checklist items OK. Edge Glow & Bokeh visual candidate implemented (shared cached Glow texture and Bokeh sprite scene), Windows validation pending; remaining other-mode details/keyframe/A/V/end-to-end checks open. NV12 conversion unchanged. |
+| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency shared Bars/Particles shapes and Qt emit hotfix accepted by user 2026-11-30 at a1acc6e; both renderers visible and all six visual checklist items OK. Edge Glow & Bokeh Visual Consistency accepted by user 2026-11-30 at bd6a760 (all six checklist items); remaining other-mode details/keyframe/A/V/end-to-end checks open. NV12 conversion unchanged. |
 | OPT-3 | GPU Export Acceleration | Accelerate compositing, reduce CPU/GPU transfers, leverage Intel Quick Sync. | Planned, after OPT-2. |
 | OPT-4 | Long Project Optimization | Manage cache, RAM, Timeline and Audio for long projects. | Planned. |
 | OPT-5 | Stability & Release | Stress testing, error handling, project recovery and release preparation. | Planned. |
@@ -116,21 +116,28 @@ old Phase 6F snapshots must not replace it blindly.
   comparison and smooth seek/Loading behavior. No new numeric FPS,
   native-path counters or pixel-difference measurements. Latest accepted
   runtime a1acc6e; retain 6b067bf as earlier checkpoint. Docs-only update.
-- Edge Glow & Bokeh Visual Consistency candidate: see OPT2_VISUAL_EDGE_GLOW_BOKEH.md.
-  Share the original Qt 512x512 Glow texture (all stops, feather,
-  opacity, rotation) with GPU shader resource; upload only when cache
-  identity changes, existing screen blend/native draw path. Timeline
-  Bokeh uses shared cached 128x128 sprite and scene for all shapes,
-  replacing circular async readback including Play. Source circular GPU
-  Bokeh preserved. Intentional fidelity/current-frame tradeoff; actual
-  CPU cost at dense Bokeh settings and GPU shader performance need
-  Windows validation. 1,056,029 standalone visual math assertions
-  pass optimized and ASan/UBSan with Qt-like macros. Qt tests added,
-  not run; HLSL/Windows integration pending. Latest accepted a1acc6e.
-- Remaining OPT-2: verify this visual candidate, then audit other
-  Qt Spectrum fixed-pixel details as warranted, keyframes/A/V and final
-  end-to-end export/Cancel/safe-save criteria. No forced CPU Spectrum
-  fallback or full-resolution Preview rendering. Do not mark OPT-2
-  complete or advance to OPT-3 until user acceptance.
+- Edge Glow & Bokeh Visual Consistency ACCEPTED by user on 2026-11-30
+  at bd6a76047a235079d04295774db9224122640ec7. See
+  OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-30.md and OPT2_VISUAL_EDGE_GLOW_BOKEH.md.
+  Shared original Qt 512x512 Glow texture (all stops, feather,
+  opacity, rotation), cached GPU upload and existing screen blend.
+  Timeline Bokeh shared cached 128x128 sprite and scene for all shapes,
+  replacing circular async readback including Play; Source circular
+  GPU route preserved. User confirms all six checklist items including
+  near-100 Bokeh count/smoothness, renderer/QSV comparison, combined
+  Spectrum/Glow/Bokeh and paused seek/Loading. Historical 1,056,029
+  standalone visual math assertions PASS optimized and ASan/UBSan
+  with Qt-like macros. Qt tests added but not run by assistant; no
+  independent Windows/HLSL run, new numeric FPS/utilization, upload
+  counts or pixel comparison. Dense Bokeh CPU sprite and animated Glow
+  texture rebuild costs remain unquantified. Latest accepted rollback
+  runtime bd6a760; a1acc6e earlier accepted checkpoint. Docs-only update.
+- Remaining OPT-2: audit other Qt Spectrum fixed-pixel details as
+  warranted (Lines/Circular/Filled), keyframes/A/V and final end-to-end
+  CPU medium/veryfast/QSV, Cancel, bounded transport, validation and
+  safe-saving exit criteria. Reuse existing accepted evidence; target
+  remaining gaps rather than repeat completed benchmarks. No forced
+  CPU Spectrum fallback, full-resolution Preview or NV12 changes.
+  Do not mark OPT-2 complete or advance to OPT-3 until user acceptance.
 - Read CHAT_HANDOFF.md when continuing in a new chat; update it with
   current commits, Windows evidence and next steps.
