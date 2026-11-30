@@ -670,6 +670,29 @@ public:
         rate=committedFrameRate;
         return true;
     }
+    QImage committedFrameImage() const { return videoImage; }
+    // Presentation-only cache hit. Never assign it to videoImage, the sink,
+    // pacing timestamps or committed-frame metadata; the real decoder must
+    // still satisfy its existing seek gate before Timeline Play can resume.
+    void setTimelineSeekImage(const QImage &image,qint64 targetMs,qint64 ptsUs,
+                              const QElapsedTimer &requestClock)
+    {
+        if(!timelineBlank || image.isNull())return;
+        timelineSeekImage=image;seekCacheTargetMs=targetMs;seekCachePtsUs=ptsUs;
+        seekCachePaintClock=requestClock;
+        gpuBackgroundDirty=true;presentationTracePending=true;update();
+    }
+    bool hasTimelineSeekImage() const {return timelineBlank && !timelineSeekImage.isNull();}
+    const QImage &displayedVideoImage() const
+    {
+        return hasTimelineSeekImage()?timelineSeekImage:videoImage;
+    }
+    void clearTimelineSeekImage()
+    {
+        if(timelineSeekImage.isNull())return;
+        timelineSeekImage=QImage();seekCachePaintClock.invalidate();
+        gpuBackgroundDirty=true;presentationTracePending=true;update();
+    }
     bool adoptCachedSinkFrameAt(qint64 targetMs)
     {
         if(!videoImage.isNull() || !videoSink)return false;
@@ -812,6 +835,7 @@ public:
     void setTimelineBlank(bool blank, const QString &reason, bool resetFrame,
                           bool preserveBoundaryHold=false)
     {
+        clearTimelineSeekImage();
         if(!blank || !preserveBoundaryHold)clearTimelineBoundaryHold();
         if(timelineBlank!=blank){
             gpuBackgroundDirty=true;
@@ -1424,16 +1448,17 @@ private:
 
     QRectF videoTarget(const QRectF &canvas) const
     {
-        if(timelineBlank)return canvas;
-        if(videoImage.isNull() || canvas.width()<2 || canvas.height()<2)return {};
-        const QSizeF sourceSize(videoImage.size());
+        if(timelineBlank && !hasTimelineSeekImage())return canvas;
+        const auto &image=displayedVideoImage();
+        if(image.isNull() || canvas.width()<2 || canvas.height()<2)return {};
+        const QSizeF sourceSize(image.size());
         const qreal scale=qMin(canvas.width()/sourceSize.width(),canvas.height()/sourceSize.height());
         const QSizeF fitted(sourceSize.width()*scale,sourceSize.height()*scale);
         return QRectF(canvas.center()-QPointF(fitted.width()/2,fitted.height()/2),fitted);
     }
     void paintVideoBackground(QPainter &painter, const QRectF &canvas, bool includeGlow = true)
     {
-        if(timelineBlank){
+        if(timelineBlank && !hasTimelineSeekImage()){
             painter.fillRect(canvas,Qt::black);
             if(!scheduledEffects || bands.isEmpty())return;
             const auto settings=currentEffectOverlaySettings();
@@ -1490,7 +1515,7 @@ private:
         painter.scale(zoom*transform.scale/100.0, zoom*transform.scale/100.0);
         painter.translate(-target.center().x(), -target.center().y());
         painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
-        painter.drawImage(target, videoImage);
+        painter.drawImage(target, displayedVideoImage());
         painter.restore();
 
         paintBokeh(painter, target);
@@ -1645,7 +1670,13 @@ protected:
             recordPhase6fTiming(paintTimer.nsecsElapsed(),paintLastMs,paintAverageMs,paintMaxMs,paintSamples);
             return;
         }
-        const bool loadingPaint=timelineBlank && bands.isEmpty();
+        if(hasTimelineSeekImage() && seekCachePaintClock.isValid()){
+            qInfo().noquote()<<"WFS-SEEK cache-paint-start"
+                <<"targetMs="<<seekCacheTargetMs<<"imagePtsUs="<<seekCachePtsUs
+                <<"requestToPaintStartMs="<<seekCachePaintClock.elapsed();
+            seekCachePaintClock.invalidate();
+        }
+        const bool loadingPaint=timelineBlank && !hasTimelineSeekImage() && bands.isEmpty();
         if(loadingPaint!=lastTimelinePaintBlank ||
            (loadingPaint && (!timelinePaintTraceClock.isValid() || timelinePaintTraceClock.elapsed()>=1000))){
             lastTimelinePaintBlank=loadingPaint;
@@ -2212,6 +2243,9 @@ private:
     QElapsedTimer timelinePaintTraceClock;
     bool lastTimelinePaintBlank=false;
     QImage videoImage;
+    QImage timelineSeekImage;
+    QElapsedTimer seekCachePaintClock;
+    qint64 seekCacheTargetMs=-1,seekCachePtsUs=-1;
     QImage boundaryHoldImage;
     QElapsedTimer boundaryHoldClock;
     QImage cachedGpuBackground;
@@ -3840,6 +3874,9 @@ MainWindow::MainWindow(QWidget *parent)
     connect(timelineWidget,&TimelineWidget::seekRequested,this,[this](qint64 position){
         timelinePlayback->seek(position);
     });
+    connect(timelineWidget,&TimelineWidget::scrubRequested,this,[this](qint64 position){
+        timelinePlayback->seek(position,true);
+    });
 
     // CONNECT VIDEO CONTROLS
     // =========================================================
@@ -5172,6 +5209,19 @@ void MainWindow::updatePlaybackState(
     }
 }
 
+QImage MainWindow::committedTimelineFrameImage() const
+{
+    return spectrumOverlay?spectrumOverlay->committedFrameImage():QImage();
+}
+void MainWindow::setTimelineSeekImage(const QImage &image,qint64 targetMs,qint64 ptsUs,
+                                      const QElapsedTimer &requestClock)
+{
+    if(spectrumOverlay)spectrumOverlay->setTimelineSeekImage(image,targetMs,ptsUs,requestClock);
+}
+bool MainWindow::hasTimelineSeekImage() const
+{
+    return spectrumOverlay && spectrumOverlay->hasTimelineSeekImage();
+}
 bool MainWindow::adoptCachedTimelineFrame(qint64 targetMs)
 {
     return spectrumOverlay && spectrumOverlay->adoptCachedSinkFrameAt(targetMs);

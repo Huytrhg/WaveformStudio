@@ -96,6 +96,7 @@ public:
 
 signals:
     void seekRequested(qint64 position);
+    void scrubRequested(qint64 position);
     void mediaDropRequested(const QString &path,int track,qint64 start);
     void effectClipAdded(qint64 start);
     void historyChanged(bool canUndo, bool canRedo);

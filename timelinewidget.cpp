@@ -1227,7 +1227,7 @@ void TimelineWidget::mouseMoveEvent(QMouseEvent *event)
     if (!(event->buttons() & Qt::LeftButton)) return;
     if (mode == Scrub) {
         playhead = qMin(duration, xToTime(event->position().x()));
-        emit seekRequested(playhead); update(); event->accept(); return;
+        emit scrubRequested(playhead); update(); event->accept(); return;
     }
     updateDrag(event->position(), event->modifiers()); event->accept();
 }

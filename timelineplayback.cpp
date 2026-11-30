@@ -5,6 +5,7 @@
 #include "timelineaudio.h"
 #include <QAudioOutput>
 #include <QFileInfo>
+#include <QDateTime>
 #include <QMediaPlayer>
 #include <QLabel>
 #include <QPushButton>
@@ -20,14 +21,27 @@
 namespace {
 constexpr qint64 loadTimeoutMs=15000;
 constexpr qint64 seekToleranceMs=100;
+
+// File identity is checked on requests/source changes, not on every frame.
+// Keep the decoder's original identity while the same source remains open.
+WfsFrameCache::Source cacheKey(const std::string &path)
+{
+    if(path.empty())return {};
+    const QFileInfo info(QString::fromUtf8(path.data(),int(path.size())));
+    const auto modified=info.lastModified();
+    if(!info.isFile() || info.size()<=0 || !modified.isValid())return {};
+    return {path,info.size(),modified.toMSecsSinceEpoch()};
+}
 }
 
 TimelinePlayback::TimelinePlayback(MainWindow *window) : QObject(window),window_(window)
 {
     tickTimer_.setInterval(20);tickTimer_.setTimerType(Qt::PreciseTimer);
-    seekTimer_.setSingleShot(true);seekTimer_.setInterval(45);
+    seekTimer_.setSingleShot(true);seekTimer_.setInterval(WfsFrameCache::scrubDelayMs);
     connect(&tickTimer_,&QTimer::timeout,this,[this]{tick();});
-    connect(&seekTimer_,&QTimer::timeout,this,[this]{if(active_)beginAt(position_);});
+    connect(&seekTimer_,&QTimer::timeout,this,[this]{dispatchSeek();});
+    connect(window_,&MainWindow::timelinePreviewImageCommitted,this,
+            [this](qint64,qint64,double){rememberCurrentFrame();});
     connect(window_->timelineAudio,&TimelineAudio::waveformReady,this,[this]{
         if(active_){
             // Audio cache readiness invalidates any samples computed
@@ -63,6 +77,8 @@ bool TimelinePlayback::activate()
     // Set mode before pausing/changing player: source metadata slots must not
     // treat Timeline switches as imports or reset the project playhead.
     active_=true;running_=false;phase_=Phase::End;
+    frameCache_.clear();cacheDecoderKey_={};cacheDecoderSource_=QUrl();
+    seekRequestClock_.invalidate();seekRequestPosition_=-1;
     window_->setTimelineStillPresentation(true);
     window_->enterTimelineEffects();
     window_->refreshTimelineEffectCache(effectPlan_);
@@ -102,6 +118,8 @@ void TimelinePlayback::leave(bool restoreSource)
     QObject::disconnect(frameTraceConnection_);frameTraceConnection_={};
     window_->player->pause();
     active_=false;phase_=Phase::End;analyzedPath_.clear();
+    frameCache_.clear();cacheDecoderKey_={};cacheDecoderSource_=QUrl();
+    seekRequestClock_.invalidate();seekRequestPosition_=-1;
     window_->leaveTimelineEffects();
     window_->applyTimelineVideoFrame(WfsAnimation::VideoFrame{});videoAnimations_.clear();
     window_->timelineAudio->suspend();window_->audioOutput->setMuted(sourceMuted_);
@@ -133,34 +151,95 @@ void TimelinePlayback::refreshPlan()
     auto next=WfsVideoPlan::build(timeline);
     if(next==plan_){spectrumClock_.invalidate();updateUi();return;}
     plan_=std::move(next);seekTimer_.stop();stopSeekFrameWatch();
+    // Invalidate on effective VideoPlan changes (including relinks).
+    frameCache_.clear();seekRequestClock_.invalidate();seekRequestPosition_=-1;
     beginAt(qMin(position_,qint64(plan_.end)));
 }
 
-void TimelinePlayback::seek(qint64 position)
+void TimelinePlayback::seek(qint64 position,bool coalesce)
 {
+    QElapsedTimer requestClock;requestClock.start();
     if(!activate())return;
     const bool interruptMovingWait=running_ && phase_==Phase::Waiting && waitingPlaybackStarted_;
     window_->clearTimelineBoundaryHold();
     window_->setTimelineStillPresentation(true);
     running_=false;window_->player->pause();window_->timelineAudio->suspend();
     if(refreshQueued_){refreshQueued_=false;refreshPlan();}
-    // Scrubbing coalesces rapid mouse moves and always pauses. Exact target
-    // time is maintained while Qt loads/seeks the chosen media.
-    running_=false;window_->player->pause();window_->timelineAudio->suspend();
     const qint64 target=qBound<qint64>(qint64(0),position,qint64(plan_.end));
-    // Repeated mouse positions must not restart the decoder or reblank the
-    // preview every time the Timeline emits the same seek position.
-    if(!interruptMovingWait && target==position_ &&
-       (phase_==Phase::Waiting || phase_==Phase::Media)){
-        updateUi();return;
-    }
-    stopSeekFrameWatch();
+    using WfsFrameCache::SeekAction;
+    const auto action=WfsFrameCache::seekAction(coalesce,target==position_,
+        phase_==Phase::Waiting || phase_==Phase::Media,seekTimer_.isActive(),interruptMovingWait);
+    if(action==SeekAction::Keep){updateUi();return;}
+    if(action==SeekAction::DispatchPending){dispatchSeek();return;}
+
+    seekTimer_.stop();stopSeekFrameWatch();
     window_->resetTimelineSpectrum();
-    position_=target;
+    position_=target;seekRequestPosition_=target;seekRequestClock_=requestClock;
+    spectrumClock_.invalidate();
+    qInfo().noquote()<<"WFS-SEEK request"<<"timelineMs="<<target<<"coalesced="<<coalesce;
+    // Single click, slider release and final scrub release dispatch now.
+    // Only intermediate drag events keep the existing trailing debounce.
+    if(action==SeekAction::Dispatch){dispatchSeek();return;}
     window_->showTimelineSpectrum(QVector<float>());
     window_->setTimelinePreviewBlank(true,tr("Seeking Timeline frame"),false);
-    traceSeek("seek-request");
-    seekTimer_.start();spectrumClock_.invalidate();updateUi();
+    presentCachedSeekFrame();
+    seekTimer_.start();updateUi();
+}
+
+void TimelinePlayback::dispatchSeek()
+{
+    seekTimer_.stop();
+    if(!active_)return;
+    const QUrl previousSource=window_->player->source();
+    beginAt(position_);
+    // A ready same-source decoder can issue the request now. For a new
+    // source, retain the accepted async load path rather than probing stale
+    // backend metadata synchronously just after setSource().
+    if(phase_==Phase::Waiting && window_->player->source()==previousSource)tick();
+}
+
+void TimelinePlayback::rememberCurrentFrame()
+{
+    if(!active_ || phase_!=Phase::Media || seekTimer_.isActive() ||
+       !cacheDecoderKey_.valid() || window_->player->source()!=cacheDecoderSource_)return;
+    qint64 startUs=-1,endUs=-1;double rate=0;
+    if(!window_->committedTimelineFrameMetadata(startUs,endUs,rate) ||
+       startUs<0 || endUs<=startUs)return;
+    const qint64 playerPosition=window_->player->position();
+    // Cache only the actual image committed on the accepted Media path.
+    // Known PTS must be plausible for the current source clock. Inserting
+    // a paced frame never fills its skipped neighbour's PTS interval.
+    const bool near=running_?WfsPreviewSeek::playbackFrameNearPosition(playerPosition,startUs,endUs,rate):
+        (WfsPreviewSeek::frameCovers(playerPosition,startUs,endUs,rate) ||
+         WfsPreviewSeek::nextFrameNearSeek(playerPosition,startUs,rate));
+    if(!near)return;
+    const QImage image=window_->committedTimelineFrameImage();
+    if(image.isNull() || image.sizeInBytes()<=0 ||
+       std::size_t(image.sizeInBytes())>WfsFrameCache::maxImageBytes)return;
+    // Own the CPU pixels in cache; never retain a backend-mapped decoder
+    // buffer through an image returned by QVideoFrame::toImage(). This is
+    // one bounded CPU copy of the already-converted Preview image.
+    const QImage owned=image.copy();
+    if(owned.isNull() || owned.sizeInBytes()<=0)return;
+    frameCache_.insert(cacheDecoderKey_,startUs,endUs,owned,std::size_t(owned.sizeInBytes()));
+}
+
+void TimelinePlayback::presentCachedSeekFrame()
+{
+    if(!seekRequestClock_.isValid() || seekRequestPosition_!=position_)return;
+    const auto *chosen=plan_.at(position_);
+    if(!chosen || chosen->path.empty())return;
+    const auto source=cacheKey(chosen->path);
+    const auto target=chosen->sourceAt(position_);
+    WfsFrameCache::Cache<QImage>::Hit hit;
+    const bool found=frameCache_.find(source,target,hit);
+    qInfo().noquote()<<"WFS-SEEK frame-cache"<<"hit="<<found
+        <<"timelineMs="<<position_<<"targetMs="<<target
+        <<"entries="<<qulonglong(frameCache_.size())
+        <<"bytes="<<qulonglong(frameCache_.bytes())
+        <<"requestAgeMs="<<seekRequestClock_.elapsed();
+    if(found)window_->setTimelineSeekImage(hit.image,qint64(target),
+                                          qint64(hit.startUs),seekRequestClock_);
 }
 
 void TimelinePlayback::jump(qint64 delta)
@@ -213,6 +292,9 @@ qint64 TimelinePlayback::sourcePosition() const
 void TimelinePlayback::beginAt(qint64 position,bool naturalBoundary)
 {
     if(!active_)return;
+    if(naturalBoundary || position!=seekRequestPosition_){
+        seekRequestClock_.invalidate();seekRequestPosition_=-1;
+    }
     window_->clearTimelineBoundaryHold();
     const auto *incoming=plan_.at(qBound<qint64>(qint64(0),position,qint64(plan_.end)));
     if(WfsBoundaryHold::eligible(naturalBoundary,running_,phase_==Phase::Media,
@@ -226,6 +308,8 @@ void TimelinePlayback::beginAt(qint64 position,bool naturalBoundary)
     if(!chosen){
         phase_=Phase::End;running_=false;
         window_->player->stop();window_->player->setSource(QUrl());
+        cacheDecoderKey_={};cacheDecoderSource_=QUrl();
+        seekRequestClock_.invalidate();seekRequestPosition_=-1;
         analyzedPath_.clear();window_->clearTimelineAudio();
         window_->setTimelinePreviewBlank(true,tr("End of Timeline"));
         window_->videoInfoLabel->setText(tr("Timeline | End"));
@@ -247,10 +331,14 @@ void TimelinePlayback::beginAt(qint64 position,bool naturalBoundary)
     window_->player->pause();
     const QUrl source=QUrl::fromLocalFile(path);
     const bool differentSource=window_->player->source()!=source;
+    if(differentSource || cacheDecoderSource_!=source){
+        cacheDecoderSource_=source;cacheDecoderKey_=cacheKey(segment_.path);
+    }
     // When already paused at this exact frame Qt may not emit a new frame.
     // Keep that valid image rather than clearing it and waiting indefinitely.
     const bool resetFrame=differentSource || window_->player->position()!=targetSource_;
     window_->setTimelinePreviewBlank(true,tr("Loading Timeline clip"),resetFrame,true);
+    if(!naturalBoundary)presentCachedSeekFrame();
     startSeekFrameWatch(source,!resetFrame);
     traceSeek(differentSource?"begin-new-source":"begin-same-source");
     if(differentSource){
@@ -266,6 +354,8 @@ void TimelinePlayback::beginGap(const QString &reason)
     stopSeekFrameWatch();
     phase_=Phase::Gap;gapStart_=position_;gapClock_.restart();
     window_->player->stop();window_->player->setSource(QUrl());
+    cacheDecoderKey_={};cacheDecoderSource_=QUrl();
+    seekRequestClock_.invalidate();seekRequestPosition_=-1;
     analyzedPath_.clear();
     window_->setTimelinePreviewBlank(true,reason);
     window_->videoInfoLabel->setText(tr("Timeline | %1").arg(reason));
@@ -391,6 +481,8 @@ void TimelinePlayback::tick()
         stopSeekFrameWatch();
         phase_=Phase::Media;
         window_->setTimelinePreviewBlank(false,QString());
+        rememberCurrentFrame();
+        seekRequestClock_.invalidate();seekRequestPosition_=-1;
         if(running_)player->play();
         updateUi();return;
     }
@@ -428,8 +520,8 @@ void TimelinePlayback::updateUi()
     const auto frame=it==videoAnimations_.end()?WfsAnimation::VideoFrame{}:
         WfsAnimation::videoAt(it->second.animation,position_-it->second.timing.start,it->second.timing.duration);
     window_->applyTimelineVideoFrame(frame);
-    const bool spectrumReady=!seekTimer_.isActive() &&
-        (phase_==Phase::Media || phase_==Phase::Gap);
+    const bool spectrumReady=window_->hasTimelineSeekImage() ||
+        (!seekTimer_.isActive() && (phase_==Phase::Media || phase_==Phase::Gap));
     window_->applyTimelineEffects(effectPlan_,position_,spectrumReady);
     const bool playing=running_ && !seekTimer_.isActive() && (phase_==Phase::Gap ||
         (phase_==Phase::Media && window_->player->playbackState()==QMediaPlayer::PlayingState &&
@@ -517,5 +609,6 @@ void TimelinePlayback::traceSeek(const char *event) const
         <<"lastCommittedPtsUs="<<seekGate_.lastFramePtsUs()
         <<"handoffRetries="<<playbackSeekRetries_
         <<"seekAgeMs="<<(issuedSeekClock_.isValid()?issuedSeekClock_.elapsed():-1)
-        <<"primeAgeMs="<<(runningPrimeClock_.isValid()?runningPrimeClock_.elapsed():-1);
+        <<"primeAgeMs="<<(runningPrimeClock_.isValid()?runningPrimeClock_.elapsed():-1)
+        <<"requestAgeMs="<<(seekRequestClock_.isValid()?seekRequestClock_.elapsed():-1);
 }

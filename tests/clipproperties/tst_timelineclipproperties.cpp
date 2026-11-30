@@ -37,6 +37,26 @@ private slots:
         QCOMPARE(layout->count(),1);
         QVERIFY(host.findChildren<QWidget *>("clipPropertiesPanel").isEmpty());
     }
+    void clickAndScrubUseSeparateSeekSignals()
+    {
+        TimelineWidget w;w.show();QApplication::processEvents();
+        w.addImportedVideoClip("a.mp4","A",10000);
+        QSignalSpy immediate(&w,&TimelineWidget::seekRequested);
+        QSignalSpy intermediate(&w,&TimelineWidget::scrubRequested);
+        QVERIFY(immediate.isValid());QVERIFY(intermediate.isValid());
+        // Ruler starts at x=116, 48 pixels/second. Press is immediate,
+        // intermediate moves are coalesced, and release sends final target.
+        QTest::mousePress(&w,Qt::LeftButton,Qt::NoModifier,QPoint(164,10));
+        QCOMPARE(immediate.count(),1);QCOMPARE(intermediate.count(),0);
+        QCOMPARE(immediate.at(0).at(0).toLongLong(),1000LL);
+        moveMouse(w,QPoint(212,10));
+        QCOMPARE(immediate.count(),1);QCOMPARE(intermediate.count(),1);
+        QCOMPARE(intermediate.at(0).at(0).toLongLong(),2000LL);
+        QTest::mouseRelease(&w,Qt::LeftButton,Qt::NoModifier,QPoint(260,10));
+        QCOMPARE(immediate.count(),2);QCOMPARE(intermediate.count(),1);
+        QCOMPARE(immediate.at(1).at(0).toLongLong(),3000LL);
+        QCOMPARE(w.playheadPosition(),3000LL);
+    }
     void importedMetadataAndMultipleInstances()
     {
         TimelineWidget w;

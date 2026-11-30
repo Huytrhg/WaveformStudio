@@ -12,6 +12,8 @@
 #include <functional>
 
 class QAudioOutput;
+class QImage;
+class QElapsedTimer;
 class QLabel;
 class QPushButton;
 class QSlider;
@@ -78,6 +80,10 @@ private:
     void clearTimelineBoundaryHold();
     void setTimelinePreviewBlank(bool blank, const QString &reason, bool resetFrame = true,
                                  bool preserveBoundaryHold = false);
+    QImage committedTimelineFrameImage() const;
+    void setTimelineSeekImage(const QImage &image,qint64 targetMs,qint64 ptsUs,
+                              const QElapsedTimer &requestClock);
+    bool hasTimelineSeekImage() const;
     bool adoptCachedTimelineFrame(qint64 targetMs);
     bool committedTimelineFrameMetadata(qint64 &startUs,qint64 &endUs,double &rate) const;
     void clearTimelineAudio();

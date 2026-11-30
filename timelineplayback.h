@@ -4,6 +4,9 @@
 #include "timelinevideoplan.h"
 #include "timelineeffectplan.h"
 #include "timelinepreviewseek.h"
+#include "timelineframecache.h"
+#include <QImage>
+#include <QUrl>
 #include <QObject>
 #include <QTimer>
 #include <QElapsedTimer>
@@ -22,7 +25,7 @@ public:
     bool active() const { return active_; }
     void enter();
     void leave(bool restoreSource=true);
-    void seek(qint64 position);
+    void seek(qint64 position,bool coalesce=false);
     void toggle();
     void pause();
     void jump(qint64 delta);
@@ -42,6 +45,14 @@ private:
     void traceSeek(const char *event) const;
     void stopSeekFrameWatch();
     void startSeekFrameWatch(const QUrl &source,bool reuseExisting);
+    void rememberCurrentFrame();
+    void presentCachedSeekFrame();
+    void dispatchSeek();
+    WfsFrameCache::Cache<QImage> frameCache_;
+    WfsFrameCache::Source cacheDecoderKey_;
+    QUrl cacheDecoderSource_;
+    QElapsedTimer seekRequestClock_;
+    qint64 seekRequestPosition_=-1;
     MainWindow *window_;
     QTimer tickTimer_, seekTimer_;
     QElapsedTimer waitClock_, gapClock_;
