@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include "spectrumshapegeometry.h"
 
 struct SpectrumRenderSettings {
     int mode = 0; // 0 Bars, 1 Lines, 2 Circular, 3 Filled, 4 Dancing Particles
@@ -25,6 +26,7 @@ struct SpectrumRenderSettings {
     int opacity = 92, scale = 72, columns = 64;
     int height = 100, thickness = 75;
     int particleSize = 35; // Dancing Particles base dot size (1..100).
+    qreal shapeReferenceWidth = 0; // Timeline Bars/Particles use 1080p design units.
     int glow = 0, glowRadius = 50, glowIntensity = 100;
     bool peakHold = false;
     bool gradient = true;
@@ -83,6 +85,38 @@ public:
     static QColor bandColor(int index, int count, const SpectrumRenderSettings &s) {
         const qreal t = count <= 1 ? 0 : qreal(index) / (count - 1);
         return colorAt(reflected(t + s.gradientPhase), s);
+    }
+
+    // Generate the same ordered, colored primitives for the CPU painter and
+    // the D3D11 Preview batch. Opacity is applied by the consumer exactly once.
+    template<class Emit>
+    static void forEachShape(const QRectF &stage,const QVector<float> &bands,
+                             const SpectrumRenderSettings &s,const QVector<float> &peaks,Emit &&emit)
+    {
+        WfsSpectrumShapes::Settings settings;
+        settings.mode=s.mode;settings.positionX=s.positionX;settings.positionY=s.positionY;
+        settings.scale=s.scale;settings.columns=s.columns;settings.height=s.height;settings.thickness=s.thickness;
+        settings.particleSize=s.particleSize;settings.glow=s.glow;settings.glowRadius=s.glowRadius;
+        settings.glowIntensity=s.glowIntensity;settings.peakHold=s.peakHold;settings.referenceWidth=s.shapeReferenceWidth;
+        int lastBand=-1;
+        QColor band;
+        const int count=qBound(8,s.columns,WfsSpectrumShapes::MaxColumns);
+        WfsSpectrumShapes::forEach({stage.left(),stage.top(),stage.width(),stage.height()},settings,
+            bands.constData(),int(bands.size()),peaks.constData(),int(peaks.size()),
+            [&](const WfsSpectrumShapes::Shape &shape){
+                if(shape.band!=lastBand){
+                    lastBand=shape.band;
+                    band=bandColor(lastBand,count,s);
+                    if(s.mode==4){
+                        const qreal alpha=band.alphaF()*(0.55+0.45*shape.level);
+                        band=band.lighter(qRound(100.0+55.0*shape.level));
+                        band.setAlphaF(alpha);
+                    }
+                }
+                QColor color=band;
+                if(shape.alphaOverride>=0.0)color.setAlphaF(shape.alphaOverride);
+                emit(QRectF(shape.x,shape.y,shape.width,shape.height),color,qreal(shape.radius),shape.role);
+            });
     }
 
     // B4.3.3: separable box-blur approximation to a Gaussian. Run on a
@@ -197,110 +231,25 @@ public:
             return path;
         };
 
-        if (s.mode == 0) {
-            const int count = qBound(8, s.columns, 128);
-            const qreal cell = maxW / count;
-            const qreal barW = qMax(0.6, cell * s.thickness / 100.0);
-            p.setPen(Qt::NoPen);
-            for (int i = 0; i < count; ++i) {
-                const qreal idx = qreal(i) * (bands.size() - 1) / qMax(1, count - 1);
-                const qreal h = qMax(1.0, sample(bands, idx) * maxH);
-                const QRectF bar(startX + i * cell + (cell - barW) / 2.0,
-                                 cy - h, barW, h);
-                const QColor c = bandColor(i, count, s);
-                if (s.glow > 0 && s.glowIntensity > 0) {
-                    // B4.3.2: broad-to-tight translucent layers form a
-                    // soft outward falloff while leaving the core crisp.
-                    const qreal strength = s.glow / 100.0 * s.glowIntensity / 100.0;
-                    const qreal spread = 1.0 + 12.0 * s.glowRadius / 100.0;
-                    const qreal radii[] = {1.0, 0.72, 0.46, 0.22};
-                    const qreal alphas[] = {0.045, 0.085, 0.16, 0.30};
-                    for (int layer = 0; layer < 4; ++layer) {
-                        QColor halo = c;
-                        halo.setAlpha(qBound(0, qRound(255.0 * strength * alphas[layer]), 90));
-                        p.setBrush(halo);
-                        const qreal r = spread * radii[layer];
-                        p.drawRoundedRect(bar.adjusted(-r, -r, r, r), 3, 3);
-                    }
-                }
-                p.setBrush(c);
-                p.drawRoundedRect(bar, qMin(2.5, barW / 2.0), qMin(2.5, barW / 2.0));
-                if (s.peakHold && !peaks.isEmpty()) {
-                    p.setBrush(c);
-                    p.drawRect(QRectF(bar.left(), cy - qMax(1.0, sample(peaks,
-                        qreal(i) * (peaks.size() - 1) / qMax(1, count - 1)) * maxH) - 3,
-                        barW, 1.6));
-                }
-            }
-        } else if (s.mode == 4) {
-            // Dancing Particles: Spectrum FFT sampling and shared frame/export
-            // renderer. Each band is a hairline stem capped by a round dot.
-            const int count = qBound(8, s.columns, 128);
-            const qreal cell = maxW / count;
-            const qreal stemWidth = qMax<qreal>(0.75,
-                qMin<qreal>(3.0, stage.width() * 0.0011 * s.thickness / 75.0));
-            // Keep the existing particle size and energy scaling; only the
-            // drawing style is adapted to the HTML reference.
-            const qreal minDotRadius = qMax<qreal>(1.8,
-                qMin<qreal>(5.0, stemWidth * 1.55));
-            const qreal particleSizeScale = 0.35 + 1.65 *
-                (qBound(1, s.particleSize, 100) / 100.0);
-            const qreal strength = s.glow / 100.0 * s.glowIntensity / 100.0;
-            const qreal spread = 1.0 + 8.0 * s.glowRadius / 100.0;
-            // Random-looking but deterministic spatial distribution: keep the sampled
-            // energy values unchanged, then place them using a stable pseudo-random order.
-            // The order stays fixed between frames, avoiding particle flicker.
-            QVector<qreal> sortedLevels;
-            sortedLevels.reserve(count);
-            for (int i = 0; i < count; ++i) {
-                const qreal index = qreal(i) * (bands.size() - 1) / qMax(1, count - 1);
-                sortedLevels.push_back(qBound(0.0, sample(bands, index), 1.0));
-            }
-            std::sort(sortedLevels.begin(), sortedLevels.end(), std::greater<qreal>());
-            QVector<int> order;
-            order.reserve(count);
-            for (int i = 0; i < count; ++i)
-                order.push_back(i);
-            const auto particleHash = [](quint32 x) {
-                x ^= x >> 16;
-                x *= 0x7feb352dU;
-                x ^= x >> 15;
-                x *= 0x846ca68bU;
-                x ^= x >> 16;
-                return x;
-            };
-            std::sort(order.begin(), order.end(), [&](int lhs, int rhs) {
-                return particleHash(quint32(lhs) + 0x9e3779b9U)
-                     < particleHash(quint32(rhs) + 0x9e3779b9U);
-            });
-            QVector<qreal> particleLevels(count);
-            for (int i = 0; i < count; ++i)
-                particleLevels[order[i]] = sortedLevels[i];
-            for (int i = 0; i < count; ++i) {
-                const qreal level = particleLevels[i];
-                const QColor color = bandColor(i, count, s);
-                const qreal dotRadius = minDotRadius * particleSizeScale *
-                    (1.0 + 0.85 * level);
-                QColor particleColor = color.lighter(qRound(100.0 + 55.0 * level));
-                particleColor.setAlphaF(color.alphaF() * (0.55 + 0.45 * level));
-                const qreal height = qMax<qreal>(1.0, level * maxH);
-                const qreal x = startX + (i + 0.5) * cell;
-                const qreal y = cy - height;
-                if (strength > 0) {
-                    QColor halo = particleColor;
-                    halo.setAlphaF(qBound(0.0, strength * (0.10 + 0.10 * level), 1.0));
-                    // Glow belongs to the particle only; keep the stem crisp.
-                    p.setPen(Qt::NoPen);
-                    p.setBrush(halo);
-                    p.drawEllipse(QPointF(x, y), dotRadius + spread * 0.65,
-                                  dotRadius + spread * 0.65);
-                }
-                p.setPen(QPen(particleColor, stemWidth, Qt::SolidLine, Qt::RoundCap));
-                p.drawLine(QPointF(x, cy), QPointF(x, y));
+        if (s.mode == 0 || s.mode == 4) {
+            // Preserve the established Export shape style (rounded bars, round
+            // particle cap/stem, halo before core). The GPU consumes this
+            // same scene instead of constructing a second approximation.
+            using Role=WfsSpectrumShapes::Role;
+            forEachShape(stage,bands,s,peaks,[&](const QRectF &r,const QColor &color,qreal radius,Role role){
                 p.setPen(Qt::NoPen);
-                p.setBrush(particleColor);
-                p.drawEllipse(QPointF(x, y), dotRadius, dotRadius);
-            }
+                p.setBrush(color);
+                if(role==Role::Dot || role==Role::ParticleHalo)
+                    p.drawEllipse(r);
+                else if(role==Role::Stem){
+                    p.setPen(QPen(color,r.width(),Qt::SolidLine,Qt::RoundCap));
+                    p.drawLine(QPointF(r.center().x(),r.top()+radius),
+                               QPointF(r.center().x(),r.bottom()-radius));
+                }else if(role==Role::Peak)
+                    p.drawRect(r);
+                else
+                    p.drawRoundedRect(r,radius,radius,Qt::AbsoluteSize);
+            });
         } else if (s.mode == 1) {
             // B4.3.6: a single localized pulse travels left-to-right once per
             // phase cycle. Its two mirrored contours meet at both line ends;

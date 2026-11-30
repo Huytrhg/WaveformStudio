@@ -136,3 +136,15 @@ Next audit geometry/placement, opacity, gradient/glow/color, remaining
 keyframe/animation and A/V alignment on exact current HEAD when authorized.
 Keep the original OPT-2 exit criteria; no duplicate tests solely to close
 this checkpoint and no claim of new benchmarks or pixel-identical output.
+
+## Visual Consistency first implementation (2026-11-30)
+
+The user authorized Visual Consistency and specifically requested faithful
+Dancing Particles Preview because the old simplified GPU rendering made
+adjustment difficult. See OPT2_VISUAL_SPECTRUM_SHAPES.md. Shared Bars/Particles geometry and
+colors, normalized Timeline 1080p design units, analytic rounded GPU shapes,
+black letterbox and fitted Edge Glow area are implemented. Preserve existing
+native presentation and accepted timing/state. This is a first scoped visual
+patch, not complete visual parity or OPT-2 acceptance. Windows shader,
+visual, playback and QSV comparison pending. Edge Glow gradient/phase,
+Bokeh GPU raster, other fixed pixel details and A/V checks remain open.

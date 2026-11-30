@@ -132,6 +132,44 @@ private slots:
             QCOMPARE(composer.compose(source,0,4000,sample(4000),false,sample),source);
         }
     }
+    void sharedShapeAdapter_data(){
+        QTest::addColumn<int>("mode");
+        QTest::newRow("Bars")<<0;QTest::newRow("Dancing Particles")<<4;
+    }
+    void sharedShapeAdapter(){
+        QFETCH(int,mode);
+        auto props=WfsEffects::defaultProperties();props["VisualMode"]=mode;
+        props["ColumnCount"]=64;props["GlowPercent"]=75;props["PeakHoldEnabled"]=1;
+        props["OpacityPercent"]=80;props["SpectrumParticleSize"]=65;
+        const auto settings=WfsTimelineVisual::spectrumClipSettings(props,1250);
+        QCOMPARE(settings.shapeReferenceWidth,qreal(1920));
+        QVector<float> bands(64),peaks(64);
+        for(int i=0;i<64;++i){bands[i]=float((i*37)%101)/100;peaks[i]=qMin(1.0f,bands[i]+0.1f);}
+        struct Primitive{QRectF rect;QColor color;qreal radius;WfsSpectrumShapes::Role role;};
+        const auto shapes=[&](const QRectF &stage){
+            QVector<Primitive> result;
+            SpectrumRenderer::forEachShape(stage,bands,settings,peaks,
+                [&](const QRectF &r,const QColor &c,qreal radius,WfsSpectrumShapes::Role role){
+                    result.push_back({r,c,radius,role});
+                });
+            return result;
+        };
+        const auto hd=shapes(QRectF(0,0,1920,1080)),small=shapes(QRectF(0,0,640,360));
+        QCOMPARE(hd.size(),small.size());QCOMPARE(hd.size(),qsizetype(64*(mode==4?3:6)));
+        for(qsizetype i=0;i<hd.size();++i){
+            QCOMPARE(hd[i].color,small[i].color);QVERIFY(hd[i].role==small[i].role);
+            QVERIFY(qAbs(hd[i].rect.x()/3-small[i].rect.x())<1e-8);
+            QVERIFY(qAbs(hd[i].rect.y()/3-small[i].rect.y())<1e-8);
+            QVERIFY(qAbs(hd[i].rect.width()/3-small[i].rect.width())<1e-8);
+            QVERIFY(qAbs(hd[i].rect.height()/3-small[i].rect.height())<1e-8);
+            QVERIFY(qAbs(hd[i].radius/3-small[i].radius)<1e-8);
+        }
+        QImage frame(640,360,QImage::Format_ARGB32_Premultiplied);frame.fill(Qt::transparent);
+        QPainter p(&frame);SpectrumRenderer::paint(p,QRectF(frame.rect()),bands,settings,peaks);p.end();
+        bool any=false;for(int y=0;y<frame.height()&&!any;++y)for(int x=0;x<frame.width();++x)
+            if(qAlpha(frame.pixel(x,y))>0){any=true;break;}
+        QVERIFY(any);
+    }
     void silentAndMixedFft(){
         QByteArray pcm(FftSize*4,'\0');
         const auto silent=spectrumFromPcm(pcm);QCOMPARE(silent.size(),64);

@@ -1449,6 +1449,15 @@ private:
         painter.restore();
     }
 
+    QRectF videoTarget(const QRectF &canvas) const
+    {
+        if(timelineBlank)return canvas;
+        if(videoImage.isNull() || canvas.width()<2 || canvas.height()<2)return {};
+        const QSizeF sourceSize(videoImage.size());
+        const qreal scale=qMin(canvas.width()/sourceSize.width(),canvas.height()/sourceSize.height());
+        const QSizeF fitted(sourceSize.width()*scale,sourceSize.height()*scale);
+        return QRectF(canvas.center()-QPointF(fitted.width()/2,fitted.height()/2),fitted);
+    }
     void paintVideoBackground(QPainter &painter, const QRectF &canvas, bool includeGlow = true)
     {
         if(timelineBlank){
@@ -1464,17 +1473,11 @@ private:
                 overlayEnergy(OverlayKind::Glow,frameGradientEnergy),overlayTime(OverlayKind::Glow));
             return;
         }
-        painter.fillRect(canvas, QColor("#101114"));
-        if (videoImage.isNull() || canvas.width() < 2 || canvas.height() < 2)
-            return;
-
-        const QSizeF sourceSize(videoImage.size());
-        const qreal scale = qMin(canvas.width() / sourceSize.width(),
-                                 canvas.height() / sourceSize.height());
-        const QSizeF fitted(sourceSize.width() * scale, sourceSize.height() * scale);
-        const QRectF target(canvas.center().x() - fitted.width() / 2.0,
-                            canvas.center().y() - fitted.height() / 2.0,
-                            fitted.width(), fitted.height());
+        // Timeline export initializes its canvas to black, including letterbox
+        // regions. Keep the legacy Source Preview workspace tint.
+        painter.fillRect(canvas,scheduledEffects?QColor(Qt::black):QColor("#101114"));
+        const QRectF target=videoTarget(canvas);
+        if(target.isEmpty())return;
 
         qreal zoom = 1.0;
         if (audioZoomEnabled)
@@ -1733,158 +1736,20 @@ protected:
         if (gpuSpectrumPaint) { // Bars / Dancing Particles: shared D3D11 GPU path.
             QElapsedTimer scenePrepTimer;
             scenePrepTimer.start();
-            const qreal cx = width() * positionX / 100.0;
-            const qreal cy = height() * positionY / 100.0;
-            const qreal maxW = width() * (scalePercent / 100.0);
-            const qreal maxH = height() * 0.42 * (scalePercent / 72.0) * (heightPercent / 100.0);
-            const int count = columnCount;
-            const qreal cellW = maxW / count;
-            const qreal barW = visualMode == 4
-                ? qMax<qreal>(0.75, qMin<qreal>(3.0, width() * 0.0011 * thicknessPercent / 75.0))
-                : qMax(0.6, cellW * thicknessPercent / 100.0);
-            const qreal startX = cx - maxW / 2.0;
-            const qreal baseline = cy;
-            const qreal particleSizeScale = 0.35 + 1.65 *
-                (spectrumParticleSize / 100.0);
+            const auto settings=currentRenderSettings();
             QVector<QRectF> gpuRects;
             QVector<QColor> gpuColors;
-            QVector<QColor> gpuTopColors;
-            gpuRects.reserve(count * (visualMode == 4
-                ? (glowPercent > 0 ? 9 : 6)
-                : ((glowPercent > 0 ? 5 : 1) + (peakHoldEnabled ? 1 : 0))));
-            gpuColors.reserve(gpuRects.capacity());
-            gpuTopColors.reserve(gpuRects.capacity());
-            QVector<qreal> particleLevels;
-            if (visualMode == 4) {
-                particleLevels.reserve(count);
-                for (int i = 0; i < count; ++i) {
-                    const qreal sourceIndex = qreal(i) * (bands.size() - 1) / qMax(1, count - 1);
-                    const int lo = qBound(0, int(sourceIndex), bands.size() - 1);
-                    const int hi = qMin(lo + 1, bands.size() - 1);
-                    particleLevels.push_back(qBound(0.0,
-                        qreal(bands[lo]) * (1.0 - (sourceIndex - lo))
-                        + qreal(bands[hi]) * (sourceIndex - lo), 1.0));
-                }
-                std::sort(particleLevels.begin(), particleLevels.end(), std::greater<qreal>());
-                // Stable pseudo-random placement looks organic without frame-to-frame flicker.
-                QVector<int> order;
-                order.reserve(count);
-                for (int i = 0; i < count; ++i)
-                    order.push_back(i);
-                const auto particleHash = [](quint32 x) {
-                    x ^= x >> 16;
-                    x *= 0x7feb352dU;
-                    x ^= x >> 15;
-                    x *= 0x846ca68bU;
-                    x ^= x >> 16;
-                    return x;
-                };
-                std::sort(order.begin(), order.end(), [&](int lhs, int rhs) {
-                    return particleHash(quint32(lhs) + 0x9e3779b9U)
-                         < particleHash(quint32(rhs) + 0x9e3779b9U);
+            QVector<qreal> gpuRadii;
+            const int reserve=qBound(8,settings.columns,WfsSpectrumShapes::MaxColumns)*
+                (visualMode==4?(settings.glow>0 && settings.glowIntensity>0?3:2):WfsSpectrumShapes::MaxShapesPerColumn);
+            gpuRects.reserve(reserve);gpuColors.reserve(reserve);gpuRadii.reserve(reserve);
+            // One quad per rounded bar, capsule stem, circle or halo.
+            // The shared Export geometry also supplies identical colors.
+            SpectrumRenderer::forEachShape(QRectF(rect()),bands,settings,peakLevels,
+                [&](const QRectF &bounds,QColor color,qreal radius,WfsSpectrumShapes::Role){
+                    color.setAlphaF(qBound(0.0,color.alphaF()*settings.opacity/100.0,1.0));
+                    gpuRects.push_back(bounds);gpuColors.push_back(color);gpuRadii.push_back(radius);
                 });
-                QVector<qreal> randomized(count);
-                for (int i = 0; i < count; ++i)
-                    randomized[order[i]] = particleLevels[i];
-                particleLevels.swap(randomized);
-            }
-            for (int i = 0; i < count; ++i) {
-                qreal v;
-                if (visualMode == 4) {
-                    v = particleLevels[i];
-                } else {
-                    const qreal sourceIndex = qreal(i) * (bands.size() - 1) / qMax(1, count - 1);
-                    const int lo = qBound(0, int(sourceIndex), bands.size() - 1);
-                    const int hi = qMin(lo + 1, bands.size() - 1);
-                    v = qBound(0.0, qreal(bands[lo]) * (1.0 - (sourceIndex - lo))
-                                      + qreal(bands[hi]) * (sourceIndex - lo), 1.0);
-                }
-                const qreal h = qMax(1.0, v * maxH);
-                const QRectF bar(startX + i * cellW + (cellW - barW) / 2.0,
-                                 baseline - h, barW, h);
-                const QColor color = colorForBand(i, count);
-                QColor particleColor = color;
-                if (visualMode == 4) {
-                    particleColor = color.lighter(qRound(100.0 + 55.0 * v));
-                    particleColor.setAlphaF(color.alphaF() * (0.55 + 0.45 * v));
-                }
-                // Phase 4C.2: top and bottom colors are interpolated by the
-                // existing D3D11 vertex-color shader across each bar.
-                const qreal bandT = count <= 1 ? 0.0 : qreal(i) / (count - 1);
-                const QColor topColor = useGradient
-                    ? colorAt(gradientCoordinate(bandT + gradientPhase + 0.18)) : color;
-                if (glowPercent > 0 && visualMode == 0) {
-                    // Phase 4C.4: radius and intensity are independent controls.
-                    // Four lightweight layers approximate falloff; this is not a Gaussian blur.
-                    const qreal strength = (glowPercent / 100.0) * (glowIntensity / 100.0);
-                    // B4.3.2: broader, softer halo with a brighter inner bloom.
-                    const qreal spread = 1.0 + 12.0 * (glowRadius / 100.0);
-                    const qreal layerScale[] = {1.0, 0.72, 0.46, 0.22};
-                    const qreal alphaScale[] = {0.045, 0.085, 0.16, 0.30};
-                    for (int layer = 0; layer < 4; ++layer) {
-                        QColor halo = color;
-                        const int alpha = qBound(0, qRound(255.0 * strength * alphaScale[layer]), 90);
-                        halo.setAlpha(alpha);
-                        const qreal radius = spread * layerScale[layer];
-                        gpuRects.push_back(bar.adjusted(-radius, -radius, radius, radius));
-                        gpuColors.push_back(halo);
-                        QColor topHalo = topColor;
-                        topHalo.setAlpha(alpha);
-                        gpuTopColors.push_back(topHalo);
-                    }
-                }
-                if (visualMode == 4 && glowPercent > 0) {
-                    // Two restrained translucent rectangles keep the fine stems
-                    // visible without the broad bar-style halo.
-                    QColor halo = particleColor;
-                    halo.setAlphaF(qBound(0.0,
-                        glowPercent / 100.0 * glowIntensity / 100.0 *
-                        (0.10 + 0.10 * v), 1.0));
-                    const qreal spread = 1.0 + 5.0 * glowRadius / 100.0;
-                    const qreal minDotR = qMax<qreal>(1.8, qMin<qreal>(5.0, barW * 1.55));
-                    const qreal dotR = minDotR * particleSizeScale * (1.0 + 0.85 * v);
-                    // Glow is rendered around the particle cap only, never the stem.
-                    gpuRects.push_back(QRectF(bar.center().x() - dotR - spread,
-                        bar.top() - dotR - spread, 2 * (dotR + spread), 2 * (dotR + spread)));
-                    gpuColors.push_back(halo);
-                    gpuTopColors.push_back(halo);
-                }
-                gpuRects.push_back(bar);
-                gpuColors.push_back(visualMode == 4 ? particleColor : color);
-                gpuTopColors.push_back(visualMode == 4 ? particleColor : topColor);
-                if (visualMode == 4) {
-                    // GPU-friendly circle silhouette: three stacked rectangles.
-                    // Four primitives per particle (stem + 3 cap strips).
-                    const qreal minDotR = qMax<qreal>(1.8, qMin<qreal>(5.0, barW * 1.55));
-                    const qreal dotR = minDotR * particleSizeScale * (1.0 + 0.85 * v);
-                    const qreal dotX = bar.center().x();
-                    const qreal dotY = bar.top();
-                    const qreal widths[] = {1.45, 2.0, 1.45};
-                    for (int row = 0; row < 3; ++row) {
-                        const qreal stripH = 2.0 * dotR / 3.0;
-                        const qreal stripW = dotR * widths[row];
-                        gpuRects.push_back(QRectF(dotX - stripW / 2.0,
-                            dotY - dotR + row * stripH, stripW, stripH));
-                        gpuColors.push_back(particleColor);
-                        gpuTopColors.push_back(particleColor);
-                    }
-                }
-                if (visualMode == 0 && peakHoldEnabled && !peakLevels.isEmpty()) {
-                    const qreal idx = qreal(i) * (peakLevels.size() - 1) / qMax(1, count - 1);
-                    const int loPeak = qBound(0, int(idx), peakLevels.size() - 1);
-                    const int hiPeak = qMin(loPeak + 1, peakLevels.size() - 1);
-                    const qreal peak = qBound(0.0, qreal(peakLevels[loPeak]) * (1.0 - (idx - loPeak))
-                        + qreal(peakLevels[hiPeak]) * (idx - loPeak), 1.0);
-                    // A slim peak cap, colored like the Spectrum instead of a white block.
-                    const qreal markerH = 1.6;
-                    const qreal markerGap = 1.5;
-                    gpuRects.push_back(QRectF(bar.left(), baseline - qMax(1.0, peak * maxH) - markerGap - markerH, barW, markerH));
-                    QColor marker = useGradient ? topColor : color;
-                    marker.setAlpha(qMin(marker.alpha(), 220));
-                    gpuColors.push_back(marker);
-                    gpuTopColors.push_back(marker);
-                }
-            }
             // Phase 4A hybrid compositing: prepare a correctly letterboxed,
             // opaque background, upload it to D3D11 and draw bars on the same
             // render target. The final readback remains until native presentation.
@@ -1910,18 +1775,6 @@ protected:
                     backgroundBuildLastMs, backgroundBuildAverageMs,
                     backgroundBuildMaxMs, backgroundBuildSamples);
             }
-            // The GPU composite contains an opaque video background, so
-            // QPainter::setOpacity() cannot fade only the Spectrum after the
-            // composite has been rendered. Apply the opacity to each bar/glow
-            // color before GPU rendering; leave the video background untouched.
-            const qreal spectrumOpacity = opacityPercent / 100.0;
-            for (QColor &gpuColor : gpuColors) {
-                gpuColor.setAlphaF(qBound(0.0, gpuColor.alphaF() * spectrumOpacity, 1.0));
-            }
-            for (QColor &gpuColor : gpuTopColors) {
-                gpuColor.setAlphaF(qBound(0.0, gpuColor.alphaF() * spectrumOpacity, 1.0));
-            }
-
             recordPhase6fTiming(scenePrepTimer.nsecsElapsed(),
                 scenePrepLastMs, scenePrepAverageMs, scenePrepMaxMs, scenePrepSamples);
             QImage gpuComposite;
@@ -1941,7 +1794,8 @@ protected:
             const qreal effectTime = overlayTime(OverlayKind::Glow);
             GpuGlowParams gpuGlow;
             const GpuGlowParams *gpuGlowPtr = nullptr;
-            if (overlaySettings.glowEnabled && overlaySettings.glowOpacity > 0) {
+            const QRectF glowArea=videoTarget(QRectF(rect()));
+            if (!glowArea.isEmpty() && overlaySettings.glowEnabled && overlaySettings.glowOpacity > 0) {
                 const qreal sensitivity = 0.25 + qBound(0, overlaySettings.glowSensitivity, 100) / 50.0;
                 const qreal rawLevel = qBound(0.0, overlayEnergy(OverlayKind::Glow,frameGradientEnergy) * sensitivity, 1.0);
                 constexpr qreal silenceThreshold = 0.008;
@@ -1953,7 +1807,8 @@ protected:
                     gpuGlow.holeRadius = float(0.42 * scale);
                     gpuGlow.outerRadius = float(0.62 * scale);
                     gpuGlow.phase = float(effectTime * (qBound(0, overlaySettings.glowGradientSpeed, 100) / 100.0) * 0.18);
-                    gpuGlow.width = float(width()); gpuGlow.height = float(height());
+                    gpuGlow.width=float(glowArea.width());gpuGlow.height=float(glowArea.height());
+                    gpuGlow.left=float(glowArea.left());gpuGlow.top=float(glowArea.top());
                     QVector<QPair<qreal, QColor>> stops = overlaySettings.glowGradientStops;
                     std::sort(stops.begin(), stops.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
                     if (stops.size() < 2) stops = {{0.0, overlaySettings.glowColors[0]}, {0.33, overlaySettings.glowColors[1]},
@@ -1987,7 +1842,7 @@ protected:
             gpuRenderCallTimer.start();
             const bool gpuRendered = !cachedGpuBackground.isNull() && GpuRenderer::instance().renderColoredRects(
                 width(), height(), gpuRects, gpuColors, &gpuComposite, &cachedGpuBackground,
-                &gpuTopColors, gpuGlowPtr, timelineStillPresentation);
+                nullptr, gpuGlowPtr, timelineStillPresentation, &gpuRadii);
             recordPhase6fTiming(gpuRenderCallTimer.nsecsElapsed(),
                 gpuRenderCallLastMs, gpuRenderCallAverageMs,
                 gpuRenderCallMaxMs, gpuRenderCallSamples);
@@ -2035,7 +1890,7 @@ protected:
                 p.setOpacity(opacityPercent / 100.0);
                 const EffectOverlaySettings fallbackGlowSettings = currentEffectOverlaySettings();
                 const qreal fallbackGlowTime = overlayTime(OverlayKind::Glow);
-                EffectOverlayRenderer::paintGlow(p, QRectF(rect()), fallbackGlowSettings,
+                EffectOverlayRenderer::paintGlow(p, videoTarget(QRectF(rect())), fallbackGlowSettings,
                     overlayEnergy(OverlayKind::Glow,frameGradientEnergy), fallbackGlowTime);
                 // B2: CPU Bars fallback shares the same drawing engine as export.
                 // Reset opacity: SpectrumRenderer applies its own opacity once.
@@ -2195,6 +2050,7 @@ private:
     {
         SpectrumRenderSettings s;
         s.mode = visualMode;
+        s.shapeReferenceWidth=scheduledEffects?WfsSpectrumShapes::TimelineReferenceWidth:0.0;
         s.positionX = positionX;
         s.positionY = positionY;
         s.opacity = opacityPercent;

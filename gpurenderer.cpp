@@ -51,12 +51,35 @@ double gpuTimingAverage(const QVector<double> &window)
     return total / double(window.size());
 }
 const char *shaderSource = R"HLSL(
-struct VSIn { float2 pos : POSITION; float4 color : COLOR; };
-struct VSOut { float4 pos : SV_POSITION; float4 color : COLOR; };
+struct VSIn {
+    float2 pos : POSITION; float4 color : COLOR;
+    float2 localPos : TEXCOORD0; float3 shape : TEXCOORD1;
+};
+struct VSOut {
+    float4 pos : SV_POSITION; float4 color : COLOR;
+    float2 localPos : TEXCOORD0; nointerpolation float3 shape : TEXCOORD1;
+};
 VSOut VSMain(VSIn input) {
-    VSOut o; o.pos = float4(input.pos, 0.0, 1.0); o.color = input.color; return o;
+    VSOut o; o.pos=float4(input.pos,0.0,1.0); o.color=input.color;
+    o.localPos=input.localPos; o.shape=input.shape; return o;
 }
-float4 PSMain(VSOut input) : SV_TARGET { return input.color; }
+float4 PSMain(VSOut input) : SV_TARGET {
+    // Negative radius denotes a legacy unmasked rectangle.
+    if (input.shape.z < 0.0) return input.color;
+    float2 halfSize=input.shape.xy;
+    float2 localPos=input.localPos;
+    // Exact pixel/axis-aligned-box overlap prevents subpixel stems from
+    // becoming artificially bright. Round edges use a one-pixel SDF ramp.
+    float2 overlap=saturate(min(localPos+0.5,halfSize)-max(localPos-0.5,-halfSize));
+    float coverage=overlap.x*overlap.y;
+    float radius=input.shape.z;
+    if(radius>0.0) {
+        float2 q=abs(localPos)-halfSize+radius;
+        float distance=length(max(q,0.0))+min(max(q.x,q.y),0.0)-radius;
+        coverage=min(coverage,saturate(0.5-distance));
+    }
+    return float4(input.color.rgb,input.color.a*coverage);
+}
 )HLSL";
 const char *bokehShaderSource = R"HLSL(
 struct VSIn { float2 pos : POSITION; float2 uv : TEXCOORD0; float4 color : COLOR; };
@@ -86,10 +109,12 @@ VSOut VSMain(uint id : SV_VertexID) {
 cbuffer GlowParams : register(b0) {
     float4 colors[4]; float4 stops;
     float4 params0; // strength, hole radius, outer radius, phase
-    float4 params1; // width, height, padding
+    float4 params1; // width, height, left, top
 };
 float4 PSMain(VSOut input) : SV_TARGET {
-    float2 center = params1.xy * 0.5;
+    float2 localPos=input.pos.xy-params1.zw;
+    if(any(localPos<0.0) || any(localPos>=params1.xy))discard;
+    float2 center=params1.zw+params1.xy*0.5;
     float minHalf = max(min(params1.x, params1.y) * 0.5, 1.0);
     float2 radial = (input.pos.xy - center) / minHalf;
     float radius = length(radial);
@@ -193,7 +218,9 @@ bool GpuRenderer::createPipeline()
     if (FAILED(hr)) { renderError = QStringLiteral("CreatePixelShader failed: %1").arg(hexResult(hr)); return false; }
     const D3D11_INPUT_ELEMENT_DESC layout[] = {
         {"POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
-        {"COLOR", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 8, D3D11_INPUT_PER_VERTEX_DATA, 0}
+        {"COLOR", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, 8, D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 24, D3D11_INPUT_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 1, DXGI_FORMAT_R32G32B32_FLOAT, 0, 32, D3D11_INPUT_PER_VERTEX_DATA, 0}
     };
     hr = device->CreateInputLayout(layout, ARRAYSIZE(layout), vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(), inputLayout.GetAddressOf());
     if (FAILED(hr)) { renderError = QStringLiteral("CreateInputLayout failed: %1").arg(hexResult(hr)); return false; }
@@ -392,7 +419,7 @@ bool GpuRenderer::presentNativeTexture()
 bool GpuRenderer::renderColoredRects(int width, int height, const QVector<QRectF> &rects,
                                      const QVector<QColor> &colors, QImage *output, const QImage *background,
                                      const QVector<QColor> *topColors, const GpuGlowParams *glow,
-                                     bool requireFreshReadback)
+                                     bool requireFreshReadback,const QVector<qreal> *cornerRadii)
 {
 #ifdef Q_OS_WIN
     nativeFramePresented = false;
@@ -404,6 +431,7 @@ bool GpuRenderer::renderColoredRects(int width, int height, const QVector<QRectF
     }
     if (!initialize() || !createPipeline()) { ++failedFrames; return false; }
     if (topColors && topColors->size() != rects.size()) { ++failedFrames; renderError = QStringLiteral("Gradient color count mismatch."); return false; }
+    if (cornerRadii && cornerRadii->size()!=rects.size()) { ++failedFrames; renderError=QStringLiteral("Shape radius count mismatch."); return false; }
     if (rects.size() > 128 * 6) { ++failedFrames; renderError = QStringLiteral("Too many rectangles for current vertex buffer (maximum 6 per spectrum column)."); return false; }
     // Phase 6D: keep the render target and a three-slot staging ring.
     // Completed frames are mapped only after their event query signals readiness.
@@ -466,16 +494,22 @@ bool GpuRenderer::renderColoredRects(int width, int height, const QVector<QRectF
     const int requiredVertices = rects.size() * 6;
     if (cachedVertices.capacity() < requiredVertices)
         cachedVertices.reserve(requiredVertices);
-    auto addVertex = [&](float x, float y, const QColor &c) {
-        cachedVertices.push_back({2.0f * x / float(width) - 1.0f, 1.0f - 2.0f * y / float(height),
-                                  float(c.redF()), float(c.greenF()), float(c.blueF()), float(c.alphaF())});
-    };
-    for (int i = 0; i < rects.size(); ++i) {
-        const QRectF r = rects[i].normalized(); const QColor c = colors[i];
-        const QColor top = topColors ? (*topColors)[i] : c;
-        const float x1 = float(r.left()), y1 = float(r.top()), x2 = float(r.right()), y2 = float(r.bottom());
-        addVertex(x1,y1,top); addVertex(x2,y1,top); addVertex(x1,y2,c);
-        addVertex(x1,y2,c); addVertex(x2,y1,top); addVertex(x2,y2,c);
+    for (int i=0;i<rects.size();++i) {
+        const QRectF r=rects[i].normalized();const QColor c=colors[i];
+        const QColor top=topColors?(*topColors)[i]:c;
+        const float cx=float(r.center().x()),cy=float(r.center().y());
+        const float hw=float(r.width()*0.5),hh=float(r.height()*0.5);
+        const float radius=cornerRadii?float(qBound(0.0,(*cornerRadii)[i],qreal(qMin(hw,hh)))):-1.0f;
+        // Pad only the analytic quads so antialiased edges have coverage.
+        const float pad=cornerRadii?0.5f:0.0f;
+        const float x1=-hw-pad,x2=hw+pad,y1=-hh-pad,y2=hh+pad;
+        const auto addVertex=[&](float x,float y,const QColor &color){
+            cachedVertices.push_back({2.0f*(cx+x)/float(width)-1.0f,
+                1.0f-2.0f*(cy+y)/float(height),float(color.redF()),float(color.greenF()),
+                float(color.blueF()),float(color.alphaF()),x,y,hw,hh,radius});
+        };
+        addVertex(x1,y1,top);addVertex(x2,y1,top);addVertex(x1,y2,c);
+        addVertex(x1,y2,c);addVertex(x2,y1,top);addVertex(x2,y2,c);
     }
     D3D11_MAPPED_SUBRESOURCE mapped{};
     hr = context->Map(vertexBuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
@@ -738,7 +772,7 @@ bool GpuRenderer::renderColoredRects(int width, int height, const QVector<QRectF
     return true;
 #else
     Q_UNUSED(width); Q_UNUSED(height); Q_UNUSED(rects); Q_UNUSED(colors); Q_UNUSED(output); Q_UNUSED(background);
-    Q_UNUSED(topColors); Q_UNUSED(glow); Q_UNUSED(requireFreshReadback);
+    Q_UNUSED(topColors); Q_UNUSED(glow); Q_UNUSED(requireFreshReadback); Q_UNUSED(cornerRadii);
     renderError = QStringLiteral("Direct3D 11 unavailable on this platform."); return false;
 #endif
 }

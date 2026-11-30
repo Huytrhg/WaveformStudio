@@ -17,6 +17,7 @@ inline SpectrumRenderSettings spectrumClipSettings(const QJsonObject &o,qint64 t
 {
     const auto n=[&](const char *key){return o.value(QString::fromLatin1(key)).toInt();};
     SpectrumRenderSettings s;
+    s.shapeReferenceWidth=WfsSpectrumShapes::TimelineReferenceWidth;
     s.mode=n("VisualMode");s.positionX=n("PositionX");s.positionY=n("PositionY");
     s.opacity=n("OpacityPercent");s.scale=n("ScalePercent");s.columns=n("ColumnCount");
     s.height=n("HeightPercent");s.thickness=n("ThicknessPercent");s.particleSize=n("SpectrumParticleSize");

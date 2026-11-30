@@ -19,9 +19,12 @@ Its historical Windows Diagnostics: Hybrid GPU 27.8 rolling paint FPS,
 See OPT2_1A_ACCEPTANCE_2026-11-30.md and OPT2_1A_HUD_RESULTS_2026-11-30.md.
 Preserve a506d35 as the positive basic Bars checkpoint, 2854e77 as the
 earlier accepted Spectrum checkpoint, and 6b067bf as the latest accepted
-runtime/rollback boundary for further OPT-2 work. This acceptance update
-changes documentation only. Remaining OPT-2 visual geometry, opacity,
-gradient/glow/color, keyframe and A/V consistency are still open.
+runtime/rollback boundary for further OPT-2 work. Current Visual Consistency
+candidate based on 6205d1c6658eab6bb7d3332c7eff943e5d0f608c prioritizes
+Dancing Particles at user request. See OPT2_VISUAL_SPECTRUM_SHAPES.md.
+Shared Bars/Particles shapes, normalized Timeline 1080p design units,
+GPU analytic antialiasing, black letterbox and fitted Edge Glow area
+implemented; Windows validation pending. No full OPT-2 acceptance yet.
 
 ## User agreement and delivery workflow
 
@@ -247,43 +250,54 @@ OPT2_SHARED_OVERLAY_ACCEPTANCE_2026-11-30.md for scope, decisions and known limi
 
 ## Next chat: what to do
 
-1. Fetch current HEAD and read CHAT_HANDOFF.md, OPTIMIZATION_ROADMAP.md,
-   OPT2_PREVIEW_EXPORT_CONSISTENCY.md, OPT2_1B_ACCEPTANCE_2026-11-30.md,
-   OPT2_SHARED_OVERLAY_TIMING.md and OPT2_SHARED_OVERLAY_ACCEPTANCE_2026-11-30.md.
-   OPT-1, OPT-2.1a/b and Shared Overlay Timing & Response are accepted
-   for the reported scenarios. Latest stable rollback runtime 6b067bf.
-   No repeated acceptance tests, ZIP or build needed for this docs-only
-   update.
-2. When user authorizes the next implementation, audit remaining OPT-2
-   visual consistency on exact current HEAD. Compare CPU/GPU and
-   Preview/Export geometry/placement, opacity, gradient and Glow/color,
-   Bokeh raster differences, keyframe/animation behavior and A/V
-   alignment. Review existing exit criteria in
-   OPT2_PREVIEW_EXPORT_CONSISTENCY.md. Identify a narrow next patch from
-   evidence; do not reopen accepted envelope/timing work or invent a
-   new substep name without need. Full OPT-2 is not accepted yet.
-   OPT-3 GPU Export Acceleration remains a later phase.
-3. Preserve accepted overlay implementation: independent state per
-   selected effect clip, common 30Hz grid and shared Spectrum raw FFT
-   cache, existing 20Hz envelope coefficients scaled by elapsed time,
-   independent Bokeh/Rain/Particles response, clip-local movement
-   clocks, no wall-clock Timeline animation timer, no double filtering.
-   Keep existing selected-layer precedence and property schema.
-   Timeline still Bokeh uses existing Qt sprite rather than async GPU
-   ring; GPU playback remains and may have readback lag. The bounded
-   seek warm-up (151 samples, about 5s) is approximate, particularly
-   for adaptive Zoom/Shake baseline. Do not promise bit-exact parity.
-4. Preserve accepted 2854e77 Spectrum grid, per-clip state, 264ms
-   Peak Hold, Sensitivity neutral 50 (response speed not FFT gain),
-   legacy project defaults and strict validation, and dc0d8b0 native
-   presentation, committed-image seek gate, still readback, Paint/HUD.
-   Keep NV12 conversion/downscale unchanged per user and preserve OPT-1
-   bounded TCP export. Source Preview/source export keep legacy
-   behavior. No FPS chasing; roll back only implicated scoped changes.
-5. Keep docs/tests on GitHub, verify HEAD and exact changed/new
-   runtime-only overlay identities on each future delivery. User does
-   Windows validation; separate actual measurements from standalone
-   and unrun integration tests. Request short observations or paired
-   stills, never recording while app runs. Some old attachments
-   expired; request only needed files. Update handoff and Roadmap
-   after meaningful feedback.
+1. Fetch current HEAD; read CHAT_HANDOFF.md, OPTIMIZATION_ROADMAP.md,
+   OPT2_PREVIEW_EXPORT_CONSISTENCY.md, OPT2_SHARED_OVERLAY_ACCEPTANCE_2026-11-30.md
+   and OPT2_VISUAL_SPECTRUM_SHAPES.md. OPT-1, OPT-2.1a/b and Shared Overlay Timing & Response
+   remain accepted. Stable rollback runtime 6b067bf. Visual Consistency
+   candidate not yet accepted.
+2. User explicitly reports legacy Dancing Particles GPU Preview was a
+   simplified rendering and hard to adjust against Export. Wants realistic
+   Preview with low resource overhead, plus Visual Consistency work.
+   Current candidate: shared pure C++ scene for Bars/Dancing Particles,
+   common Qt band color/alpha, round caps/halos/capsule stems, normalized
+   Timeline design units based on 1920 wide (same 1080p reference; 720p
+   and 4K fixed-pixel features now scale proportionally), GPU SDF coverage
+   and existing one-batch/native presentation. Source legacy pixel-unit
+   convention retained; its GPU shapes now share CPU geometry at same size.
+   Preserve stable pseudo-random placement; cache permutation per thread.
+   No new render targets, staging ring, resolution, or full-frame CPU
+   Spectrum path in Hybrid. Shader compilation and actual GPU cost
+   unverified. Also Timeline black letterbox, fitted Edge Glow area for
+   GPU and CPU failure route. No Edge Glow gradient/angle rewrite.
+3. Seven-file exact runtime overlay; rebuild Release (new header in CMake).
+   Test single Dancing Particles Timeline clip at same start/position
+   with 64 then 128 columns, small/large Particle Size, Thickness, Height,
+   solid/gradient, opacity, Glow on/off. Compare Hybrid, CPU fallback and
+   one fresh 1080p30 QSV export, with paired stills only if necessary.
+   Verify normal Play, paused seek, native path, no Loading and FPS/paint
+   overhead (one short Diagnostics snapshot if needed). Compare Bars
+   rounded core/halo, band colors and Peak Hold. Check non-16:9 source
+   letterbox/Edge Glow and animation keyframe. User should report visual
+   alignment and responsiveness, not necessarily exactly 30 FPS.
+   No screen recording or repeat all encoder benchmarks.
+4. Executed exact geometry header and test Git blobs: 2,596,633
+   assertion checks pass optimized C++17 and ASan/UBSan. Added Qt color/
+   geometry adapter test; not executed (Qt/Windows SDK unavailable).
+   HLSL compilation/driver/performance not verified. Static scope checks
+   video conversion, native setup, Present/readback and Timeline state
+   unchanged. If regression roll back seven runtime files to 6b067bf
+   and remove new header. Do not revert earlier accepted changes.
+5. Remaining Visual Consistency: Edge Glow shader still samples four
+   resampled stops and uses its own angle vs CPU cached texture, Bokeh
+   circle GPU uses simplified radial shader and async readback vs Qt
+   sprite, non-Bars/Particles modes use same Qt renderer but fixed pixel
+   details may not scale identically, and keyframe/A/V/end-to-end
+   export/Cancel checks. Address only source-backed gaps and user
+   observations in narrow steps after current result. Do not claim
+   pixel equality or full OPT-2 acceptance; OPT-3 remains pending.
+6. Preserve accepted Spectrum/overlay state and Sensitivity, Peak Hold,
+   shared FFT, clip clocks, NV12 conversion/downscale, committed-image
+   Gate, native playback and fresh still readback, Paint/HUD and OPT-1
+   TCP transport. No new project properties. Tests/docs on GitHub only;
+   exact runtime overlay. User does Windows testing. Some old attachments
+   expired; request only necessary files. Update handoff and roadmap.

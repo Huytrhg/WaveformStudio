@@ -56,6 +56,7 @@ qt_add_executable(WaveformStudio
     spectrumanalyzer.cpp
     spectrumanalyzer.h
     spectrumrenderer.h
+    spectrumshapegeometry.h
     spectrumexportframes.h
     effectoverlays.h
     gpurenderer.cpp

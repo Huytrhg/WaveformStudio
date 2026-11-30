@@ -22,7 +22,7 @@ struct GpuGlowParams {
     float colors[4][4] = {};
     float stops[4] = {0.0f, 0.33f, 0.66f, 1.0f};
     float strength = 0.0f, holeRadius = 0.0f, outerRadius = 0.0f, phase = 0.0f;
-    float width = 0.0f, height = 0.0f, padding[2] = {};
+    float width = 0.0f, height = 0.0f, left = 0.0f, top = 0.0f;
 };
 
 // Phase 2: D3D11 off-screen renderer for colored Spectrum bar rectangles.
@@ -41,7 +41,8 @@ public:
                             QImage *output, const QImage *background = nullptr,
                             const QVector<QColor> *topColors = nullptr,
                             const GpuGlowParams *glow = nullptr,
-                            bool requireFreshReadback = false);
+                            bool requireFreshReadback = false,
+                            const QVector<qreal> *cornerRadii = nullptr);
     bool renderBokehCircles(int width, int height,
                             const QVector<QRectF> &bounds,
                             const QVector<QColor> &colors,
@@ -127,7 +128,11 @@ private:
     QString nativePresentError;
 
 #ifdef Q_OS_WIN
-    struct Vertex { float x, y, r, g, b, a; };
+    struct Vertex {
+        float x,y,r,g,b,a;
+        float localX,localY,halfWidth,halfHeight,radius;
+    };
+    static_assert(sizeof(Vertex)==44,"Spectrum vertex must match input layout");
     // Reuse CPU-side vertex storage across frames to avoid repeated allocations.
     QVector<Vertex> cachedVertices;
     Microsoft::WRL::ComPtr<ID3D11Device> device;
