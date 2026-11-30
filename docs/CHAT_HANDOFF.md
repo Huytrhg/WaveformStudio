@@ -15,9 +15,10 @@ Its historical Windows Diagnostics: Hybrid GPU 27.8 rolling paint FPS,
 8.376ms average paint, 2359/2391 GPU frames native, zero GPU errors.
 See OPT2_1A_ACCEPTANCE_2026-11-30.md and OPT2_1A_HUD_RESULTS_2026-11-30.md.
 Preserve a506d35 as the positive basic Bars checkpoint and 2854e77 as the
-new accepted baseline for further OPT-2 work. The acceptance commit is
-documentation only. Remaining OPT-2 effects/overlay and visual consistency
-work has not started in this acceptance update.
+new accepted baseline for further OPT-2 work. The new candidate begins remaining OPT-2 work from the docs-only acceptance
+commit 3e06f200d93e0c9a1bea46f1c44ded33ac203f9c. See OPT2_SHARED_OVERLAY_TIMING.md.
+Shared Timeline overlay energy and clip clocks implemented; Windows testing
+pending. Keep 2854e77 as the accepted rollback boundary.
 
 ## User agreement and delivery workflow
 
@@ -59,8 +60,9 @@ work has not started in this acceptance update.
    by user on 2026-11-30 at dc0d8b0. Keep this runtime as the stable
    earlier rollback boundary. OPT-2.1b Spectrum sampling/smoothing,
    per-clip state, Peak Hold and Sensitivity: ACCEPTED by user on
-   2026-11-30 at 2854e77. Remaining effects/overlay envelopes,
-   geometry, color, animation and audio consistency still pending.
+   2026-11-30 at 2854e77. Shared overlay timing/response candidate
+   implemented for seven Timeline overlay types; user Windows validation
+   pending. Geometry/raster/color/keyframe and overall OPT-2 still open.
 3. OPT-3 GPU Export Acceleration: planned.
 4. OPT-4 Long Project Optimization: planned.
 5. OPT-5 Stability & Release: planned.
@@ -225,36 +227,42 @@ See OPT2_1B_ACCEPTANCE_2026-11-30.md for acceptance scope and limitations.
 
 ## Next chat: what to do
 
-1. Fetch current HEAD and read this file, OPTIMIZATION_ROADMAP.md,
-   OPT2_PREVIEW_EXPORT_CONSISTENCY.md, OPT2_1A_ACCEPTANCE_2026-11-30.md
-   and OPT2_1B_ACCEPTANCE_2026-11-30.md. OPT-1, OPT-2.1a and OPT-2.1b are
-   accepted for their reported scenarios. No repeat acceptance tests,
-   ZIP or build needed for this docs-only update.
-2. When user authorizes the next implementation, audit remaining OPT-2
-   Preview/Export consistency on exact current HEAD. Prioritize shared
-   audio-reactive overlay envelopes and clip/project-time clocks, then
-   compare geometry, opacity, gradient, glow/color, keyframe/animation
-   behavior and A/V timing separately. Choose a narrow next patch based
-   on source evidence; do not assume a new substep name or all effects
-   are already aligned. Full OPT-2 is not accepted yet. OPT-3 GPU
-   export acceleration remains a later phase.
-3. Preserve accepted 2854e77 runtime: fixed 30Hz shared Spectrum grid,
-   per-clip state, 264ms Peak Hold and 0..100 Sensitivity (neutral 50,
-   speed factor 0.5..2, no FFT gain or height multiplier). Source
-   Preview/legacy source export are unchanged. Keep bounded 5s
-   cold-seek warm-up (approximate, especially slow Lines) and raw
-   cache capacity 256; do not silently change these to chase parity.
-   Old project snapshots missing Sensitivity normalize to 50; neutral
-   omitted when saving, non-neutral or new sensitivity animation
-   needs updated build. Keep strict validation of all other fields.
-4. Preserve accepted dc0d8b0 native presentation, actual image-commit
-   seek gate, still readback, Preview Paint/HUD optimizations and OPT-1
-   bounded TCP transport. User explicitly rejected changing NV12
-   conversion/downscale. No FPS chasing. Investigate only evidenced
-   regressions; rollback only the implicated scoped patch.
-5. Keep docs/tests on GitHub; verify HEAD and exact runtime-only overlay
-   identities on each new code delivery. User performs Windows tests;
-   report standalone tests and Qt limitations separately. Use short
-   observations or paired stills, never ask for recording while app
-   runs. If old attachments are necessary but expired, request only
-   needed files. Update handoff and Roadmap after meaningful feedback.
+1. Fetch current HEAD and read CHAT_HANDOFF.md, OPTIMIZATION_ROADMAP.md,
+   OPT2_1B_ACCEPTANCE_2026-11-30.md and OPT2_SHARED_OVERLAY_TIMING.md.
+   OPT-1 and OPT-2.1a/b remain accepted. Current shared-overlay candidate
+   is not yet accepted. Stable rollback runtime is 2854e77.
+2. Current candidate: separate overlay state per selected clip for AudioZoom,
+   AudioShake, ExposurePulse, Glow, Bokeh, RainGlass, Particles. Common 30Hz
+   grid, existing raw FFT cache, prior 20Hz envelope coefficients scaled
+   by elapsed time, Bokeh second stage calibrated at 30Hz. Bokeh/Rain/
+   Particles have own broad-energy response instead of depending on
+   Exposure Pulse. Clip-local movement clocks, no scheduled wall-clock
+   ambient timer or double filtering. Preview extra paint requests limited
+   to grid/state/still changes; actual clip time can be used in video paint.
+   Preserve existing selected-layer precedence. No overlay property/schema
+   changes. Paused Timeline Bokeh uses existing Qt sprite instead of async
+   GPU ring; GPU playing path unchanged and may have readback lag.
+3. User should install exact eight-file runtime overlay and rebuild Release.
+   Test one effect at a time with transient-rich audio, including non-reactive
+   Bokeh/Rain/Particles, then combined Spectrum/overlays. Compare Play from
+   same start, Pause held for seconds, seek back/forth, clip boundaries,
+   one fresh QSV 1080p30 export. Check both renderers and simple keyframe
+   changes. Report short observations or paired stills, not recording.
+   No repeat three-encoder benchmark. Cold seek warm-up is at most 151
+   grid samples per reactive clip; adaptive Zoom/Shake baseline is
+   approximate after long seeks. Observe latency. Geometry/alpha/glow/
+   color discrepancies may remain; distinguish timing from raster.
+4. Pure C++ test_overlay_state.cpp PASS 26,812 checks, optimized
+   warnings-as-errors and ASan/UBSan. Exact core/test blobs are recorded
+   in OPT2_SHARED_OVERLAY_TIMING.md. Qt FrameComposer per-effect parity tests added but not
+   run; Windows/Qt SDK unavailable. Do not infer visual success or FPS.
+5. Preserve accepted Spectrum grid, sensitivity, Peak Hold, native
+   presentation, committed-image gate, NV12 conversion/downscale,
+   Paint/HUD optimization and OPT-1 TCP export. If regression, restore
+   only candidate runtime files from 2854e77, remove two added headers.
+   Source Preview/source export retain their legacy response. No new
+   patch to GpuRenderer. Do not move to OPT-3 until full OPT-2 accepted.
+6. Update docs after actual user feedback, then audit remaining geometry,
+   color/glow, keyframes and A/V consistency on exact current source.
+   Keep docs/tests on GitHub and deliver exact changed/new runtime
+   files only. Some old attachments expired; request only needed ones.

@@ -94,6 +94,44 @@ private slots:
             if(reference.isNull())reference=frame;else QCOMPARE(frame,reference);
         }
     }
+    void overlayTimeGridParity_data(){
+        QTest::addColumn<QString>("type");
+        for(const auto *type:{"AudioZoom","AudioShake","ExposurePulse","Glow","Bokeh","RainGlass","Particles"})
+            QTest::newRow(type)<<QString::fromLatin1(type);
+    }
+    void overlayTimeGridParity(){
+        QFETCH(QString,type);
+        auto doc=WfsProject::emptyDocument();const QSize size(160,90);
+        auto clip=spectrum(1,17,3000,0);
+        clip.effectType=type.toStdString();clip.name=clip.effectType;
+        auto props=WfsEffects::defaultProperties();
+        props["BokehAudioReactive"]=1;props["RainGlassAudioReactive"]=1;props["ParticlesAudioReactive"]=1;
+        props["AudioZoomAmount"]=100;props["AudioShakeAmount"]=100;props["ExposureBrightnessAmount"]=100;
+        props["BokehCount"]=4;props["RainGlassCount"]=4;props["ParticleCount"]=4;
+        clip.effectJson=QJsonDocument(props).toJson(QJsonDocument::Compact).toStdString();
+        doc.timeline.tracks[3].clips={clip};
+        QImage source(size,QImage::Format_RGBA8888);
+        for(int y=0;y<source.height();++y)for(int x=0;x<source.width();++x)
+            source.setPixelColor(x,y,QColor(x%255,y%255,(x+y)%255));
+        const FrameComposer::SampleAt sample=[](qint64 t){
+            QVector<float> values(64);for(int i=0;i<64;++i)values[i]=float((t/37+i*13)%101)/160;
+            return values;
+        };
+        QImage reference;
+        for(int fps:{24,25,30,50,60}){
+            FrameComposer composer(size,fps,doc.timeline);
+            QImage frame;
+            for(qint64 i=0;i<=fps*2;++i){
+                const qint64 t=i*1000/fps;
+                frame=composer.compose(source,0,t,sample(t),false,sample);
+            }
+            QVERIFY(!frame.isNull());
+            if(reference.isNull())reference=frame;else QCOMPARE(frame,reference);
+            // A repeated timestamp must not advance any overlay envelope.
+            QCOMPARE(composer.compose(source,0,2000,sample(2000),false,sample),frame);
+            QCOMPARE(composer.compose(source,0,4000,sample(4000),false,sample),source);
+        }
+    }
     void silentAndMixedFft(){
         QByteArray pcm(FftSize*4,'\0');
         const auto silent=spectrumFromPcm(pcm);QCOMPARE(silent.size(),64);

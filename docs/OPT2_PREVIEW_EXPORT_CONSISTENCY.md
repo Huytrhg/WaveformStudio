@@ -116,3 +116,11 @@ source audit of non-Spectrum audio-reactive envelopes, clocks, geometry,
 opacity, gradients, glow/color and animation/keyframes when authorized.
 No claim of complete OPT-2 acceptance, bit-exact raster parity, or newly
 measured export performance. OPT-3 remains pending.
+
+## Shared overlay timing/response follow-up (2026-11-30)
+
+After OPT-2.1b acceptance, the user authorized the remaining OPT-2 work.
+See OPT2_SHARED_OVERLAY_TIMING.md for the first implementation, decisions and tests.
+Seven scheduled Timeline overlay types now consume common per-clip energy
+and clip-local clocks. This does not claim CPU/GPU raster equivalence.
+User Windows validation pending. Preserve accepted 2854e77 baseline.

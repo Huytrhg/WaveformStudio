@@ -45,6 +45,8 @@ qt_add_executable(WaveformStudio
     timelinespectrumfft.h
     timelinespectrumstate.h
     timelinespectrumframes.h
+    timelineoverlaystate.h
+    timelineoverlayframes.h
     timelinevisualsettings.h
     timelinealignment.h
     effectclipeditor.h

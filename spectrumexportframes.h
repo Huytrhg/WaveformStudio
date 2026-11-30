@@ -186,14 +186,14 @@ public:
 
     // Timeline export reuses the same CPU Bokeh sprite/painter, without an analyzer.
     void paintBokehLayer(QPainter &p,const QRectF &area,const QVector<float> &bands,
-                         qreal time,const BokehExportSettings &s)
+                         qreal time,const BokehExportSettings &s,qreal sharedEnergy=-1.0)
     {
         if(s.shape!=m_bokehSettings.shape || s.blur!=m_bokehSettings.blur ||
            s.glow!=m_bokehSettings.glow || s.color!=m_bokehSettings.color ||
            s.secondaryColor!=m_bokehSettings.secondaryColor || s.gradientEnabled!=m_bokehSettings.gradientEnabled)
             m_bokehSprite=QImage();
         m_bokehSettings=s;
-        paintBokeh(p,area,bands,time);
+        paintBokeh(p,area,bands,time,sharedEnergy);
     }
     void setDirectRgba(bool enabled) { m_directRgba = enabled; }
 
@@ -268,14 +268,16 @@ private:
     }
 
     void paintBokeh(QPainter &painter, const QRectF &area,
-                    const QVector<float> &spectrum, qreal timeSeconds)
+                    const QVector<float> &spectrum, qreal timeSeconds,qreal sharedEnergy=-1.0)
     {
         if (!m_bokehSettings.enabled || area.isEmpty() ||
             m_bokehSettings.opacity <= 0 || m_bokehSettings.count <= 0)
             return;
 
-        qreal energy = 0.0;
-        if (m_bokehSettings.audioReactive && !spectrum.isEmpty()) {
+        // Timeline provides a shared, already-smoothed envelope. The legacy
+        // source exporter retains its existing local response when absent.
+        qreal energy = sharedEnergy>=0.0?qBound(0.0,sharedEnergy,1.0):0.0;
+        if (sharedEnergy<0.0 && m_bokehSettings.audioReactive && !spectrum.isEmpty()) {
             qreal sum = 0.0;
             for (float sample : spectrum) {
                 const qreal value = qBound(0.0, qreal(sample), 1.0);

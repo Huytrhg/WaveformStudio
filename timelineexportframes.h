@@ -3,6 +3,7 @@
 #include "timelineeffectplan.h"
 #include "timelinevisualsettings.h"
 #include "timelinespectrumframes.h"
+#include "timelineoverlayframes.h"
 #include <functional>
 #include "timelinespectrumfft.h"
 #include "timelineaudiorules.h"
@@ -56,7 +57,7 @@ inline EffectOverlaySettings overlaySettings(const QJsonObject &o,const std::str
 class FrameComposer {
 public:
     FrameComposer(const QSize &size,int fps,const WfsProject::Timeline &t)
-        :size_(size),fps_(fps),effects_(WfsEffectPlan::build(t)),bokeh_(nullptr,{},size,fps)
+        :size_(size),effects_(WfsEffectPlan::build(t)),bokeh_(nullptr,{},size,fps)
     {
         for(const auto &item:effects_.items){
             const auto props=QJsonDocument::fromJson(QByteArray::fromStdString(item.properties)).object();
@@ -80,31 +81,26 @@ public:
                    bool knownOpaque=false,const SampleAt &sampleAt={}){
         struct Active{const WfsEffectPlan::Item *item;QJsonObject properties;};
         std::vector<Active> active;
-        for(const auto *item:effects_.at(pos))active.push_back({item,WfsEffects::animatedProperties(
+        const auto activeItems=effects_.at(pos);
+        for(const auto *item:activeItems)active.push_back({item,WfsEffects::animatedProperties(
             snapshots_.at(item->id),item->animation,pos-item->start,item->end-item->start)});
         const auto find=[&](const char *type)->const Active*{
             for(const auto &a:active)if(a.item->type==type)return &a;
             return nullptr;
         };
         const auto n=[](const Active *a,const char *key,int fallback=0){return a?number(a->properties,key):fallback;};
-        qreal sum=0;
-        for(float v:bands)sum+=qreal(v)*v;
-        const qreal energy=bands.isEmpty()?0.0:qBound(0.0,qSqrt(sum/bands.size())*2.4,1.0);
-        const qreal baselineRate=energy>baseline_?0.035:0.012;
-        baseline_+=(energy-baseline_)*response(baselineRate,20);
-        const qreal onset=qMax(0.0,energy-previous_);previous_=energy;
-        const qreal transient=qBound(0.0,qMax(0.0,energy-baseline_)*2.4+onset*2.0,1.0);
-        const auto *zoom=find("AudioZoom"),*shake=find("AudioShake"),*pulse=find("ExposurePulse"),*glow=find("Glow");
-        const auto motion=[&](qreal old,int smoothing,bool isShake){
-            const qreal s=smoothing/100.0;
-            const qreal rate=transient>old?(isShake?0.85-s*0.25:0.70-s*0.27):(isShake?0.42-s*0.31:0.26-s*0.20);
-            return old+(transient-old)*response(rate,20);
+        const auto sample=[&](WfsTimelineSpectrum::Time at){
+            return WfsTimelineSpectrum::fromVector(at==pos || !sampleAt?bands:sampleAt(at));
         };
-        zoomEnergy_=motion(zoomEnergy_,n(zoom,"AudioZoomSmoothing",65),false);
-        shakeEnergy_=motion(shakeEnergy_,n(shake,"AudioShakeSmoothing",70),true);
-        pulseEnergy_+=(energy-pulseEnergy_)*response(1-n(pulse,"ExposureSmoothing",70)/100.0*0.90,20);
-        glowEnergy_+=(energy-glowEnergy_)*response(1-n(glow,"EdgeGlowSmoothing",75)/100.0*0.90,20);
-        const auto level=[](qreal v,int sensitivity){return qBound(0.0,v*(0.25+sensitivity/50.0),1.0);};
+        using Kind=WfsTimelineOverlay::Kind;
+        // Both consumers share the same raw FFT cache as Spectrum. Only
+        // selected reactive overlays evaluate history; static overlays only
+        // need their clip-local time.
+        const auto overlayFrame=WfsTimelineOverlay::frameAt(overlays_,activeItems,pos,
+            [&](WfsTimelineSpectrum::Time at){return spectra_.rawAt(at,sample);},
+            [&](std::uint64_t id){return snapshots_.at(id);});
+        const auto *zoom=find("AudioZoom"),*shake=find("AudioShake"),*pulse=find("ExposurePulse"),*glow=find("Glow");
+        const auto level=WfsTimelineOverlay::level;
         const auto video=videos_.find(videoId);
         const auto transform=video==videos_.end()?WfsAnimation::VideoFrame{}:
             WfsAnimation::videoAt(video->second.animation,pos-video->second.timing.start,video->second.timing.duration);
@@ -127,10 +123,10 @@ public:
             target=QRectF(canvas.center()-QPointF(fitted.width()/2,fitted.height()/2),fitted);
 
             qreal scale=1;
-            if(zoom)scale+=0.16*n(zoom,"AudioZoomAmount")/100.0*level(zoomEnergy_,n(zoom,"AudioZoomSensitivity"));
-            if(pulse)scale+=0.10*n(pulse,"ExposureZoomAmount")/100.0*level(pulseEnergy_,n(pulse,"ExposureSensitivity"));
-            const qreal shakeLevel=shake?level(shakeEnergy_,n(shake,"AudioShakeSensitivity"))*n(shake,"AudioShakeAmount")/100.0:0;
-            const qreal phase=pos/1000.0*(1+n(shake,"AudioShakeSpeed")*0.22);
+            if(zoom)scale+=0.16*n(zoom,"AudioZoomAmount")/100.0*level(overlayFrame.at(Kind::Zoom).energy,n(zoom,"AudioZoomSensitivity"));
+            if(pulse)scale+=0.10*n(pulse,"ExposureZoomAmount")/100.0*level(overlayFrame.at(Kind::Pulse).energy,n(pulse,"ExposureSensitivity"));
+            const qreal shakeLevel=shake?level(overlayFrame.at(Kind::Shake).energy,n(shake,"AudioShakeSensitivity"))*n(shake,"AudioShakeAmount")/100.0:0;
+            const qreal phase=overlayFrame.at(Kind::Shake).seconds()*(1+n(shake,"AudioShakeSpeed")*0.22);
             const qreal dx=qSin(phase*6.28318530718)*target.width()*0.025*shakeLevel*n(shake,"AudioShakeHorizontal")/100.0;
             const qreal dy=qCos(phase*7.3)*target.height()*0.025*shakeLevel*n(shake,"AudioShakeVertical")/100.0;
             if(shakeLevel>0.001)scale=qMax(scale,1.055);
@@ -146,25 +142,24 @@ public:
         }
         if(const auto *a=find("Bokeh")){
             if(bokehId_!=a->item->id){bokeh_.reset();bokehId_=a->item->id;}
-            bokeh_.paintBokehLayer(p,target,bands,(pos-a->item->start)/1000.0,bokehSettings(a->properties));
+            bokeh_.paintBokehLayer(p,target,bands,overlayFrame.at(Kind::Bokeh).seconds(),
+                bokehSettings(a->properties),overlayFrame.at(Kind::Bokeh).energy);
         }else bokehId_=0;
         if(const auto *a=find("RainGlass"))ambient_.paintRainGlass(p,target,overlaySettings(a->properties,a->item->type),
-            (pos-a->item->start)/1000.0,pulseEnergy_);
+            overlayFrame.at(Kind::Rain).seconds(),overlayFrame.at(Kind::Rain).energy);
         if(const auto *a=find("Particles"))ambient_.paintParticles(p,target,overlaySettings(a->properties,a->item->type),
-            (pos-a->item->start)/1000.0,pulseEnergy_);
+            overlayFrame.at(Kind::Particles).seconds(),overlayFrame.at(Kind::Particles).energy);
         if(pulse && !source.isNull()){
-            const qreal alpha=0.28*n(pulse,"ExposureBrightnessAmount")/100.0*level(pulseEnergy_,n(pulse,"ExposureSensitivity"));
+            const qreal alpha=0.28*n(pulse,"ExposureBrightnessAmount")/100.0*level(overlayFrame.at(Kind::Pulse).energy,n(pulse,"ExposureSensitivity"));
             p.fillRect(target,QColor(255,255,255,qBound(0,qRound(alpha*255),72)));
         }
         if(glow)EffectOverlayRenderer::paintGlow(p,target,overlaySettings(glow->properties,glow->item->type),
-            glowEnergy_,(pos-glow->item->start)/1000.0);
+            overlayFrame.at(Kind::Glow).energy,overlayFrame.at(Kind::Glow).seconds());
         // Spectrum uses the same 30Hz project-time state as Timeline Preview,
         // independent of encoder FPS. Production supplies intermediate and
         // history FFT windows; synthetic callers without a sampler supply a
         // constant target for the current compose call.
-        const auto sample=[&](WfsTimelineSpectrum::Time at){
-            return WfsTimelineSpectrum::fromVector(at==pos || !sampleAt?bands:sampleAt(at));
-        };
+
         std::set<std::uint64_t> present;
         for(auto it=active.rbegin();it!=active.rend();++it)if(it->item->type=="Spectrum"){
             present.insert(it->item->id);
@@ -177,16 +172,16 @@ public:
         p.end();return image;
     }
 private:
-    qreal response(qreal rate,int updatesPerSecond)const{return 1-std::pow(1-rate,double(updatesPerSecond)/fps_);}
-    QSize size_;int fps_;
+    QSize size_;
     WfsEffectPlan::Plan effects_;
     std::map<std::uint64_t,QJsonObject> snapshots_;
     std::map<std::uint64_t,WfsProject::Clip> videos_;
     WfsTimelineSpectrum::Bank spectra_;
+    WfsTimelineOverlay::Bank overlays_;
     SpectrumExportFrames bokeh_;EffectOverlayRenderer ambient_;
     std::uint64_t bokehId_=0;
     qint64 directFrames_=0;
-    qreal baseline_=0,previous_=0,zoomEnergy_=0,shakeEnergy_=0,pulseEnergy_=0,glowEnergy_=0;
+
 };
 }
 #endif

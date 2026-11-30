@@ -15,6 +15,7 @@
 #include "timelineeffectplan.h"
 #include "timelinevisualsettings.h"
 #include "timelinespectrumframes.h"
+#include "timelineoverlayframes.h"
 #include "effectclipeditor.h"
 #include <QDrag>
 #include <QMimeData>
@@ -637,7 +638,7 @@ public:
         bokehTimer = new QTimer(this);
         bokehTimer->setInterval(33); // ~30 fps, separate from spectrum smoothing.
         connect(bokehTimer, &QTimer::timeout, this, [this]() {
-            if (!bokehEnabled && !rainGlassEnabled && !particlesEnabled) return;
+            if (scheduledEffects || (!bokehEnabled && !rainGlassEnabled && !particlesEnabled)) return;
             if (bokehEnabled && bokehAudioReactive) {
                 const qreal target = effectLevel(framePulseEnergy, bokehSensitivity);
                 const qreal smoothing = bokehAudioSmoothing / 100.0;
@@ -707,13 +708,15 @@ public:
     }
     void setTimelineEffectLayers(bool scheduled,bool spectrumVisible,const QVector<WfsTimelineSpectrum::Layer> &layers)
     {
-        bool changed=scheduledEffects!=scheduled || timelineSpectrumVisible!=spectrumVisible ||
+        const bool scheduleChanged=scheduledEffects!=scheduled;
+        bool changed=scheduleChanged || timelineSpectrumVisible!=spectrumVisible ||
             timelineSpectrumLayers.size()!=layers.size();
         scheduledEffects=scheduled;timelineSpectrumVisible=spectrumVisible;timelineSpectrumLayers=layers;
+        if(scheduleChanged)refreshAmbientTimer();
         if(scheduled){
             motionTimer->stop();
-            // Timeline owns displayed Spectrum state; setBands() still
-            // supplies the legacy overlay envelopes, not a second smoother.
+            // Timeline owns displayed Spectrum and overlay state. Raw
+            // setBands() only supplies band presence for non-Spectrum gaps.
             const auto nextBands=layers.isEmpty()?targetBands:layers.first().bands;
             const auto nextPeaks=layers.isEmpty()?QVector<float>{}:layers.first().peaks;
             changed=changed || bands!=nextBands || peakLevels!=nextPeaks;
@@ -727,6 +730,18 @@ public:
             }
         }
         if(changed || (scheduled && layers.size()>1))update();
+    }
+    void setTimelineOverlayFrame(const WfsTimelineOverlay::Frame &frame)
+    {
+        if(frame==timelineOverlayFrame)return;
+        // Video paints can consume the exact latest clip clock. Only request
+        // extra animation paints on the shared grid (or an actual state/seek
+        // change), not every 20ms transport tick. Glow is composed separately.
+        const bool repaint=timelineStillPresentation || frame.grid!=timelineOverlayFrame.grid ||
+            !frame.sameState(timelineOverlayFrame);
+        if(!frame.sameBackground(timelineOverlayFrame))gpuBackgroundDirty=true;
+        timelineOverlayFrame=frame;
+        if(repaint)update();
     }
     // Paused Timeline frames still use GPU composition for Bars/Particles,
     // but are presented by Qt with a current-frame readback, not a native HWND.
@@ -789,6 +804,15 @@ public:
         }
         targetBands = values;
         if (targetBands.size() > 64) targetBands.resize(64);
+        if (scheduledEffects) {
+            motionTimer->stop();
+            // Shared project-time state already supplies the envelopes.
+            // Preserve raw band presence for non-Spectrum overlays in gaps.
+            if (timelineSpectrumLayers.isEmpty() && bands!=targetBands) {
+                bands=targetBands;peakLevels.clear();update();
+            }
+            return;
+        }
         // React to prominent energy peaks across the entire spectrum, not bass alone.
         qreal energySum = 0.0;
         for (float sample : targetBands) {
@@ -827,14 +851,6 @@ public:
         // Do not rebuild the full-size background for ordinary Spectrum animation.
         // Only audio-reactive background effects consume these smoothed energy values.
         if (hasAudioReactiveBackgroundEffects()) gpuBackgroundDirty = true;
-        if (scheduledEffects) {
-            motionTimer->stop();
-            // Preserve raw band presence for non-Spectrum overlays in gaps.
-            if (timelineSpectrumLayers.isEmpty() && bands!=targetBands) {
-                bands=targetBands;peakLevels.clear();update();
-            }
-            return;
-        }
         if (bands.size() != targetBands.size()) {
             bands = targetBands; // First sample: no ramp from stale values.
             peakLevels = targetBands;
@@ -1369,12 +1385,22 @@ private:
         p.fillPath(shape, glow);
     }
 
+    using OverlayKind=WfsTimelineOverlay::Kind;
+    qreal overlayEnergy(OverlayKind kind,qreal legacy) const
+    {
+        return scheduledEffects?timelineOverlayFrame.at(kind).energy:legacy;
+    }
+    qreal overlayTime(OverlayKind kind) const
+    {
+        return scheduledEffects?timelineOverlayFrame.at(kind).seconds():
+            (effectClock.isValid()?effectClock.elapsed()/1000.0:0.0);
+    }
     void paintBokeh(QPainter &painter, const QRectF &area)
     {
         if (!bokehEnabled || area.isEmpty() || bokehOpacity == 0) return;
-        const qreal t = effectClock.isValid() ? effectClock.elapsed() / 1000.0 : 0.0;
+        const qreal t = overlayTime(OverlayKind::Bokeh);
         const qreal minSide = qMin(area.width(), area.height());
-        const qreal energy = bokehAudioReactive ? bokehSmoothedEnergy : 0.0;
+        const qreal energy = bokehAudioReactive ? overlayEnergy(OverlayKind::Bokeh,bokehSmoothedEnergy) : 0.0;
         const qreal speed = bokehSpeed / 50.0;
         QVector<QRectF> gpuBounds; QVector<QColor> gpuColors;
         gpuBounds.reserve(bokehCount); gpuColors.reserve(bokehCount);
@@ -1402,7 +1428,11 @@ private:
         }
         // GPU path currently handles circular radial sprites. Preserve the Qt fallback for
         // hexagon/heart silhouettes and two-color gradients so those modes remain faithful.
-        if (bokehShape==0 && !bokehGradientEnabled) {
+        // The Bokeh GPU ring returns an older completed image. Timeline
+        // stills must use the current analytic sprite, not wait for another
+        // animation tick after Pause/seek. Keep GPU playback and Source as-is.
+        if (bokehShape==0 && !bokehGradientEnabled &&
+                !(scheduledEffects && timelineStillPresentation)) {
             QImage overlay;
             if (GpuRenderer::instance().renderBokehCircles(qMax(1,qRound(area.width())),
                     qMax(1,qRound(area.height())),gpuBounds,gpuColors,bokehBlur,&overlay)) {
@@ -1425,11 +1455,13 @@ private:
             painter.fillRect(canvas,Qt::black);
             if(!scheduledEffects || bands.isEmpty())return;
             const auto settings=currentEffectOverlaySettings();
-            const qreal t=effectClock.isValid()?effectClock.elapsed()/1000.0:0.0;
             paintBokeh(painter,canvas);
-            effectOverlayRenderer.paintRainGlass(painter,canvas,settings,t,framePulseEnergy);
-            effectOverlayRenderer.paintParticles(painter,canvas,settings,t,framePulseEnergy);
-            if(includeGlow)EffectOverlayRenderer::paintGlow(painter,canvas,settings,frameGradientEnergy,t);
+            effectOverlayRenderer.paintRainGlass(painter,canvas,settings,
+                overlayTime(OverlayKind::Rain),overlayEnergy(OverlayKind::Rain,framePulseEnergy));
+            effectOverlayRenderer.paintParticles(painter,canvas,settings,
+                overlayTime(OverlayKind::Particles),overlayEnergy(OverlayKind::Particles,framePulseEnergy));
+            if(includeGlow)EffectOverlayRenderer::paintGlow(painter,canvas,settings,
+                overlayEnergy(OverlayKind::Glow,frameGradientEnergy),overlayTime(OverlayKind::Glow));
             return;
         }
         painter.fillRect(canvas, QColor("#101114"));
@@ -1447,15 +1479,15 @@ private:
         qreal zoom = 1.0;
         if (audioZoomEnabled)
             zoom += 0.16 * (zoomAmount / 100.0) *
-                    effectLevel(frameZoomEnergy, zoomSensitivity);
+                    effectLevel(overlayEnergy(OverlayKind::Zoom,frameZoomEnergy), zoomSensitivity);
         if (exposurePulseEnabled)
             zoom += 0.10 * (pulseZoomAmount / 100.0) *
-                    effectLevel(framePulseEnergy, pulseSensitivity);
+                    effectLevel(overlayEnergy(OverlayKind::Pulse,framePulseEnergy), pulseSensitivity);
 
         const qreal shakeLevel = audioShakeEnabled
-            ? effectLevel(frameShakeEnergy, shakeSensitivity) * (shakeAmount / 100.0)
+            ? effectLevel(overlayEnergy(OverlayKind::Shake,frameShakeEnergy), shakeSensitivity) * (shakeAmount / 100.0)
             : 0.0;
-        const qreal time = effectClock.isValid() ? effectClock.elapsed() / 1000.0 : 0.0;
+        const qreal time = overlayTime(OverlayKind::Shake);
         const qreal shakePhase = time * (1.0 + shakeSpeed * 0.22);
         const qreal shakeX = qSin(shakePhase * 6.28318530718) *
                              target.width() * 0.025 * shakeLevel * (shakeHorizontal / 100.0);
@@ -1486,13 +1518,14 @@ private:
         painter.restore();
 
         paintBokeh(painter, target);
-        const qreal effectTime = effectClock.isValid() ? effectClock.elapsed() / 1000.0 : 0.0;
         const EffectOverlaySettings overlaySettings = currentEffectOverlaySettings();
-        effectOverlayRenderer.paintRainGlass(painter, target, overlaySettings, effectTime, framePulseEnergy);
-        effectOverlayRenderer.paintParticles(painter, target, overlaySettings, effectTime, framePulseEnergy);
+        effectOverlayRenderer.paintRainGlass(painter,target,overlaySettings,
+            overlayTime(OverlayKind::Rain),overlayEnergy(OverlayKind::Rain,framePulseEnergy));
+        effectOverlayRenderer.paintParticles(painter,target,overlaySettings,
+            overlayTime(OverlayKind::Particles),overlayEnergy(OverlayKind::Particles,framePulseEnergy));
 
         if (exposurePulseEnabled) {
-            const qreal level = effectLevel(framePulseEnergy, pulseSensitivity);
+            const qreal level = effectLevel(overlayEnergy(OverlayKind::Pulse,framePulseEnergy), pulseSensitivity);
             const qreal alpha = 0.28 * (pulseBrightnessAmount / 100.0) * level;
             if (alpha > 0.001) {
                 painter.save();
@@ -1505,7 +1538,8 @@ private:
 
         if (includeGlow) {
             EffectOverlayRenderer::paintGlow(painter, target,
-                overlaySettings, frameGradientEnergy, effectTime);
+                overlaySettings, overlayEnergy(OverlayKind::Glow,frameGradientEnergy),
+                overlayTime(OverlayKind::Glow));
         }
     }
 
@@ -1904,12 +1938,12 @@ protected:
 #endif
             if (!nativeConfigured) GpuRenderer::instance().disableNativePresentation();
             const EffectOverlaySettings overlaySettings = currentEffectOverlaySettings();
-            const qreal effectTime = effectClock.isValid() ? effectClock.elapsed() / 1000.0 : 0.0;
+            const qreal effectTime = overlayTime(OverlayKind::Glow);
             GpuGlowParams gpuGlow;
             const GpuGlowParams *gpuGlowPtr = nullptr;
             if (overlaySettings.glowEnabled && overlaySettings.glowOpacity > 0) {
                 const qreal sensitivity = 0.25 + qBound(0, overlaySettings.glowSensitivity, 100) / 50.0;
-                const qreal rawLevel = qBound(0.0, frameGradientEnergy * sensitivity, 1.0);
+                const qreal rawLevel = qBound(0.0, overlayEnergy(OverlayKind::Glow,frameGradientEnergy) * sensitivity, 1.0);
                 constexpr qreal silenceThreshold = 0.008;
                 if (rawLevel > silenceThreshold) {
                     const qreal audioLevel = qBound(0.0, (rawLevel - silenceThreshold) / (1.0 - silenceThreshold), 1.0);
@@ -2000,9 +2034,9 @@ protected:
                 paintQtMessage();
                 p.setOpacity(opacityPercent / 100.0);
                 const EffectOverlaySettings fallbackGlowSettings = currentEffectOverlaySettings();
-                const qreal fallbackGlowTime = effectClock.isValid() ? effectClock.elapsed() / 1000.0 : 0.0;
+                const qreal fallbackGlowTime = overlayTime(OverlayKind::Glow);
                 EffectOverlayRenderer::paintGlow(p, QRectF(rect()), fallbackGlowSettings,
-                                                  frameGradientEnergy, fallbackGlowTime);
+                    overlayEnergy(OverlayKind::Glow,frameGradientEnergy), fallbackGlowTime);
                 // B2: CPU Bars fallback shares the same drawing engine as export.
                 // Reset opacity: SpectrumRenderer applies its own opacity once.
                 p.setOpacity(1.0);
@@ -2076,7 +2110,7 @@ private:
     void refreshAmbientTimer()
     {
         if (!bokehTimer) return;
-        if (ambientAnimationNeeded()) bokehTimer->start();
+        if (!scheduledEffects && ambientAnimationNeeded()) bokehTimer->start();
         else bokehTimer->stop();
     }
     EffectOverlaySettings currentEffectOverlaySettings() const
@@ -2363,6 +2397,7 @@ private:
     WfsAnimation::VideoFrame timelineVideoFrame;
     bool scheduledEffects=false,timelineSpectrumVisible=false;
     QVector<WfsTimelineSpectrum::Layer> timelineSpectrumLayers;
+    WfsTimelineOverlay::Frame timelineOverlayFrame;
     QString timelineBlankReason;
     std::function<void(qint64,qint64,double)> imageCommittedCallback;
     qint64 committedFrameStartUs=-1,committedFrameEndUs=-1;
@@ -5460,6 +5495,8 @@ void MainWindow::leaveTimelineEffects()
     if(!timelineEffectsActive)return;
     applyEffectState(spectrumOverlay,sourceEffectState,appliedEffectState);
     applyEffectState(spectrumDisplay,sourceEffectState,appliedEffectState);
+    spectrumOverlay->setTimelineOverlayFrame({});
+    spectrumDisplay->setTimelineOverlayFrame({});
     spectrumOverlay->setTimelineEffectLayers(false,false,{});
     spectrumDisplay->setTimelineEffectLayers(false,false,{});
     timelineEffectsActive=false;appliedEffectState=QJsonObject();
@@ -5527,15 +5564,24 @@ void MainWindow::applyTimelineEffects(const WfsEffectPlan::Plan &plan,qint64 pos
     if(spectrumReady)timelineSpectrumBank.retain(spectrumIds);
     spectrumOverlay->setTimelineEffectLayers(plan.scheduled,!layers.isEmpty(),layers);
     spectrumDisplay->setTimelineEffectLayers(plan.scheduled,!layers.isEmpty(),layers);
+    const auto overlayFrame=WfsTimelineOverlay::frameAt(timelineOverlayBank,active,position,
+        [&](WfsTimelineSpectrum::Time at){return timelineSpectrumBank.rawAt(at,sample);},
+        [this](std::uint64_t id){return timelineEffectCache.value(quint64(id));},spectrumReady);
+    spectrumOverlay->setTimelineOverlayFrame(overlayFrame);
+    spectrumDisplay->setTimelineOverlayFrame(overlayFrame);
 }
 
 void MainWindow::resetTimelineSpectrum()
 {
     timelineSpectrumBank.reset();
+    timelineOverlayBank.reset();
 }
 QVector<float> MainWindow::sampleTimelineSpectrum(qint64 position)
 {
-    return WfsTimelineSpectrum::toVector(timelineSpectrumBank.rawAt(position,
+    // This legacy callback now supplies only band presence/messages.
+    // Reuse the existing sample grid rather than compute an extra off-grid FFT.
+    const auto at=WfsTimelineSpectrum::sampleTime(WfsTimelineSpectrum::sampleIndex(position));
+    return WfsTimelineSpectrum::toVector(timelineSpectrumBank.rawAt(at,
         [this](WfsTimelineSpectrum::Time at){
             return WfsTimelineSpectrum::fromVector(timelineAudio->spectrum(at));
         }));

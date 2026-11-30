@@ -8,6 +8,7 @@
 #include <QHash>
 #include "timelineanimation.h"
 #include "timelinespectrumstate.h"
+#include "timelineoverlaystate.h"
 #include <functional>
 
 class QAudioOutput;
@@ -62,6 +63,7 @@ private:
     void resetTimelineSpectrum();
     QVector<float> sampleTimelineSpectrum(qint64 position);
     WfsTimelineSpectrum::Bank timelineSpectrumBank;
+    WfsTimelineOverlay::Bank timelineOverlayBank;
     QJsonObject sourceEffectState, appliedEffectState;
     QHash<quint64,QJsonObject> timelineEffectCache;
     QVector<quint64> appliedEffectIds;

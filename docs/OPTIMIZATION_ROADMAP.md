@@ -10,7 +10,7 @@ Development branch: feature/b4.3.3-gaussian-glow-filled
 | Phase | Agreed name | Agreed scope | Current status |
 |---|---|---|---|
 | OPT-1 | Core Performance & Profiling | Optimize FFT, clip lookup and Export; add performance statistics. | Accepted as the working baseline for the reported tests; hotfix published. |
-| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Remaining overlay/effect and visual consistency work pending. NV12 conversion unchanged. |
+| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared overlay timing/response candidate implemented; Windows validation pending. Remaining geometry/color/keyframe/A/V consistency open. NV12 conversion unchanged. |
 | OPT-3 | GPU Export Acceleration | Accelerate compositing, reduce CPU/GPU transfers, leverage Intel Quick Sync. | Planned, after OPT-2. |
 | OPT-4 | Long Project Optimization | Manage cache, RAM, Timeline and Audio for long projects. | Planned. |
 | OPT-5 | Stability & Release | Stress testing, error handling, project recovery and release preparation. | Planned. |
@@ -82,12 +82,16 @@ old Phase 6F snapshots must not replace it blindly.
   Loading. Historical pure C++ state (25,441) and sensitivity (47,855)
   checks pass Release and ASan/UBSan; Qt integration tests not run by
   assistant. No new performance numbers or exhaustive parity claim.
-- Next: remaining OPT-2 Preview/Export consistency. Audit non-Spectrum
-  audio-reactive overlay envelopes, project/clip-time clocks, geometry,
-  opacity, gradients, color/glow and animation/keyframes against current
-  source. Scope the next implementation after user authorization.
-  Do not mark OPT-2 complete or advance to OPT-3 yet. Preserve 2854e77
-  as new accepted runtime rollback boundary; no runtime change in this
-  acceptance update.
+- Shared overlay timing/response candidate (see OPT2_SHARED_OVERLAY_TIMING.md): after
+  user authorization, common 30Hz per-clip response for AudioZoom,
+  AudioShake, ExposurePulse, Glow, Bokeh, RainGlass and Particles;
+  clip-local movement clocks, bounded seek warm-up, shared FFT cache.
+  Timeline still Bokeh uses existing Qt sprite to avoid stale GPU
+  readback; normal GPU playback unchanged. 26,812 pure C++ checks
+  pass Release and ASan/UBSan; Qt integration/Windows testing pending.
+  Preserve 2854e77 as accepted runtime rollback boundary.
+- Remaining OPT-2: compare visual geometry, opacity, gradients,
+  color/glow, animated/keyframed properties and A/V timing. Do not
+  mark OPT-2 complete or advance to OPT-3 until user acceptance.
 - Read CHAT_HANDOFF.md when continuing in a new chat; update it with
   current commits, Windows evidence and next steps.

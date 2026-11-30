@@ -361,8 +361,8 @@ void TimelinePlayback::updateUi()
         (phase_==Phase::Media && window_->player->playbackState()==QMediaPlayer::PlayingState &&
          window_->player->mediaStatus()!=QMediaPlayer::StalledMedia));
     window_->timelineAudio->sync(position_,playing,sourceMuted_?0.0f:window_->audioOutput->volume());
-    // Preserve the existing envelope cadence for non-Spectrum overlays.
-    // Spectrum layers themselves use the shared project-time grid.
+    // Preserve the legacy raw-band presence/message update cadence.
+    // Scheduled Spectrum and overlay envelopes use shared project time.
     if(!effectPlan_.items.empty() && spectrumReady && (!spectrumClock_.isValid() || (running_ && spectrumClock_.elapsed()>=50))){
         spectrumClock_.restart();window_->showTimelineSpectrum(window_->sampleTimelineSpectrum(position_));
     }
