@@ -25,7 +25,7 @@ public:
     ~TimelinePreloader() override;
     void start(const WfsPreload::Request &request);
     void poll();
-    void cancel();
+    void cancel(bool keepDecoder=false);
     bool busy() const {return busy_;}
     std::optional<Prepared> take();
 private:
@@ -38,7 +38,7 @@ private:
     WfsFrameCache::Source decoderKey_;
     WfsPreload::Request job_;
     std::optional<Prepared> result_;
-    QElapsedTimer jobClock_,seekClock_;
+    QElapsedTimer jobClock_,seekClock_,idleClock_;
     quint64 generation_=0;
     bool busy_=false,issued_=false,primed_=false;
 };

@@ -17,6 +17,7 @@
 #include <QVideoSink>
 #include <QVideoFrame>
 #include <QImage>
+#include <set>
 
 namespace {
 constexpr qint64 loadTimeoutMs=15000;
@@ -78,6 +79,7 @@ bool TimelinePlayback::activate()
     // treat Timeline switches as imports or reset the project playhead.
     active_=true;running_=false;phase_=Phase::End;
     cancelPreload();
+    proxyStore_.reset();queueProxySources();
     frameCache_.clear();cacheDecoderKey_={};cacheDecoderSource_=QUrl();
     seekRequestClock_.invalidate();seekRequestPosition_=-1;
     window_->setTimelineStillPresentation(true);
@@ -119,7 +121,7 @@ void TimelinePlayback::leave(bool restoreSource)
     QObject::disconnect(frameTraceConnection_);frameTraceConnection_={};
     window_->player->pause();
     active_=false;phase_=Phase::End;analyzedPath_.clear();
-    cancelPreload();
+    cancelPreload();proxyStore_.reset();
     frameCache_.clear();cacheDecoderKey_={};cacheDecoderSource_=QUrl();
     seekRequestClock_.invalidate();seekRequestPosition_=-1;
     window_->leaveTimelineEffects();
@@ -162,6 +164,7 @@ void TimelinePlayback::refreshPlan()
             segment_.sourceAt(position_),chosen->sourceAt(position_),
             window_->player->position(),startUs,endUs);
     plan_=std::move(next);seekTimer_.stop();stopSeekFrameWatch();cancelPreload();
+    queueProxySources();
     // Invalidate on effective VideoPlan changes (including relinks).
     frameCache_.clear();seekRequestClock_.invalidate();seekRequestPosition_=-1;
     if(keep){
@@ -199,7 +202,7 @@ void TimelinePlayback::seek(qint64 position,bool coalesce)
             frameCache_.insert(p.request.source,p.startUs,p.endUs,p.image,
                                std::size_t(p.image.sizeInBytes()));
         }
-        cancelPreload();
+        cancelPreload(true);
     }
     window_->resetTimelineSpectrum();
     position_=target;seekRequestPosition_=target;seekRequestClock_=requestClock;
@@ -217,7 +220,11 @@ void TimelinePlayback::seek(qint64 position,bool coalesce)
             preloadWanted_={WfsPreload::Purpose::Scrub,cacheKey(chosen->path),
                            position_,chosen->sourceAt(position_)};
     }
-    seekTimer_.start();updateUi();
+    // An exact RAM/disk image already satisfies visual scrubbing. Delay
+    // the primary decoder's expensive seek until release or a short idle
+    // period; misses retain the original shorter debounce and fallback.
+    seekTimer_.start(window_->hasTimelineSeekImage()?WfsProxy::scrubIdleMs:WfsFrameCache::scrubDelayMs);
+    updateUi();
     // The standby decoder can now work while mouse events keep the primary
     // trailing debounce active. Never cancel its in-flight job per move.
     servicePreload();
@@ -275,14 +282,57 @@ void TimelinePlayback::presentCachedSeekFrame()
         <<"entries="<<qulonglong(frameCache_.size())
         <<"bytes="<<qulonglong(frameCache_.bytes())
         <<"requestAgeMs="<<seekRequestClock_.elapsed();
-    if(found)window_->setTimelineSeekImage(hit.image,qint64(target),
-                                          qint64(hit.startUs),seekRequestClock_);
+    proxyStore_.prioritize(source);
+    if(found){
+        window_->setTimelineSeekImage(hit.image,qint64(target),qint64(hit.startUs),seekRequestClock_);
+        return;
+    }
+    // Disk proxy images are independent of the primary player and its
+    // committed-image gate. The original source path never changes.
+    TimelineProxyStore::Hit proxyHit;
+    QElapsedTimer lookup;lookup.start();
+    if(proxyStore_.find(source,qint64(target),proxyHit)){
+        qInfo().noquote()<<"WFS-PROXY hit"<<"timelineMs="<<position_
+            <<"targetMs="<<target<<"ptsUs="<<proxyHit.startUs
+            <<"readMs="<<lookup.elapsed()<<"requestAgeMs="<<seekRequestClock_.elapsed();
+        window_->setTimelineSeekImage(proxyHit.image,qint64(target),proxyHit.startUs,seekRequestClock_);
+    }
 }
 
-void TimelinePlayback::cancelPreload()
+void TimelinePlayback::queueProxySources()
+{
+    std::vector<WfsFrameCache::Source> sources;
+    std::set<std::string> seen;
+    for(const auto &segment:plan_.segments){
+        if(segment.path.empty() || !seen.insert(segment.path).second)continue;
+        const auto source=cacheKey(segment.path);
+        if(source.valid())sources.push_back(source);
+        if(sources.size()>=WfsProxy::maxResidentSources)break;
+    }
+    proxyStore_.setSources(sources);
+    if(const auto *chosen=plan_.at(position_);chosen && !chosen->path.empty())
+        proxyStore_.prioritize(cacheKey(chosen->path));
+}
+
+void TimelinePlayback::serviceProxy()
+{
+    if(window_->timelineExportRunning){proxyStore_.cancelWork();return;}
+    const auto notice=proxyStore_.poll(!running_ && phase_!=Phase::Waiting &&
+        !seekTimer_.isActive() && !window_->timelineWidget->hasActiveGesture());
+    if(!notice.isEmpty()){
+        window_->statusBar()->showMessage(notice,5000);
+        if(seekRequestClock_.isValid() && !window_->hasTimelineSeekImage() &&
+           (seekTimer_.isActive() || phase_==Phase::Waiting)){
+            presentCachedSeekFrame();
+            if(window_->hasTimelineSeekImage())updateUi();
+        }
+    }
+}
+
+void TimelinePlayback::cancelPreload(bool keepDecoder)
 {
     preloadWanted_={};preloadAttempted_={};preparedBoundary_.reset();
-    preloader_.cancel();
+    preloader_.cancel(keepDecoder);
 }
 
 void TimelinePlayback::collectPreload(bool showScrub)
@@ -294,10 +344,10 @@ void TimelinePlayback::collectPreload(bool showScrub)
     frameCache_.insert(request.source,prepared->startUs,prepared->endUs,
                        prepared->image,std::size_t(prepared->image.sizeInBytes()));
     if(request.purpose==WfsPreload::Purpose::Boundary && request==preloadWanted_){
-        // Pin just one exact boundary image, so active playback LRU inserts
-        // cannot evict it before reaching the cut. Free the extra decoder.
+        // Pin one exact boundary image; keep the isolated decoder warm
+        // for subsequent requests, with a bounded idle lifetime.
         preparedBoundary_=*prepared;
-        preloader_.cancel();
+        preloader_.cancel(true);
     }
     if(showScrub && seekTimer_.isActive() && !window_->hasTimelineSeekImage() &&
        request.purpose==WfsPreload::Purpose::Scrub && seekRequestPosition_==position_){
@@ -324,7 +374,7 @@ void TimelinePlayback::servicePreload()
         if(preloadWanted_.purpose!=WfsPreload::Purpose::Boundary ||
            preloadWanted_.timelineMs!=next->start || preloadWanted_.sourceMs!=next->sourceIn ||
            preloadWanted_.source.path!=next->path){
-            cancelPreload();
+            cancelPreload(true);
             preloadWanted_={WfsPreload::Purpose::Boundary,cacheKey(next->path),
                            next->start,next->sourceIn};
             WfsFrameCache::Cache<QImage>::Hit hit;
@@ -333,6 +383,16 @@ void TimelinePlayback::servicePreload()
                 preloadAttempted_=preloadWanted_;
                 qInfo().noquote()<<"WFS-PRELOAD boundary-cached"
                     <<"timelineMs="<<next->start<<"targetMs="<<next->sourceIn;
+            }else{
+                proxyStore_.prioritize(preloadWanted_.source);
+                TimelineProxyStore::Hit proxyHit;
+                if(proxyStore_.find(preloadWanted_.source,next->sourceIn,proxyHit)){
+                    preparedBoundary_=TimelinePreloader::Prepared{preloadWanted_,
+                        proxyHit.image,proxyHit.startUs,proxyHit.endUs};
+                    preloadAttempted_=preloadWanted_;
+                    qInfo().noquote()<<"WFS-PROXY boundary-ready"
+                        <<"timelineMs="<<next->start<<"targetMs="<<next->sourceIn;
+                }
             }
         }
     }
@@ -368,7 +428,8 @@ void TimelinePlayback::toggle()
 
 void TimelinePlayback::pause()
 {
-    cancelPreload();
+    if(window_->timelineExportRunning){cancelPreload();proxyStore_.cancelWork();}
+    else cancelPreload(true);
     window_->clearTimelineBoundaryHold();
     window_->setTimelineStillPresentation(true);
     running_=false;window_->player->pause();seekPriming_=false;
@@ -414,9 +475,16 @@ void TimelinePlayback::beginAt(qint64 position,bool naturalBoundary)
                 prepared=TimelinePreloader::Prepared{
                     {WfsPreload::Purpose::Boundary,source,position,target},
                     hit.image,hit.startUs,hit.endUs};
+            else{
+                TimelineProxyStore::Hit proxyHit;
+                if(proxyStore_.find(source,target,proxyHit))
+                    prepared=TimelinePreloader::Prepared{
+                        {WfsPreload::Purpose::Boundary,source,position,target},
+                        proxyHit.image,proxyHit.startUs,proxyHit.endUs};
+            }
         }
     }
-    cancelPreload();
+    cancelPreload(true);
     if(!prepared && WfsBoundaryHold::eligible(naturalBoundary,running_,phase_==Phase::Media,
                                 incoming && !incoming->path.empty()))
         window_->holdTimelineBoundaryFrame();
@@ -427,6 +495,7 @@ void TimelinePlayback::beginAt(qint64 position,bool naturalBoundary)
     const auto *chosen=plan_.at(position_);
     if(!chosen){
         phase_=Phase::End;running_=false;
+        cancelPreload();
         window_->player->stop();window_->player->setSource(QUrl());
         cacheDecoderKey_={};cacheDecoderSource_=QUrl();
         seekRequestClock_.invalidate();seekRequestPosition_=-1;
@@ -441,6 +510,7 @@ void TimelinePlayback::beginAt(qint64 position,bool naturalBoundary)
     }
     const QString path=QString::fromUtf8(segment_.path.data(),int(segment_.path.size()));
     if(!QFileInfo(path).isFile()){beginGap(tr("Missing video source: %1").arg(QFileInfo(path).fileName()));return;}
+    proxyStore_.prioritize(cacheKey(segment_.path));
     phase_=Phase::Waiting;seekIssued_=false;targetSource_=qint64(segment_.sourceAt(position_));
     waitingPlaybackStarted_=false;playbackSeekRetries_=0;
     issuedSeekClock_.invalidate();
@@ -515,7 +585,7 @@ void TimelinePlayback::advance()
               player->playbackState()==QMediaPlayer::PlayingState,
               cacheDecoderKey_,cacheKey(next->path),segment_.sourceAt(segment_.end),
               next->sourceIn,mapped,next->start,next->end)){
-            cancelPreload();
+            cancelPreload(true);
             segment_=*next;position_=mapped;targetSource_=qint64(next->sourceIn);
             spectrumClock_.invalidate();
             traceSeek("continuous-same-source-cut");updateUi();return;
@@ -528,6 +598,7 @@ void TimelinePlayback::advance()
 void TimelinePlayback::tick()
 {
     if(!active_)return;
+    serviceProxy();
     servicePreload();
     if(seekTimer_.isActive())return;
     auto *player=window_->player;

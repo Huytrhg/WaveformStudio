@@ -6,6 +6,7 @@
 #include "timelinepreviewseek.h"
 #include "timelineframecache.h"
 #include "timelinepreloader.h"
+#include "timelineproxystore.h"
 #include <QImage>
 #include <QUrl>
 #include <QObject>
@@ -49,7 +50,10 @@ private:
     void rememberCurrentFrame();
     void presentCachedSeekFrame();
     void dispatchSeek();
-    void cancelPreload();
+    void cancelPreload(bool keepDecoder=false);
+    void queueProxySources();
+    void serviceProxy();
+    TimelineProxyStore proxyStore_;
     void collectPreload(bool showScrub);
     void servicePreload();
     TimelinePreloader preloader_;

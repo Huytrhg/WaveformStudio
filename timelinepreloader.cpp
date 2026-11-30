@@ -1,4 +1,5 @@
 #include "timelinepreloader.h"
+#include "timelineproxypolicy.h"
 #include <QMediaPlayer>
 #include <QVideoSink>
 #include <QVideoFrame>
@@ -22,6 +23,7 @@ void TimelinePreloader::releaseDecoder()
     ++generation_;
     auto *old=player_;
     player_=nullptr;sink_=nullptr;source_=QUrl();decoderKey_={};
+    idleClock_.invalidate();
     if(old){
         old->stop();
         old->setVideoOutput(nullptr);
@@ -29,19 +31,28 @@ void TimelinePreloader::releaseDecoder()
     }
 }
 
-void TimelinePreloader::cancel()
+void TimelinePreloader::cancel(bool keepDecoder)
 {
+    const bool retain=keepDecoder && player_ && player_->mediaStatus()!=QMediaPlayer::InvalidMedia;
+    if(busy_)qInfo().noquote()<<"WFS-PRELOAD cancelled"
+        <<"purpose="<<purposeName(job_.purpose)<<"timelineMs="<<job_.timelineMs
+        <<"targetMs="<<job_.sourceMs<<"ageMs="<<jobClock_.elapsed()<<"retained="<<retain;
     busy_=issued_=primed_=false;
     job_={};result_.reset();jobClock_.invalidate();seekClock_.invalidate();
-    releaseDecoder();
+    if(retain){
+        if(player_->playbackState()==QMediaPlayer::PlayingState)player_->pause();
+        idleClock_.restart();
+    }else releaseDecoder();
 }
 
 void TimelinePreloader::start(const WfsPreload::Request &request)
 {
     if(busy_ || !request.valid())return;
     result_.reset();job_=request;busy_=true;issued_=primed_=false;
-    jobClock_.restart();seekClock_.invalidate();
-    if(!player_ || !(decoderKey_==request.source)){
+    jobClock_.restart();seekClock_.invalidate();idleClock_.invalidate();
+    const bool reused=player_ && decoderKey_==request.source &&
+        player_->mediaStatus()!=QMediaPlayer::InvalidMedia;
+    if(!reused){
         releaseDecoder();
         player_=new QMediaPlayer(this);
         sink_=new QVideoSink(player_);
@@ -58,7 +69,8 @@ void TimelinePreloader::start(const WfsPreload::Request &request)
         player_->setSource(source_);
     }else player_->pause();
     qInfo().noquote()<<"WFS-PRELOAD start"<<"purpose="<<purposeName(job_.purpose)
-        <<"timelineMs="<<job_.timelineMs<<"targetMs="<<job_.sourceMs;
+        <<"timelineMs="<<job_.timelineMs<<"targetMs="<<job_.sourceMs
+        <<"reused="<<reused;
 }
 
 void TimelinePreloader::fail(const char *reason)
@@ -69,13 +81,20 @@ void TimelinePreloader::fail(const char *reason)
         <<"timelineMs="<<job_.timelineMs<<"targetMs="<<job_.sourceMs
         <<"ageMs="<<jobClock_.elapsed()<<"reason="<<reason;
     // poll() owns failure handling, outside videoFrameChanged.
-    if(job_.purpose==WfsPreload::Purpose::Boundary)releaseDecoder();
-    else if(player_)player_->pause();
+    if(player_ && player_->mediaStatus()==QMediaPlayer::InvalidMedia)releaseDecoder();
+    else if(player_){player_->pause();idleClock_.restart();}
 }
 
 void TimelinePreloader::poll()
 {
-    if(!busy_ || !player_)return;
+    if(!player_)return;
+    if(!busy_){
+        if(!result_ && idleClock_.isValid() && idleClock_.elapsed()>=WfsProxy::decoderIdleMs){
+            qInfo().noquote()<<"WFS-PRELOAD idle-release";
+            releaseDecoder();
+        }
+        return;
+    }
     const auto timeout=job_.purpose==WfsPreload::Purpose::Boundary?
         WfsPreload::boundaryTimeoutMs:WfsPreload::scrubTimeoutMs;
     if(jobClock_.elapsed()>=timeout){fail("deadline");return;}
@@ -124,6 +143,6 @@ void TimelinePreloader::observe(const QVideoFrame &frame)
 
 std::optional<TimelinePreloader::Prepared> TimelinePreloader::take()
 {
-    if(result_ && player_)player_->pause();
+    if(result_ && player_){player_->pause();idleClock_.restart();}
     auto out=std::move(result_);result_.reset();return out;
 }

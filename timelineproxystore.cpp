@@ -1,0 +1,419 @@
+#include "timelineproxystore.h"
+#include <QBuffer>
+#include <QCryptographicHash>
+#include <QDataStream>
+#include <QDateTime>
+#include <QDebug>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
+#include <QImageReader>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLockFile>
+#include <QProcess>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QStandardPaths>
+#include <QStorageInfo>
+#include <QStringList>
+#include <QTemporaryDir>
+#include <QtConcurrent/QtConcurrentRun>
+#include <cmath>
+#include <functional>
+
+namespace {
+using Source=WfsFrameCache::Source;
+using Entry=WfsProxy::Entry;
+constexpr quint32 magic=0x57505331; // WPS1, fixed big endian
+constexpr qint64 indexLimit=16+qint64(WfsProxy::maxFrames)*32;
+constexpr qint64 reserveBytes=WfsProxy::sourceBytes+indexLimit;
+
+QString localPath(const Source &source) {
+    return QString::fromUtf8(source.path.data(),int(source.path.size()));
+}
+QString key(const Source &source) {
+    // Format revision + original path/size/mtime. This is not a media
+    // content hash; edits preserving all three metadata fields are not seen.
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    hash.addData(QByteArray("wfs-indexed-jpeg-v1\0",20));
+    hash.addData(QByteArray(source.path.data(),qsizetype(source.path.size())));
+    hash.addData(QByteArray(1,'\0'));
+    hash.addData(QByteArray::number(qint64(source.size)));
+    hash.addData(QByteArray(1,'\0'));
+    hash.addData(QByteArray::number(qint64(source.modifiedMs)));
+    return QString::fromLatin1(hash.result().toHex());
+}
+bool sameFile(const Source &source) {
+    const QFileInfo info(localPath(source));
+    return source.valid() && info.isFile() && info.size()==source.size &&
+           info.lastModified().isValid() &&
+           info.lastModified().toMSecsSinceEpoch()==source.modifiedMs;
+}
+QString executable(const QString &name) {
+#ifdef Q_OS_WIN
+    const QString configured=QStringLiteral("C:/ffmpeg/bin/")+name+QStringLiteral(".exe");
+    if(QFileInfo(configured).isFile())return configured;
+#endif
+    return QStandardPaths::findExecutable(name);
+}
+
+using Consume=std::function<bool(const QByteArray &,const QByteArray &)>;
+bool run(const QString &program,const QStringList &args,int timeoutMs,
+         const std::shared_ptr<std::atomic_bool> &cancel,const Consume &consume,
+         const QString &boundedFile=QString())
+{
+    if(program.isEmpty() || cancel->load())return false;
+    QProcess p;
+    p.setProcessChannelMode(QProcess::SeparateChannels);
+    p.start(program,args,QIODevice::ReadOnly);
+    QElapsedTimer timer;timer.start();
+    const auto drain=[&]{
+        const auto out=p.readAllStandardOutput(),err=p.readAllStandardError();
+        return consume(out,err) &&
+            (boundedFile.isEmpty() || QFileInfo(boundedFile).size()<=WfsProxy::sourceBytes);
+    };
+    bool ok=p.waitForStarted(3000);
+    while(ok && p.state()!=QProcess::NotRunning){
+        if(cancel->load() || timer.elapsed()>timeoutMs){ok=false;break;}
+        p.waitForReadyRead(40);
+        ok=drain();
+    }
+    if(!ok && p.state()!=QProcess::NotRunning){
+        p.kill();p.waitForFinished(1000);
+    }
+    return ok && !cancel->load() && drain() &&
+           p.exitStatus()==QProcess::NormalExit && p.exitCode()==0;
+}
+class Lines {
+public:
+    using Handler=std::function<bool(std::string_view)>;
+    explicit Lines(Handler handler):handler_(std::move(handler)){}
+    bool feed(const QByteArray &bytes){
+        pending_.append(bytes);
+        qsizetype start=0;
+        for(;;){
+            const auto end=pending_.indexOf('\n',start);
+            if(end<0)break;
+            if(end-start>1048576 ||
+               !handler_(std::string_view(pending_.constData()+start,std::size_t(end-start))))return false;
+            start=end+1;
+        }
+        if(start)pending_.remove(0,start);
+        return pending_.size()<=1048576;
+    }
+    bool finish(){
+        return pending_.isEmpty() ||
+            handler_(std::string_view(pending_.constData(),std::size_t(pending_.size())));
+    }
+private:
+    QByteArray pending_;
+    Handler handler_;
+};
+
+// Initial proxy scope: one progressive square-pixel SDR video stream,
+// known zero-based format/stream start and known stream duration. Reject
+// layouts for which the original QMediaPlayer's timeline/orientation cannot
+// safely be inferred. Unknown metadata takes the original decoder path.
+qint64 inspect(const QByteArray &json)
+{
+    QJsonParseError err;
+    const auto doc=QJsonDocument::fromJson(json,&err);
+    if(err.error!=QJsonParseError::NoError || !doc.isObject())return -1;
+    const auto root=doc.object();
+    bool formatOk=false;
+    const auto formatStart=root.value("format").toObject().value("start_time").toString().toDouble(&formatOk);
+    if(!formatOk || !std::isfinite(formatStart) || formatStart!=0.0)return -1;
+    QJsonObject video;
+    int videos=0;
+    for(const auto &value:root.value("streams").toArray()){
+        const auto stream=value.toObject();
+        if(stream.value("codec_type").toString()=="video"){video=stream;++videos;}
+    }
+    if(videos!=1 || video.value("disposition").toObject().value("attached_pic").toInt()!=0 ||
+       video.value("sample_aspect_ratio").toString()!="1:1" ||
+       video.value("width").toInt()<2 || video.value("height").toInt()<2)return -1;
+    const auto pix=video.value("pix_fmt").toString();
+    if(pix!="yuv420p" && pix!="yuvj420p" && pix!="nv12" &&
+       pix!="yuv422p" && pix!="yuvj422p" && pix!="yuv444p" && pix!="yuvj444p")return -1;
+    const auto order=video.value("field_order").toString();
+    if(!order.isEmpty() && order!="unknown" && order!="progressive")return -1;
+    const auto transfer=video.value("color_transfer").toString();
+    const auto space=video.value("color_space").toString();
+    const auto primaries=video.value("color_primaries").toString();
+    if(transfer=="smpte2084" || transfer=="arib-std-b67" ||
+       primaries=="bt2020" || (!space.isEmpty() && space!="unknown" &&
+       space!="unspecified" && space!="bt709" && space!="smpte170m" && space!="bt470bg"))return -1;
+    if(video.value("tags").toObject().contains("rotate"))return -1;
+    for(const auto &value:video.value("side_data_list").toArray()){
+        const auto side=value.toObject();
+        if(side.contains("rotation") || side.value("side_data_type").toString().contains("Display Matrix",Qt::CaseInsensitive))return -1;
+    }
+    bool startOk=false,durationOk=false;
+    const auto start=video.value("start_time").toString().toDouble(&startOk);
+    const auto duration=video.value("duration").toString().toDouble(&durationOk);
+    if(!startOk || start!=0.0 || !durationOk || !std::isfinite(duration) ||
+       duration<=0.0 || duration>double(WfsProxy::maxDurationUs)/1000000.0)return -1;
+    return qint64(std::llround(duration*1000000.0));
+}
+std::shared_ptr<const std::vector<Entry>> loadIndex(const QString &dir,qint64 &bytes)
+{
+    const QString pack=QDir(dir).filePath("frames.mjpg"),path=QDir(dir).filePath("index.bin");
+    const QFileInfo info(pack);
+    if(!info.isFile() || info.isSymLink())return {};
+    QFile f(path);
+    if(QFileInfo(path).isSymLink() || !f.open(QIODevice::ReadOnly) || f.size()<16 || f.size()>indexLimit)return {};
+    QDataStream in(&f);in.setVersion(QDataStream::Qt_6_0);
+    quint32 tag=0,count=0;qint64 size=0;in>>tag>>count>>size;
+    if(tag!=magic || !count || count>WfsProxy::maxFrames || size!=info.size() ||
+       f.size()!=16+qint64(count)*32)return {};
+    auto entries=std::make_shared<std::vector<Entry>>();entries->reserve(count);
+    for(quint32 i=0;i<count;++i){
+        qint64 start,end,offset,length;in>>start>>end>>offset>>length;
+        if(in.status()!=QDataStream::Ok)return {};
+        entries->push_back({start,end,offset,length});
+    }
+    if(!WfsProxy::validIndex(*entries,size))return {};
+    bytes=size;return entries;
+}
+bool saveIndex(const QString &path,const std::vector<Entry> &entries,qint64 bytes)
+{
+    QSaveFile f(path);
+    if(!f.open(QIODevice::WriteOnly))return false;
+    QDataStream out(&f);out.setVersion(QDataStream::Qt_6_0);
+    out<<magic<<quint32(entries.size())<<bytes;
+    for(const auto &e:entries)out<<qint64(e.start)<<qint64(e.end)<<qint64(e.offset)<<qint64(e.bytes);
+    return out.status()==QDataStream::Ok && f.commit();
+}
+bool jpegMarkers(const QByteArray &data){
+    return data.size()>=4 && uchar(data[0])==0xff && uchar(data[1])==0xd8 &&
+        uchar(data[data.size()-2])==0xff && uchar(data.back())==0xd9;
+}
+bool validatePack(const QString &path,const std::vector<Entry> &index,
+                  const std::shared_ptr<std::atomic_bool> &cancel)
+{
+    QFile file(path);if(!file.open(QIODevice::ReadOnly))return false;
+    for(const auto &e:index){
+        if(cancel->load() || !file.seek(e.offset))return false;
+        const auto first=file.read(2);
+        if(!file.seek(e.offset+e.bytes-2))return false;
+        const auto last=file.read(2);
+        if(!jpegMarkers(first+last))return false;
+    }
+    return true;
+}
+// Only app-owned, versioned cache directories are eligible for eviction.
+// Lock held across build, so abandoned staging directories cannot be live
+// jobs from another WaveformStudio instance using this cache.
+bool reserveDisk(const QDir &root)
+{
+    const QRegularExpression proxyName("^wfs-p1-[0-9a-f]{64}$");
+    const QRegularExpression stagingName("^build-[A-Za-z0-9]{6}$");
+    struct DiskEntry{QString path;qint64 bytes;QDateTime modified;};
+    std::vector<DiskEntry> files;
+    qint64 total=0;
+    for(const auto &dir:root.entryInfoList(QDir::Dirs|QDir::NoDotAndDotDot|QDir::NoSymLinks)){
+        if(stagingName.match(dir.fileName()).hasMatch()){
+            if(!QDir(dir.absoluteFilePath()).removeRecursively())return false;
+            continue;
+        }
+        if(!proxyName.match(dir.fileName()).hasMatch())continue;
+        const QDir sub(dir.absoluteFilePath());
+        const QFileInfo pack(sub.filePath("frames.mjpg")),idx(sub.filePath("index.bin"));
+        if(pack.isSymLink() || idx.isSymLink())continue;
+        const auto size=pack.size()+idx.size();
+        if(size<0 || size>WfsProxy::diskBytes || total>std::numeric_limits<qint64>::max()-size)return false;
+        total+=size;files.push_back({dir.absoluteFilePath(),size,idx.lastModified()});
+    }
+    std::sort(files.begin(),files.end(),[](const DiskEntry &a,const DiskEntry &b){return a.modified<b.modified;});
+    for(const auto &entry:files){
+        if(total<=WfsProxy::diskBytes-reserveBytes)break;
+        if(!QDir(entry.path).removeRecursively())return false;
+        total-=entry.bytes;
+    }
+    const QStorageInfo storage(root.absolutePath());
+    return total<=WfsProxy::diskBytes-reserveBytes && storage.isValid() && storage.isReady() &&
+        storage.bytesAvailable()>=reserveBytes+64LL*1024*1024;
+}
+} // namespace
+
+TimelineProxyStore::Result TimelineProxyStore::prepare(Source source,
+        const std::shared_ptr<std::atomic_bool> &cancel)
+{
+    Result result;result.source=source;
+    QElapsedTimer timer;timer.start();
+    const auto fail=[&](const QString &reason){result.reason=reason;result.elapsedMs=timer.elapsed();return result;};
+    if(!sameFile(source) || cancel->load())return fail("source-changed");
+    const auto cache=QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    if(cache.isEmpty())return fail("cache-location");
+    const QString rootPath=QDir(cache).filePath("wfs-indexed-proxy-v1");
+    if(!QDir().mkpath(rootPath))return fail("cache-directory");
+    const QDir root(rootPath);
+    QLockFile lock(root.filePath("build.lock"));lock.setStaleLockTime(0);
+    if(!lock.tryLock(0))return fail("cache-busy");
+    const QString final=root.filePath("wfs-p1-"+key(source));
+    if(QFileInfo(final).isSymLink())return fail("cache-link");
+    if(auto index=loadIndex(final,result.bytes);index && sameFile(source) && !cancel->load()){
+        result.index=std::move(index);result.pack=QDir(final).filePath("frames.mjpg");
+        QFile touch(QDir(final).filePath("index.bin"));
+        if(touch.open(QIODevice::ReadWrite))touch.setFileTime(QDateTime::currentDateTime(),QFileDevice::FileModificationTime);
+        result.reused=true;result.elapsedMs=timer.elapsed();return result;
+    }
+    const auto ffmpeg=executable("ffmpeg"),ffprobe=executable("ffprobe");
+    if(ffmpeg.isEmpty() || ffprobe.isEmpty())return fail("ffmpeg-unavailable");
+    QByteArray metadata;
+    const QString path=localPath(source);
+    if(!run(ffprobe,{"-v","error","-show_streams","-show_format","-of","json",path},30000,cancel,
+        [&](const QByteArray &out,const QByteArray &){if(out.size()>262144-metadata.size())return false;metadata+=out;return true;}))
+        return fail("probe-failed");
+    const qint64 duration=inspect(metadata);
+    if(duration<=0)return fail("unsupported-timing-or-format");
+    if(cancel->load())return fail("cancelled");
+    if(QFileInfo(final).exists() && !QDir(final).removeRecursively())return fail("invalid-cache");
+    if(!reserveDisk(root))return fail("disk-budget");
+    QTemporaryDir staging(root.filePath("build-XXXXXX"));
+    if(!staging.isValid())return fail("staging");
+    const QString pack=QDir(staging.path()).filePath("frames.mjpg");
+    std::vector<WfsProxy::Stamp> stamps;
+    Lines showinfo([&](std::string_view line){
+        if(line.find("Parsed_showinfo_")==std::string_view::npos || line.find(" n:")==std::string_view::npos)return true;
+        WfsProxy::Stamp stamp;
+        if(stamps.size()>=WfsProxy::maxFrames || !WfsProxy::stamp(line,stamps.size(),stamp))return false;
+        stamps.push_back(stamp);return true;
+    });
+    const QString filter=QStringLiteral("scale=w='min(640,iw)':h='min(360,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2:out_color_matrix=bt601:out_range=full,setsar=1,settb=1/1000000,showinfo");
+    if(!run(ffmpeg,{"-hide_banner","-nostdin","-nostats","-y","-loglevel","info","-xerror",
+         "-threads","1","-filter_threads","1","-copyts","-noautorotate","-i",path,
+         "-map","0:v:0","-an","-sn","-dn","-vf",filter,"-fps_mode","passthrough",
+         "-c:v","mjpeg","-threads","1","-q:v","5","-pix_fmt","yuvj420p",
+         "-fs",QString::number(qint64(WfsProxy::sourceBytes+1)),"-f","mjpeg",pack},
+         600000,cancel,[&](const QByteArray &,const QByteArray &err){return showinfo.feed(err);},pack) ||
+       !showinfo.finish())return fail("encode-failed-or-unsupported-pts");
+    const qint64 bytes=QFileInfo(pack).size();
+    if(bytes<4 || bytes>WfsProxy::sourceBytes)return fail("source-budget");
+    std::vector<WfsProxy::Packet> packets;
+    Lines packetLines([&](std::string_view line){
+        if(line.empty())return true;
+        WfsProxy::Packet packet;
+        if(packets.size()>=WfsProxy::maxFrames || !WfsProxy::packet(line,packet))return false;
+        packets.push_back(packet);return true;
+    });
+    if(!run(ffprobe,{"-v","error","-f","mjpeg","-show_packets","-show_entries","packet=pos,size",
+                   "-of","csv=p=0",pack},120000,cancel,
+        [&](const QByteArray &out,const QByteArray &){return packetLines.feed(out);}) || !packetLines.finish())
+        return fail("packet-index-failed");
+    std::vector<Entry> entries;
+    if(!WfsProxy::buildIndex(stamps,packets,bytes,duration,entries) ||
+       !validatePack(pack,entries,cancel))return fail("invalid-frame-index");
+    if(!sameFile(source) || cancel->load())return fail("source-changed-or-cancelled");
+    if(!saveIndex(QDir(staging.path()).filePath("index.bin"),entries,bytes) ||
+       !QDir().rename(staging.path(),final))return fail("publish-failed");
+    staging.setAutoRemove(false);
+    // Publish only a complete directory. Re-open exactly what future runs
+    // will read, not a partial temporary file.
+    result.index=loadIndex(final,result.bytes);
+    if(!result.index)return fail("published-index-invalid");
+    result.pack=QDir(final).filePath("frames.mjpg");
+    result.elapsedMs=timer.elapsed();return result;
+}
+
+TimelineProxyStore::~TimelineProxyStore(){
+    cancelWork();
+    if(jobActive_)work_.waitForFinished();
+}
+void TimelineProxyStore::cancelWork(){
+    if(jobActive_ && cancel_ && !cancel_->exchange(true))attempted_.erase(key(working_));
+}
+void TimelineProxyStore::reset(){
+    cancelWork();desired_.clear();ready_.clear();attempted_.clear();
+}
+void TimelineProxyStore::setSources(const std::vector<Source> &sources){
+    desired_.clear();
+    for(const auto &s:sources){
+        if(!s.valid() || std::find(desired_.begin(),desired_.end(),s)!=desired_.end())continue;
+        desired_.push_back(s);
+        if(desired_.size()>=WfsProxy::maxResidentSources)break;
+    }
+    const auto wanted=[&](const Source &s){return std::find(desired_.begin(),desired_.end(),s)!=desired_.end();};
+    ready_.erase(std::remove_if(ready_.begin(),ready_.end(),[&](const Result &r){return !wanted(r.source);}),ready_.end());
+    if(jobActive_ && !wanted(working_))cancelWork();
+    std::set<QString> keys;
+    for(const auto &s:desired_)keys.insert(key(s));
+    for(auto it=attempted_.begin();it!=attempted_.end();)
+        if(!keys.count(*it))it=attempted_.erase(it);else ++it;
+}
+void TimelineProxyStore::prioritize(const Source &source){
+    if(!source.valid() || (!desired_.empty() && desired_.front()==source))return;
+    auto next=desired_;
+    next.erase(std::remove_if(next.begin(),next.end(),[&](const Source &s){return s.path==source.path;}),next.end());
+    next.insert(next.begin(),source);
+    setSources(next);
+}
+QString TimelineProxyStore::poll(bool allowStart){
+    if(jobActive_){
+        if(!work_.isFinished())return {};
+        jobActive_=false;
+        Result result;
+        try{result=work_.result();}
+        catch(...){result.source=working_;result.reason="worker-exception";}
+        const bool cancelled=cancel_ && cancel_->load();
+        cancel_.reset();
+        if(!cancelled && std::find(desired_.begin(),desired_.end(),result.source)!=desired_.end()){
+            if(result.index){
+                qInfo().noquote()<<"WFS-PROXY ready"<<"sourceId="<<key(result.source).left(8)
+                    <<"reused="<<result.reused
+                    <<"frames="<<qulonglong(result.index->size())<<"bytes="<<result.bytes
+                    <<"buildMs="<<result.elapsedMs;
+                ready_.push_back(std::move(result));
+                return QStringLiteral("Preview proxy ready");
+            }
+            qInfo().noquote()<<"WFS-PROXY unavailable"<<"sourceId="<<key(result.source).left(8)
+                <<"reason="<<result.reason<<"ageMs="<<result.elapsedMs;
+            return QStringLiteral("Preview proxy unavailable; using original media");
+        }
+    }
+    if(!allowStart)return {};
+    for(const auto &source:desired_){
+        if(attempted_.count(key(source)))continue;
+        attempted_.insert(key(source));working_=source;
+        cancel_=std::make_shared<std::atomic_bool>(false);
+        const auto cancel=cancel_;
+        work_=QtConcurrent::run([source,cancel]{return prepare(source,cancel);});
+        jobActive_=true;
+        qInfo().noquote()<<"WFS-PROXY prepare"<<"sourceId="<<key(source).left(8);
+        return QStringLiteral("Preparing Preview proxy (background)");
+    }
+    return {};
+}
+bool TimelineProxyStore::find(const Source &source,qint64 targetMs,Hit &hit){
+    hit={};
+    if(!source.valid())return false;
+    for(auto it=ready_.begin();it!=ready_.end();++it){
+        if(!(it->source==source))continue;
+        const auto *entry=WfsProxy::at(*it->index,targetMs);
+        if(!entry)return false;
+        QFile f(it->pack);
+        if(f.open(QIODevice::ReadOnly) && f.size()==it->bytes && f.seek(entry->offset)){
+            auto data=f.read(entry->bytes);
+            if(data.size()==entry->bytes && jpegMarkers(data)){
+                QBuffer buffer(&data);buffer.open(QIODevice::ReadOnly);
+                QImageReader reader(&buffer,"jpeg");
+                const auto size=reader.size();
+                if(size.isValid() && size.width()>0 && size.height()>0 &&
+                   size.width()<=WfsProxy::width && size.height()<=WfsProxy::height){
+                    auto image=reader.read();
+                    if(!image.isNull() && image.size()==size){
+                        hit={std::move(image),qint64(entry->start),qint64(entry->end)};return true;
+                    }
+                }
+            }
+        }
+        // Missing, evicted or corrupted cache is a miss, never an image
+        // substitute. Do not repeatedly reopen the broken pack per mouse move.
+        qInfo().noquote()<<"WFS-PROXY read-failed";
+        ready_.erase(it);return false;
+    }
+    return false;
+}
