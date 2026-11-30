@@ -4,6 +4,10 @@ Date: 2026-11-30 (Asia/Ho_Chi_Minh)
 Base: c5c9782673a4b493661a06cb371db6b5c755dc80
 Latest accepted runtime / rollback: 69c4a3f09f1718b5e5daa5bb9c1f4c5081613e45
 Status: candidate, Windows user validation pending.
+Published runtime: 0ff628ea3a7c865ef4063f949b25094d57429615
+Delivery-only archive: https://github.com/Huytrhg/WaveformStudio/archive/118a08d6c2cfcf7f50f71ae41a86b76634bf42fe.zip
+GitHub archive generated on request; exact tree/blob identities verified,
+not a locally downloaded binary ZIP.
 
 ## User report and source audit
 

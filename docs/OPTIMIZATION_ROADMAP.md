@@ -10,7 +10,7 @@ Development branch: feature/b4.3.3-gaussian-glow-filled
 | Phase | Agreed name | Agreed scope | Current status |
 |---|---|---|---|
 | OPT-1 | Core Performance & Profiling | Optimize FFT, clip lookup and Export; add performance statistics. | Accepted as the working baseline for the reported tests; hotfix published. |
-| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency shared Bars/Particles shapes and Qt emit hotfix accepted by user 2026-11-30 at a1acc6e; both renderers visible and all six visual checklist items OK. Edge Glow & Bokeh Visual Consistency accepted by user 2026-11-30 at bd6a760 (all six checklist items); Filled & Lines Glow Optimization accepted by user 2026-11-30 at 69c4a3f (all seven checklist items); remaining other-mode details/keyframe/A/V/end-to-end checks open. NV12 conversion unchanged. |
+| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency shared Bars/Particles shapes and Qt emit hotfix accepted by user 2026-11-30 at a1acc6e; both renderers visible and all six visual checklist items OK. Edge Glow & Bokeh Visual Consistency accepted by user 2026-11-30 at bd6a760 (all six checklist items); Filled & Lines Glow Optimization accepted by user 2026-11-30 at 69c4a3f (all seven checklist items); Timeline overlap handoff and thin clip borders candidate 0ff628e pending Windows validation; remaining other-mode details/keyframe/A/V/end-to-end checks open. NV12 conversion unchanged. |
 | OPT-3 | GPU Export Acceleration | Accelerate compositing, reduce CPU/GPU transfers, leverage Intel Quick Sync. | Planned, after OPT-2. |
 | OPT-4 | Long Project Optimization | Manage cache, RAM, Timeline and Audio for long projects. | Planned. |
 | OPT-5 | Stability & Release | Stress testing, error handling, project recovery and release preparation. | Planned. |
@@ -184,3 +184,25 @@ remains open: audit residual visual details only as warranted and review
 keyframes/animation/A/V and final CPU medium/veryfast/QSV, bounded transport,
 Cancel, output validation and safe saving. Reuse prior evidence, target
 missing evidence and await authorization of further work.
+
+## Timeline overlap handoff and thin clip borders candidate (2026-11-30)
+
+User reported persistent Loading Timeline clip when Play crosses the end of
+a foreground clip and reveals an overlapping lower clip, and requested thin
+vertical clip borders. Candidate runtime: 0ff628ea3a7c865ef4063f949b25094d57429615.
+See OPT2_TIMELINE_OVERLAP_HANDOFF.md. The VideoPlan already selects the correct
+lower source offset. Keep the strict paused image gate; running Waiting
+phase now has brief exact-seek grace, bounded fresh current-frame catch-up
+(up to 250ms of source time) and up to two original-target retries within the
+existing total load deadline. This is not gapless/frame-perfect switching.
+Remove 4px end strips, preserve 1px outline and trim hit areas. Exact tested
+gate/test blobs pass 40,158 checks optimized and ASan/UBSan; Qt/Windows
+integration and actual overlapping playback are not assistant-validated.
+No changes to accepted Spectrum/Glow, NV12, native presentation, VideoPlan,
+export or project schema. User Windows validation pending; latest accepted
+runtime remains 69c4a3f. Delivery-only snapshot 118a08d6c2cfcf7f50f71ae41a86b76634bf42fe
+contains exactly four verified runtime files: timelineplayback.cpp/.h,
+timelinepreviewseek.h and timelinewidget.cpp. Do not merge delivery tree.
+Prioritize these two reported issues before remaining OPT-2 work; full OPT-2
+is still open. If Loading persists, request existing WFS-SEEK trace around
+clip transition, not screen recording or repeated unrelated benchmarks.
