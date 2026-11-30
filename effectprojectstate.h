@@ -16,6 +16,7 @@ struct IntSpec { const char *key; int minimum, maximum, initial; };
 inline constexpr IntSpec integerSpecs[] = {
     {"ColumnCount", 8, 128, 64},
     {"HeightPercent", 10, 200, 100},
+    {"SpectrumSensitivity", 0, 100, 50},
     {"ThicknessPercent", 10, 100, 75},
     {"SpectrumParticleSize", 1, 100, 35},
     {"GlowPercent", 0, 100, 0},
@@ -112,6 +113,20 @@ inline QJsonObject defaultProperties()
     o.insert("EdgeGlowGradient",defaultEdgeGradient());
     return o;
 }
+// Optional extension to old project snapshots. Missing only this new
+// field means the original response; malformed explicit values are rejected.
+inline QJsonObject withSpectrumSensitivityDefault(QJsonObject state)
+{
+    if(!state.contains("SpectrumSensitivity"))state.insert("SpectrumSensitivity",50);
+    return state;
+}
+// Neutral response remains readable by the previous strict property schema.
+// Non-neutral values (or new animation curves) require the updated app.
+inline QJsonObject propertiesForStorage(QJsonObject state)
+{
+    if(state.value("SpectrumSensitivity")==QJsonValue(50))state.remove("SpectrumSensitivity");
+    return state;
+}
 inline bool validColor(const QJsonValue &v)
 {
     if (!v.isString()) return false;
@@ -140,8 +155,9 @@ inline bool validGradient(const QJsonValue &v)
     }
     return true;
 }
-inline bool validate(const QJsonObject &o, QString *error=nullptr)
+inline bool validate(const QJsonObject &input, QString *error=nullptr)
 {
+    const auto o=withSpectrumSensitivityDefault(input);
     if (error) error->clear();
     const auto fail=[error](const QString &reason){if(error)*error=reason;return false;};
     if (o.size()!=qsizetype(sizeof(integerSpecs)/sizeof(integerSpecs[0])+5))
@@ -228,7 +244,8 @@ public:
     }
     void restore(const QJsonObject &state) const
     {
-        for (const auto &e : entries) e.set(state.value(e.key));
+        const auto normalized=withSpectrumSensitivityDefault(state);
+        for (const auto &e : entries) e.set(normalized.value(e.key));
     }
 private:
     struct Entry { QString key; std::function<QJsonValue()> get; std::function<void(const QJsonValue&)> set; };

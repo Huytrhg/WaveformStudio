@@ -71,6 +71,7 @@ bool TimelineWidget::restoreProjectTimeline(const WfsProject::Timeline &saved, Q
             if(!c.effectType.empty()){
                 clip.effectProperties=QJsonDocument::fromJson(QByteArray::fromStdString(c.effectJson)).object();
                 if(!WfsEffects::validate(clip.effectProperties,error))return false;
+                clip.effectProperties=WfsEffects::withSpectrumSensitivityDefault(clip.effectProperties);
             }
             track.clips.append(clip); next = qMax(next, clip.id + quint64(1));
         }

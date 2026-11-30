@@ -14,7 +14,13 @@ constexpr Time HoldMs=264;
 constexpr double PeakDecayPerSecond=0.24;
 inline Time sampleIndex(Time ms){return ms<0?0:((ms+1)*Rate-1)/1000;}
 inline Time sampleTime(Time index){return index*1000/Rate;}
-struct Response {int mode=0,release=80;};
+// Scale elapsed response time, not raw FFT amplitude or render height.
+// 50 preserves the accepted response exactly; 0 is half-speed, 100 double.
+inline double responseSpeed(int sensitivity){
+    const int value=std::clamp(sensitivity,0,100);
+    return value<=50?0.5+double(value)/100.0:1.0+double(value-50)/50.0;
+}
+struct Response {int mode=0,release=80,sensitivity=50;};
 struct State {
     Bands bands{},peaks{};
     std::array<Time,64> holdUntil{};
@@ -22,7 +28,7 @@ struct State {
     void advance(const Bands &raw,Time at,Response settings){
         if(time<0){bands=peaks=raw;holdUntil.fill(at+HoldMs);time=at;return;}
         if(at<=time)return;
-        const double steps=double(at-time)*Rate/1000.0;
+        const double steps=double(at-time)*Rate/1000.0*responseSpeed(settings.sensitivity);
         const double attack=settings.mode==4?0.34:0.52;
         const double release=settings.mode==4?0.22:(settings.mode==1?
             0.08+0.92*std::clamp(settings.release,0,100)/100.0:0.32);

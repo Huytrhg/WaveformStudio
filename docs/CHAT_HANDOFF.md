@@ -15,8 +15,12 @@ The user has explicitly accepted OPT-2.1a on 2026-11-30: smoother
 Preview and no remaining Loading symptom. Accepted runtime dc0d8b0.
 See OPT2_1A_ACCEPTANCE_2026-11-30.md. Current candidate: OPT-2.1b shared
 Timeline Spectrum timing/state, based on 0f7596a4e9c3016b1a1ac919b067cf1b3a465a8c.
-See OPT2_1B_SHARED_SPECTRUM_STATE.md. Candidate awaiting Windows validation;
-accepted OPT-2.1a runtime remains dc0d8b0.
+See OPT2_1B_SHARED_SPECTRUM_STATE.md. User now confirms the basic Bars
+Preview/Export comparison appears consistent on a506d35. Full OPT-2.1b
+acceptance still pending remaining cases. Current follow-up adds user-requested
+Timeline Spectrum Sensitivity; see OPT2_1B_SPECTRUM_SENSITIVITY.md.
+Accepted OPT-2.1a runtime remains dc0d8b0; preserve a506d35 as the
+positive basic Bars checkpoint.
 
 ## User agreement and delivery workflow
 
@@ -57,7 +61,8 @@ accepted OPT-2.1a runtime remains dc0d8b0.
    correct frame presentation and associated Preview smoothness: ACCEPTED
    by user on 2026-11-30 at dc0d8b0. Keep this runtime as the stable
    rollback boundary. OPT-2.1b Spectrum sampling/smoothing consistency
-   has begun: common 30Hz state candidate awaiting Windows validation. Remaining effects, color, animation and audio
+   in progress: basic Bars comparison confirmed on a506d35; new
+   Sensitivity candidate awaiting Windows validation. Remaining effects, color, animation and audio
    consistency still pending.
 3. OPT-3 GPU Export Acceleration: planned.
 4. OPT-4 Long Project Optimization: planned.
@@ -207,35 +212,43 @@ test paused responsiveness and resumed native mode.
 
 ## Next chat: what to do
 
-1. Fetch current HEAD and read this file, OPTIMIZATION_ROADMAP.md,
-   OPT2_1A_ACCEPTANCE_2026-11-30.md and OPT2_1B_SHARED_SPECTRUM_STATE.md.
-   OPT-2.1a is accepted; OPT-2.1b first candidate delivered, not accepted.
-2. Candidate shares a fixed 30Hz project-time FFT sample grid, per-clip
-   attack/release and timed Peak Hold between Timeline Preview and Export.
-   Source Preview and legacy source export are unchanged. Timeline
-   Spectrum bypasses its old 16ms motion smoother; raw overlay envelopes
-   retain the old 50ms Preview sampling gate and per-output-frame export
-   path. No GPU rendering or NV12 rewrite. Cold seek/large jump warms up
-   at most 151 samples per clip (~5s); it is not exact full-history
-   reconstruction and may add synchronous GUI work. Raw cache capped
-   at 256 timestamps. Repeated position does not advance state.
-3. Exact published pure C++ core/test blobs executed on Linux: 25,441
-   checks pass, also ASan/UBSan. Qt FrameComposer parity test added but
-   not run; no Windows/Qt SDK here. User should install the runtime-only
-   overlay, Rebuild Release, compare original OPT-2 project at matching
-   times (e.g. 8s, 15s) with a fresh 30fps QSV export. Test Pause/seek,
-   continuous playback, CPU/Hybrid, Peak Hold and overlapping Spectrum
-   clips after the simple Bars case. Ask for concise observations,
-   optionally paired still screenshots, not screen recording. If seek
-   is slower, record it; do not undo the Loading fix. No repeated
-   three-encoder performance benchmark.
-4. Preserve dc0d8b0 as accepted rollback boundary. Do not alter NV12,
-   QVideoFrame conversion/downscale, native presentation, timestamp
-   Gate, HUD, audio mix/FFT algorithm, or OPT-1 TCP export transport.
-   If candidate regresses, roll back only its runtime files (and remove
-   the two new headers). No forced CPU fallback or arbitrary amplitude
-   correction. Exact raster/overlay consistency remains subsequent work.
-5. Update handoff and roadmap after user feedback; do not mark OPT-2.1b
-   accepted solely from standalone tests. If old attachments are needed
-   and unavailable, request only those files. Keep notes/tests on GitHub
-   and deliver exact changed/new runtime files only.
+1. Fetch current HEAD; read this file, OPTIMIZATION_ROADMAP.md,
+   OPT2_1A_ACCEPTANCE_2026-11-30.md, OPT2_1B_SHARED_SPECTRUM_STATE.md
+   and OPT2_1B_SPECTRUM_SENSITIVITY.md. OPT-2.1a accepted. User says
+   Preview/Export are now consistent on a506d35 in the basic Bars
+   test context. Do not claim full OPT-2.1b acceptance: Peak Hold,
+   other modes and overlapping layers are not yet user-confirmed.
+2. User requested Spectrum Sensitivity, explicitly response speed rather
+   than height/amplitude. Current candidate adds 0..100 per-clip
+   property in Spectrum Properties, neutral 50. Multiply elapsed
+   response steps by 0.5..2.0, not FFT values, geometry or audio volume.
+   Both Timeline paths already use shared layerAt/State::advance.
+   No additional sample rate, FFT count, new timer or renderer change.
+   Source Preview/legacy source export unchanged. Existing animation
+   property system includes the new key; not yet Windows-tested.
+3. Old project snapshots missing only the new key validate and normalize
+   to 50. Save omits neutral 50 for previous strict property readers;
+   non-neutral saved values or new sensitivity animation require the
+   updated app. Use Save As/test copy before changing project.
+   No other validation weakened, no project version change.
+4. Executed exact pure header 1823cce0e438555b73addafadfcf3447eab66337
+   with original state test (25,441 checks) and new sensitivity test
+   1aa68b6dba0bcde007158eceacbe858055f0945c (47,855 checks), Release
+   and ASan/UBSan PASS. Includes exact neutral state equivalence,
+   monotonic response, common steady target, per-clip state, FPS parity
+   and unchanged sampling count. Qt persistence and FrameComposer
+   parity tests added/extended but not run; Windows build unavailable.
+5. Install seven-file overlay, Rebuild Release. Open old OPT-2 project
+   (slider 50), then test 0/50/100 with unchanged Bar Height. Save As
+   a copy with non-neutral value and reopen. Compare one fresh 30fps
+   QSV export with same setting, pause/seek, Peak Hold, and distinct
+   sensitivity on two overlapping Spectrum clips; check Lines/Particles
+   briefly. No screen recording or three-encoder benchmark. If these
+   behave satisfactorily, record explicit OPT-2.1b acceptance before
+   remaining OPT-2 work. A 5s bounded seek warm-up remains approximate,
+   especially slow Lines at low sensitivity. Do not claim pixel parity.
+6. Preserve accepted dc0d8b0 and positive a506d35 checkpoint; if new
+   feature regresses, restore only seven changed runtime files from
+   a506d35 and use original/neutral project copy. Do not reopen NV12,
+   Loading, frame Gate, native presentation, HUD or OPT-1 TCP transport
+   unless new evidence warrants. Update handoff after feedback.

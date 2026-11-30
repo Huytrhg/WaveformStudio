@@ -3295,6 +3295,9 @@ MainWindow::MainWindow(QWidget *parent)
 
     addWaveSlider("ColumnCount", "Number of Bars", 8, 128, 64, "");
     addWaveSlider("HeightPercent", "Bar Height", 10, 200, 100, "%");
+    auto *sensitivitySlider=addWaveSlider("SpectrumSensitivity", "Spectrum Sensitivity", 0, 100, 50, "%");
+    sensitivitySlider->setToolTip(tr("Timeline Spectrum response speed: 0% = smoother, 50% = original, 100% = faster. "
+        "Does not amplify FFT values or change Bar Height. Applies to Preview and Export."));
     addWaveSlider("ThicknessPercent", "Bar Thickness", 10, 100, 75, "%");
     addWaveSlider("SpectrumParticleSize", "Dancing Particle Size", 1, 100, 35, "%");
     addWaveSlider("GlowPercent", "Glow", 0, 100, 0, "%");
@@ -3830,7 +3833,7 @@ MainWindow::MainWindow(QWidget *parent)
     captureEffectProperties = [this] { return sourceEffectState; };
     effectsList->payload=[this](const QString &name){return WfsEffects::makeClip(name,captureEffectProperties());};
     restoreEffectProperties = [this,effectDefaults](const QJsonObject &state) {
-        sourceEffectState=state.isEmpty()?effectDefaults:state;
+        sourceEffectState=state.isEmpty()?effectDefaults:WfsEffects::withSpectrumSensitivityDefault(state);
         if(!timelineEffectsActive){
             applyEffectState(spectrumOverlay,sourceEffectState,QJsonObject());
             applyEffectState(spectrumDisplay,sourceEffectState,QJsonObject());

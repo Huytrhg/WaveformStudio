@@ -30,7 +30,8 @@ Layer layerAt(Bank &bank,const WfsEffectPlan::Item &item,const QJsonObject &base
     if(!ready)return layer;
     const auto &state=bank.evaluate(item.id,item.start,position,sample,[&](Time at){
         const auto props=propertiesAt(at);
-        return Response{props.value("VisualMode").toInt(),props.value("CurveReleaseSpeed").toInt()};
+        return Response{props.value("VisualMode").toInt(),props.value("CurveReleaseSpeed").toInt(),
+            props.value("SpectrumSensitivity").toInt(50)};
     });
     layer.bands=toVector(state.bands);
     if(layer.settings.peakHold)layer.peaks=toVector(state.peaks);

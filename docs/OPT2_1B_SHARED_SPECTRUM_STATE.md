@@ -4,7 +4,9 @@ Date: 2026-11-30
 Development branch: feature/b4.3.3-gaussian-glow-filled
 Base: 0f7596a4e9c3016b1a1ac919b067cf1b3a465a8c
 Accepted rollback runtime: dc0d8b00ca25cd06aaa8a6a5e5ddeed74faab35d
-Status: first implementation candidate; Windows validation pending.
+Status: user reports positive basic Bars Preview/Export consistency on
+runtime a506d35. Full OPT-2.1b acceptance pending; new Sensitivity follow-up
+in OPT2_1B_SPECTRUM_SENSITIVITY.md.
 
 ## Current source audit
 
@@ -136,3 +138,14 @@ regresses, profile history reconstruction and steady sampling before
 changing accepted video conversion or renderer. Do not mark OPT-2.1b
 accepted until user confirms the required behavior; remaining overlay
 envelopes/raster/animation consistency work is not covered by this patch.
+
+## User result and sensitivity follow-up
+
+User: "Tôi thấy cũng đồng bộ với nhau rồi đó, như vậy đủ để nghiệm thu chưa?"
+This is positive qualitative evidence in the simple Bars test context.
+No explicit confirmation of other modes, Peak Hold, overlap, numerical
+parity, export timing, or all regression checks. The user also requested
+an additional Spectrum Sensitivity property (response, not height).
+Keep a506d35 as a known positive basic checkpoint. Do not close all of
+OPT-2.1b until focused follow-up tests and user acceptance. See
+OPT2_1B_SPECTRUM_SENSITIVITY.md for implementation and test scope.

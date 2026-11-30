@@ -64,11 +64,17 @@ private slots:
         FrameComposer wipe(size,30,doc.timeline);const auto frame=wipe.compose(source,1,250,{});
         QVERIFY(frame.pixelColor(50,45).red()>200);QCOMPARE(frame.pixelColor(110,45),QColor(Qt::black));
     }
+    void spectrumTimeGridParity_data(){
+        QTest::addColumn<int>("sensitivity");
+        for(int value:{0,50,100})QTest::newRow(qPrintable(QString::number(value)))<<value;
+    }
     void spectrumTimeGridParity(){
+        QFETCH(int,sensitivity);
         auto doc=WfsProject::emptyDocument();const QSize size(160,90);
         auto clip=spectrum(1,17,3000,0);
         auto props=QJsonDocument::fromJson(QByteArray::fromStdString(clip.effectJson)).object();
-        props["PeakHoldEnabled"]=1;clip.effectJson=QJsonDocument(props).toJson(QJsonDocument::Compact).toStdString();
+        props["PeakHoldEnabled"]=1;props["SpectrumSensitivity"]=sensitivity;
+        clip.effectJson=QJsonDocument(props).toJson(QJsonDocument::Compact).toStdString();
         doc.timeline.tracks[2].clips={clip};
         QImage source(size,QImage::Format_RGBA8888);source.fill(Qt::black);
         const FrameComposer::SampleAt sample=[](qint64 t){

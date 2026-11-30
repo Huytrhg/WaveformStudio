@@ -125,7 +125,8 @@ QJsonObject clipJson(const Clip &c, const QString &path, bool audio, bool effect
     }
     if(effects && !c.effectType.empty()){
         result.insert("effectType",q(c.effectType));
-        result.insert("effectProperties",QJsonDocument::fromJson(QByteArray::fromStdString(c.effectJson)).object());
+        result.insert("effectProperties",WfsEffects::propertiesForStorage(
+            QJsonDocument::fromJson(QByteArray::fromStdString(c.effectJson)).object()));
     }
     if(!c.animation.empty())result.insert("animation",animationJson(c.animation));
     if(c.linkedId)result.insert("linkedId",QString::number(qulonglong(c.linkedId)));
@@ -185,7 +186,8 @@ QByteArray encode(const Document &doc, const QString &projectPath)
         {"preview",QJsonObject{{"source",pathJson(doc.previewPath,projectPath)},
                                {"position",double(doc.previewPosition)}}}};
     if (hasEffects)
-        root.insert("effects",QJsonDocument::fromJson(QByteArray::fromStdString(doc.effectsJson)).object());
+        root.insert("effects",WfsEffects::propertiesForStorage(
+            QJsonDocument::fromJson(QByteArray::fromStdString(doc.effectsJson)).object()));
     return QJsonDocument(root).toJson(QJsonDocument::Indented);
 }
 
@@ -218,7 +220,8 @@ bool decode(const QByteArray &json, const QString &path, Document *out, QString 
         return fail(error,"Missing project sections.");
     Reader r; r.projectPath = path;
     Document doc;
-    if (withEffects) doc.effectsJson=QJsonDocument(root.value("effects").toObject()).toJson(QJsonDocument::Compact).toStdString();
+    if (withEffects) doc.effectsJson=QJsonDocument(WfsEffects::withSpectrumSensitivityDefault(
+        root.value("effects").toObject())).toJson(QJsonDocument::Compact).toStdString();
     const auto t = root.value("timeline").toObject();
     Time x=0, y=0;
     if (!r.number(t.value("duration"),doc.timeline.duration) || !r.number(t.value("playhead"),doc.timeline.playhead) ||
@@ -271,7 +274,8 @@ bool decode(const QByteArray &json, const QString &path, Document *out, QString 
                     return fail(error,"Invalid effect clip configuration.");
                 const auto properties=co.value("effectProperties").toObject();
                 if(!WfsEffects::validate(properties,error))return false;
-                clip.effectJson=QJsonDocument(properties).toJson(QJsonDocument::Compact).toStdString();
+                clip.effectJson=QJsonDocument(WfsEffects::withSpectrumSensitivityDefault(properties))
+                    .toJson(QJsonDocument::Compact).toStdString();
             }
             if(co.contains("animation")){
                 if(!animation || !readAnimation(co.value("animation"),clip.animation) ||

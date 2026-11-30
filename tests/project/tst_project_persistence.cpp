@@ -174,6 +174,54 @@ private slots:
         QCOMPARE(contentFingerprint(loaded),contentFingerprint(doc));
         QVERIFY(decode(encode(old,path),path,&loaded,&error));QVERIFY(loaded.effectsJson.empty());
     }
+    void spectrumSensitivityCompatibility() {
+        QTemporaryDir dir;QVERIFY(dir.isValid());QString error;
+        const QString path=dir.filePath("sensitivity.wfsproject");
+        auto doc=sample(dir.path());auto state=WfsEffects::defaultProperties();
+        QCOMPARE(state.value("SpectrumSensitivity").toInt(),50);
+        auto legacy=state;legacy.remove("SpectrumSensitivity");
+        QVERIFY(WfsEffects::validate(legacy,&error));
+        for(const auto &invalid:{QJsonValue(-1),QJsonValue(101),QJsonValue(50.5),QJsonValue(true),QJsonValue("50"),QJsonValue(QJsonValue::Null)}){
+            auto bad=state;bad.insert("SpectrumSensitivity",invalid);
+            QVERIFY(!WfsEffects::validate(bad,&error));
+        }
+        auto bad=legacy;bad.remove("HeightPercent");
+        QVERIFY(!WfsEffects::validate(bad,&error));
+        bad=legacy;bad["UnknownProperty"]=50;
+        QVERIFY(!WfsEffects::validate(bad,&error));
+        doc.effectsJson=QJsonDocument(legacy).toJson(QJsonDocument::Compact).toStdString();
+        TimelineWidget timeline;QVERIFY(timeline.restoreProjectTimeline(doc.timeline,&error));
+        QVERIFY(timeline.addEffectClip("Spectrum","A",legacy,0,5000,2));
+        const auto first=timeline.selectedEffectProperties();QVERIFY(first.valid);
+        auto fast=state;fast["SpectrumSensitivity"]=100;
+        QVERIFY(timeline.addEffectClip("Spectrum","B",fast,5000,5000,2));
+        const auto second=timeline.selectedEffectProperties();QVERIFY(second.valid);
+        doc.timeline=timeline.projectTimeline();
+        auto old=root(doc,path);
+        QVERIFY(!old.value("effects").toObject().contains("SpectrumSensitivity"));
+        const auto clips=old.value("timeline").toObject().value("tracks").toArray().at(2).toObject().value("clips").toArray();
+        QVERIFY(!clips.at(0).toObject().value("effectProperties").toObject().contains("SpectrumSensitivity"));
+        QCOMPARE(clips.at(1).toObject().value("effectProperties").toObject().value("SpectrumSensitivity").toInt(),100);
+        Document loaded;QVERIFY2(decode(encode(doc,path),path,&loaded,&error),qPrintable(error));
+        QCOMPARE(QJsonDocument::fromJson(QByteArray::fromStdString(loaded.effectsJson)).object().value("SpectrumSensitivity").toInt(),50);
+        QCOMPARE(contentFingerprint(doc),contentFingerprint(loaded));
+        QVERIFY(timeline.restoreProjectTimeline(loaded.timeline,&error));
+        timeline.selectClip(2,0);
+        QCOMPARE(timeline.selectedEffectProperties().properties.value("SpectrumSensitivity").toInt(),50);
+        auto slow=state;slow["SpectrumSensitivity"]=0;
+        QVERIFY(timeline.setEffectClipProperties(first.id,slow));
+        timeline.selectClip(2,1);
+        QCOMPARE(timeline.selectedEffectProperties().properties.value("SpectrumSensitivity").toInt(),100);
+        timeline.undo();timeline.selectClip(2,0);
+        QCOMPARE(timeline.selectedEffectProperties().properties.value("SpectrumSensitivity").toInt(),50);
+        timeline.redo();timeline.selectClip(2,0);
+        QCOMPARE(timeline.selectedEffectProperties().properties.value("SpectrumSensitivity").toInt(),0);
+        doc.timeline=timeline.projectTimeline();QVERIFY(write(path,doc,&error));
+        QVERIFY(read(path,&loaded,&error));
+        QVERIFY(timeline.restoreProjectTimeline(loaded.timeline,&error));
+        timeline.selectClip(2,0);
+        QCOMPARE(timeline.selectedEffectProperties().properties.value("SpectrumSensitivity").toInt(),0);
+    }
     void invalidEffectsDoNotReplaceProject() {
         QTemporaryDir dir;QVERIFY(dir.isValid());auto doc=sample(dir.path());QString error;
         const auto state=WfsEffects::defaultProperties();

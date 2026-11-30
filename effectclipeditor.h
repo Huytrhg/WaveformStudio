@@ -75,7 +75,7 @@ inline bool editClip(QWidget *parent,const QString &type,const QString &name,QJs
     auto *scroll=new QScrollArea;scroll->setWidgetResizable(true);
     auto *body=new QWidget;auto *form=new QFormLayout(body);scroll->setWidget(body);
     layout->addWidget(scroll,1);
-    QJsonObject draft=state;
+    QJsonObject draft=withSpectrumSensitivityDefault(state);
     std::vector<std::function<bool()>> readers;
     for(const auto &spec:integerSpecs){
         const QString key=QString::fromLatin1(spec.key);
@@ -97,6 +97,8 @@ inline bool editClip(QWidget *parent,const QString &type,const QString &name,QJs
             readers.push_back([&draft,key,check]{draft.insert(key,check->isChecked()?1:0);return true;});
         }else{
             auto *spin=new QSpinBox;spin->setRange(spec.minimum,spec.maximum);
+            if(key=="SpectrumSensitivity")spin->setToolTip(QObject::tr(
+                "Timeline Spectrum response speed (50 = original). Does not amplify FFT or change height."));
             spin->setValue(draft.value(key).toInt());form->addRow(label,spin);
             readers.push_back([&draft,key,spin]{draft.insert(key,spin->value());return true;});
         }
