@@ -213,3 +213,22 @@ runtime remains bd6a760; full OPT-2 remains open. Delivery-only archive tree
 52b7d46a3646b4e423ef4d1ca2d52bf4b3ebf8cd contains exactly the three runtime/build files
 CMakeLists.txt, spectrumrenderer.h and spectrumglowblur.h, verified against
 candidate blobs. Never merge the delivery tree into development.
+
+## Filled & Lines Glow Optimization acceptance (2026-11-30)
+
+User confirms all seven final Windows checklist items passed on
+69c4a3f09f1718b5e5daa5bb9c1f4c5081613e45 and requests acceptance. See
+OPT2_FILLED_LINES_GLOW_ACCEPTANCE_2026-11-30.md. Filled Glow 0%/3% smoothness,
+Glow 10/50/100 strength, Radius/Intensity, Lines smoothness, QSV 1080p30
+visual comparison and Pause/Seek/Resume without Loading all passed by
+user report. No new numeric FPS, paint timings, utilization, export-time,
+pixel differences or A/V measurements; historical standalone tests and
+unrun Qt test status unchanged. Freeze 69c4a3f as latest accepted runtime;
+bd6a760 remains earlier Edge Glow/Bokeh checkpoint. Base 3c44134 adds
+Waveform Lines Doc.md but has identical runtime blobs; retain that document
+unchanged and review it when relevant, not as automatic implementation scope.
+Documentation only. No new ZIP or repeated checklist needed. Full OPT-2
+remains open: audit residual visual details only as warranted and review
+keyframes/animation/A/V and final CPU medium/veryfast/QSV, bounded transport,
+Cancel, output validation and safe saving. Reuse prior evidence, target
+missing evidence and await authorization of further work.

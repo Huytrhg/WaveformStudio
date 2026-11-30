@@ -6,10 +6,10 @@ Authoritative development branch: feature/b4.3.3-gaussian-glow-filled
 Read this document and docs/OPTIMIZATION_ROADMAP.md before continuing. Fetch
 the current branch HEAD and verify the source; this note is not a substitute
 for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37a3520f05f6dde4edbb.
-Latest accepted runtime: bd6a76047a235079d04295774db9224122640ec7.
-Current candidate runtime (not accepted): 69c4a3f09f1718b5e5daa5bb9c1f4c5081613e45.
-Filled/Lines Soft Glow optimization; Windows validation pending.
-See OPT2_FILLED_LINES_GLOW.md before further OPT-2 changes.
+Latest accepted runtime: 69c4a3f09f1718b5e5daa5bb9c1f4c5081613e45.
+Filled & Lines Glow Optimization ACCEPTED by user on 2026-11-30 for all seven
+final checklist items. See OPT2_FILLED_LINES_GLOW_ACCEPTANCE_2026-11-30.md
+and OPT2_FILLED_LINES_GLOW.md. Earlier accepted runtime: bd6a76047a235079d04295774db9224122640ec7.
 Edge Glow & Bokeh Visual Consistency ACCEPTED by user on 2026-11-30
 after confirming all six final checklist items. See OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-30.md
 and OPT2_VISUAL_EDGE_GLOW_BOKEH.md.
@@ -31,8 +31,9 @@ Its historical Windows Diagnostics: Hybrid GPU 27.8 rolling paint FPS,
 See OPT2_1A_ACCEPTANCE_2026-11-30.md and OPT2_1A_HUD_RESULTS_2026-11-30.md.
 Preserve a506d35 as the positive basic Bars checkpoint, 2854e77 as the
 accepted Spectrum checkpoint, 6b067bf as the accepted Overlay Timing
-checkpoint, a1acc6e as the accepted shared-shapes checkpoint, and
-bd6a760 as the latest accepted runtime/rollback boundary.
+checkpoint, a1acc6e as the accepted shared-shapes checkpoint,
+bd6a760 as the accepted Edge Glow/Bokeh checkpoint, and 69c4a3f as the
+latest accepted runtime/rollback boundary.
 Visual Consistency shared Bars/Particles geometry, normalized Timeline
 1080p design units, GPU analytic antialiasing, black letterbox and fitted
 Edge Glow area accepted for the user's checklist. Initial cf11cb3 failed
@@ -42,7 +43,9 @@ OPT2_VISUAL_SHAPES_QT_EMIT_FIX.md. Edge Glow & Bokeh Visual Consistency
 accepted at bd6a760: shared Qt Export Glow texture, rotation and opacity
 with native GPU composition, and shared cached Bokeh sprites/scene in
 Timeline Preview and Export. See OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-30.md.
-All six user checklist items passed. Full OPT-2 remains open (other mode
+All six user checklist items passed. Filled & Lines Glow Optimization
+subsequently accepted at 69c4a3f for all seven reported items. Full OPT-2
+remains open (other mode
 details as warranted and end-to-end keyframe/A/V/export/Cancel/safe-save
 exit criteria). This acceptance update is documentation only.
 
@@ -88,7 +91,9 @@ exit criteria). This acceptance update is documentation only.
    per-clip state, Peak Hold and Sensitivity: ACCEPTED by user on
    2026-11-30 at 2854e77. Shared Overlay Timing & Response: ACCEPTED
    by user on 2026-11-30 at 6b067bf for all six reported checklist items.
-   Geometry/raster/color/keyframe and overall OPT-2 still open.
+   Shared Bars/Particles, Edge Glow/Bokeh and Filled/Lines Soft Glow also
+   accepted for reported cases; remaining visual details as warranted,
+   keyframes/A/V and overall OPT-2 exit criteria still open.
 3. OPT-3 GPU Export Acceleration: planned.
 4. OPT-4 Long Project Optimization: planned.
 5. OPT-5 Stability & Release: planned.
@@ -304,10 +309,13 @@ no assistant-run Windows/HLSL test. See OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-
 
 1. Fetch current HEAD and read CHAT_HANDOFF.md, OPTIMIZATION_ROADMAP.md,
    OPT2_PREVIEW_EXPORT_CONSISTENCY.md, OPT2_VISUAL_EDGE_GLOW_BOKEH.md and
-   OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-30.md. OPT-1, OPT-2.1a/b, Shared Overlay Timing & Response,
-   shared Spectrum shapes and Edge Glow & Bokeh Visual Consistency
-   accepted for their reported scenarios. Latest accepted runtime
-   bd6a760. No new ZIP, rebuild or repeated acceptance checklist needed.
+   OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-30.md,
+   OPT2_FILLED_LINES_GLOW.md and OPT2_FILLED_LINES_GLOW_ACCEPTANCE_2026-11-30.md.
+   OPT-1, OPT-2.1a/b, Shared Overlay Timing & Response, shared Spectrum
+   shapes, Edge Glow & Bokeh and Filled & Lines Glow Optimization accepted
+   for their reported scenarios. Latest accepted runtime 69c4a3f.
+   No new ZIP, rebuild or repeated acceptance checklist needed. Preserve
+   root Waveform Lines Doc.md; review if relevant to a future authorized task.
 2. When user authorizes further work, review remaining OPT-2 exit criteria
    against accepted evidence and exact current source. Audit Lines,
    Circular and Filled Spectrum fixed-pixel details, normalized geometry
@@ -339,8 +347,10 @@ no assistant-run Windows/HLSL test. See OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-
    1920 design width, Qt macro-safe appendShape, Sensitivity, Peak Hold,
    native D3D11, committed-image gate/fresh still readback, NV12
    conversion/downscale, Preview Paint/HUD and OPT-1 TCP transport.
-   Rollback only implicated future changes to bd6a760; a1acc6e is
-   earlier pre-Edge-Glow/Bokeh boundary. No FPS chasing.
+   Preserve accepted Filled/Lines exact sliding-window blur, reusable
+   thread-local buffers, original geometry/radius and corrected strength
+   composite. Rollback only implicated future changes to 69c4a3f;
+   bd6a760 and a1acc6e are earlier accepted boundaries. No FPS chasing.
 5. Keep docs/tests on GitHub and exact changed/new runtime-only delivery
    archives for code changes. Windows user validation; distinguish
    measurements, user reports, standalone assertions and unrun Qt tests.
@@ -363,3 +373,22 @@ runtime remains bd6a760; full OPT-2 remains open. Delivery-only archive tree
 52b7d46a3646b4e423ef4d1ca2d52bf4b3ebf8cd contains exactly the three runtime/build files
 CMakeLists.txt, spectrumrenderer.h and spectrumglowblur.h, verified against
 candidate blobs. Never merge the delivery tree into development.
+
+## Filled & Lines Glow Optimization acceptance (2026-11-30)
+
+User confirms all seven final Windows checklist items passed on
+69c4a3f09f1718b5e5daa5bb9c1f4c5081613e45 and requests acceptance. See
+OPT2_FILLED_LINES_GLOW_ACCEPTANCE_2026-11-30.md. Filled Glow 0%/3% smoothness,
+Glow 10/50/100 strength, Radius/Intensity, Lines smoothness, QSV 1080p30
+visual comparison and Pause/Seek/Resume without Loading all passed by
+user report. No new numeric FPS, paint timings, utilization, export-time,
+pixel differences or A/V measurements; historical standalone tests and
+unrun Qt test status unchanged. Freeze 69c4a3f as latest accepted runtime;
+bd6a760 remains earlier Edge Glow/Bokeh checkpoint. Base 3c44134 adds
+Waveform Lines Doc.md but has identical runtime blobs; retain that document
+unchanged and review it when relevant, not as automatic implementation scope.
+Documentation only. No new ZIP or repeated checklist needed. Full OPT-2
+remains open: audit residual visual details only as warranted and review
+keyframes/animation/A/V and final CPU medium/veryfast/QSV, bounded transport,
+Cancel, output validation and safe saving. Reuse prior evidence, target
+missing evidence and await authorization of further work.
