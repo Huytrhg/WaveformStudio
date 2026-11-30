@@ -358,3 +358,27 @@ Delivery-only archive 92b646f2f66d479819186202a74e6a6af0290383 has eight verifie
 files; do not merge delivery tree. Validate 2.3a on Windows before 2.3b.
 Preserve prior accepted effects, keyframes/A/V, Snap, seek/recovery,
 thin borders, render and exporter. Full OPT-2 remains open.
+
+## OPT-2.3 active image preload candidate (2026-11-30)
+
+User reports c8c42dd improves Seek only slightly; Loading remains on cold
+clicks, scrub and overlap. Not accepted. Supplied trace has 32 cache
+lookups, 0 hits, 5 images (10,368,000 bytes), six request-to-image-commit
+samples 66..148ms, duplicate same-target 4875ms wait. No automatic running
+boundary trace; do not infer measured boundary latency. See OPT2_3_ACTIVE_PRELOAD.md.
+New candidate 032ada68c35c8af4e1b0e2908fdefac77d88c82e: one isolated video-only decoder prepares exact
+latest scrub target while main debounce pending, and next visible segment
+within 3s lookahead. Keep actual primary seek/commit and A/V path; exact
+incoming image may bridge natural cut up to 400ms, but primary still
+reopens/seeks and may freeze or pause audio. Not decoder promotion/gapless.
+Contiguous same-file source offsets can continue without seek; eligible
+paused plan refresh retains exact image. Strict source/PTS, one in-flight
+job, latest queued, bounded 450ms/1200ms deadlines, 128MiB LRU plus one
+pinned image (extra decoder resources not counted). Pure policy tests
+250,028 PASS optimized and ASan/UBSan, exact blobs verified; Qt/Windows
+application and timing not assistant-tested. Accepted rollback fc7ebe8.
+Delivery-only snapshot b1bfcff0fb71dff1abe8f6a18d68d971d485e797 contains eight verified runtime/build
+files relative to c8c42dd; never merge delivery tree. Validate actual
+preload start/ready/use, scrub, same-file cuts and A/V before promoting
+decoder. Evaluate indexed Preview proxies for cold random access if needed.
+Full OPT-2 remains open; Keyframes/Animation/A/V prior user report preserved.

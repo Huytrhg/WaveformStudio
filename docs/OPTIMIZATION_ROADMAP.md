@@ -10,7 +10,7 @@ Development branch: feature/b4.3.3-gaussian-glow-filled
 | Phase | Agreed name | Agreed scope | Current status |
 |---|---|---|---|
 | OPT-1 | Core Performance & Profiling | Optimize FFT, clip lookup and Export; add performance statistics. | Accepted as the working baseline for the reported tests; hotfix published. |
-| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency shared Bars/Particles shapes and Qt emit hotfix accepted by user 2026-11-30 at a1acc6e; both renderers visible and all six visual checklist items OK. Edge Glow & Bokeh Visual Consistency accepted by user 2026-11-30 at bd6a760 (all six checklist items); Filled & Lines Glow Optimization accepted by user 2026-11-30 at 69c4a3f (all seven checklist items); Timeline overlap handoff and thin clip borders accepted at 0ff628e (7/7, brief boundary Loading remains); brief boundary hold candidate 3d4f391 failed reported transition tests; Running Handoff Clock Recovery accepted by user 2026-11-30 at fc7ebe8 (all six items, including always-on Snap; no persistent Loading in reported cases, not gapless); Keyframes, Animation & A/V Consistency user-confirmed OK; OPT-2.3 Instant Seek & Seamless Playback approved, first candidate c8c42dd pending Windows validation; remaining visual details and final end-to-end checks open. NV12 conversion unchanged. |
+| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency shared Bars/Particles shapes and Qt emit hotfix accepted by user 2026-11-30 at a1acc6e; both renderers visible and all six visual checklist items OK. Edge Glow & Bokeh Visual Consistency accepted by user 2026-11-30 at bd6a760 (all six checklist items); Filled & Lines Glow Optimization accepted by user 2026-11-30 at 69c4a3f (all seven checklist items); Timeline overlap handoff and thin clip borders accepted at 0ff628e (7/7, brief boundary Loading remains); brief boundary hold candidate 3d4f391 failed reported transition tests; Running Handoff Clock Recovery accepted by user 2026-11-30 at fc7ebe8 (all six items, including always-on Snap; no persistent Loading in reported cases, not gapless); Keyframes, Animation & A/V Consistency user-confirmed OK; OPT-2.3 Instant Seek & Seamless Playback approved, first candidate c8c42dd insufficient UX improvement; active scrub/boundary image preload candidate 032ada6 pending Windows validation; remaining visual details and final end-to-end checks open. NV12 conversion unchanged. |
 | OPT-3 | GPU Export Acceleration | Accelerate compositing, reduce CPU/GPU transfers, leverage Intel Quick Sync. | Planned, after OPT-2. |
 | OPT-4 | Long Project Optimization | Manage cache, RAM, Timeline and Audio for long projects. | Planned. |
 | OPT-5 | Stability & Release | Stress testing, error handling, project recovery and release preparation. | Planned. |
@@ -150,8 +150,9 @@ old Phase 6F snapshots must not replace it blindly.
 - Keyframes, Animation & A/V Consistency user-confirmed OK on 2026-11-30;
   see OPT2_KEYFRAMES_AV_ACCEPTANCE_2026-11-30.md. No new quantitative measurements.
 - OPT-2.3 Instant Seek & Seamless Timeline Playback approved. See
-  OPT2_3_INSTANT_SEEK_SEAMLESS_PLAYBACK.md. 2.3a candidate c8c42dd pending Windows validation; 2.3b
-  dual decoder preloading, 2.3c continuous playback/A/V clock and 2.3d
+  OPT2_3_INSTANT_SEEK_SEAMLESS_PLAYBACK.md. 2.3a c8c42dd not accepted;
+  active image preload candidate 032ada6 is first part of 2.3b, pending
+  Windows validation. Remaining 2.3b decoder promotion, 2.3c continuous playback/A/V clock and 2.3d
   final Preview validation planned in order. See OPT2_3A_FRAME_CACHE.md.
 - Remaining OPT-2: audit other Qt Spectrum fixed-pixel details as
   warranted (Lines/Circular/Filled), OPT-2.3 and final end-to-end
@@ -323,3 +324,27 @@ Delivery-only archive 92b646f2f66d479819186202a74e6a6af0290383 has eight verifie
 files; do not merge delivery tree. Validate 2.3a on Windows before 2.3b.
 Preserve prior accepted effects, keyframes/A/V, Snap, seek/recovery,
 thin borders, render and exporter. Full OPT-2 remains open.
+
+## OPT-2.3 active image preload candidate (2026-11-30)
+
+User reports c8c42dd improves Seek only slightly; Loading remains on cold
+clicks, scrub and overlap. Not accepted. Supplied trace has 32 cache
+lookups, 0 hits, 5 images (10,368,000 bytes), six request-to-image-commit
+samples 66..148ms, duplicate same-target 4875ms wait. No automatic running
+boundary trace; do not infer measured boundary latency. See OPT2_3_ACTIVE_PRELOAD.md.
+New candidate 032ada68c35c8af4e1b0e2908fdefac77d88c82e: one isolated video-only decoder prepares exact
+latest scrub target while main debounce pending, and next visible segment
+within 3s lookahead. Keep actual primary seek/commit and A/V path; exact
+incoming image may bridge natural cut up to 400ms, but primary still
+reopens/seeks and may freeze or pause audio. Not decoder promotion/gapless.
+Contiguous same-file source offsets can continue without seek; eligible
+paused plan refresh retains exact image. Strict source/PTS, one in-flight
+job, latest queued, bounded 450ms/1200ms deadlines, 128MiB LRU plus one
+pinned image (extra decoder resources not counted). Pure policy tests
+250,028 PASS optimized and ASan/UBSan, exact blobs verified; Qt/Windows
+application and timing not assistant-tested. Accepted rollback fc7ebe8.
+Delivery-only snapshot b1bfcff0fb71dff1abe8f6a18d68d971d485e797 contains eight verified runtime/build
+files relative to c8c42dd; never merge delivery tree. Validate actual
+preload start/ready/use, scrub, same-file cuts and A/V before promoting
+decoder. Evaluate indexed Preview proxies for cold random access if needed.
+Full OPT-2 remains open; Keyframes/Animation/A/V prior user report preserved.

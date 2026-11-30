@@ -9,10 +9,11 @@ for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37
 Latest accepted runtime: fc7ebe863180fb0f2db87015a3598084a8870456.
 Keyframes, Animation & A/V Consistency also confirmed OK by user; see
 OPT2_KEYFRAMES_AV_ACCEPTANCE_2026-11-30.md.
-Current candidate runtime (not accepted): c8c42dd603f55c567658b37ef1a89ad2725f327b.
-OPT-2.3 approved; first stage OPT-2.3a Immediate Seek & Frame Cache.
-Read OPT2_3_INSTANT_SEEK_SEAMLESS_PLAYBACK.md and OPT2_3A_FRAME_CACHE.md.
-Windows validation pending before OPT-2.3b decoder preloading.
+Current candidate runtime (not accepted): 032ada68c35c8af4e1b0e2908fdefac77d88c82e.
+OPT-2.3a c8c42dd reported only slight improvement; UX target not met.
+Active scrub/boundary image preload (2.3a follow-up / first 2.3b step).
+Read OPT2_3_INSTANT_SEEK_SEAMLESS_PLAYBACK.md, OPT2_3A_FRAME_CACHE.md and
+OPT2_3_ACTIVE_PRELOAD.md. Windows validation pending; no decoder promotion yet.
 Running Handoff Clock Recovery ACCEPTED by user on 2026-11-30 for all six
 final checklist items, including always-on Snap. See OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY_ACCEPTANCE_2026-11-30.md
 and OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY.md. Earlier accepted runtime: 0ff628ea3a7c865ef4063f949b25094d57429615.
@@ -336,11 +337,13 @@ no assistant-run Windows/HLSL test. See OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-
    Loading in the final reported checklist, not a gapless guarantee.
    Keyframes/Animation/A/V also confirmed OK; read OPT2_KEYFRAMES_AV_ACCEPTANCE_2026-11-30.md.
    OPT-2.3 approved; read OPT2_3_INSTANT_SEEK_SEAMLESS_PLAYBACK.md and OPT2_3A_FRAME_CACHE.md.
-   Candidate c8c42dd: validate 2.3a Windows checklist from delivery archive.
+   Candidate 032ada6: validate targeted active scrub/boundary preload
+   checklist in OPT2_3_ACTIVE_PRELOAD.md from delivery archive.
    Do not rerun old acceptance checklists merely to record prior results.
    Preserve root Waveform Lines Doc.md; review if relevant to future scope.
-2. After 2.3a acceptance, implement OPT-2.3b scoped decoder lookahead;
-   then validate 2.3c continuous clock and 2.3d final Preview checks.
+2. Review active preload results before further 2.3b decoder promotion.
+   Consider indexed proxies for cold random Seek if still slow; then
+   validate 2.3c continuous clock and 2.3d final Preview checks.
    Review remaining OPT-2 exit criteria against accepted evidence and
    exact current source. Audit Lines,
    Circular and Filled Spectrum fixed-pixel details, normalized geometry
@@ -547,3 +550,27 @@ Delivery-only archive 92b646f2f66d479819186202a74e6a6af0290383 has eight verifie
 files; do not merge delivery tree. Validate 2.3a on Windows before 2.3b.
 Preserve prior accepted effects, keyframes/A/V, Snap, seek/recovery,
 thin borders, render and exporter. Full OPT-2 remains open.
+
+## OPT-2.3 active image preload candidate (2026-11-30)
+
+User reports c8c42dd improves Seek only slightly; Loading remains on cold
+clicks, scrub and overlap. Not accepted. Supplied trace has 32 cache
+lookups, 0 hits, 5 images (10,368,000 bytes), six request-to-image-commit
+samples 66..148ms, duplicate same-target 4875ms wait. No automatic running
+boundary trace; do not infer measured boundary latency. See OPT2_3_ACTIVE_PRELOAD.md.
+New candidate 032ada68c35c8af4e1b0e2908fdefac77d88c82e: one isolated video-only decoder prepares exact
+latest scrub target while main debounce pending, and next visible segment
+within 3s lookahead. Keep actual primary seek/commit and A/V path; exact
+incoming image may bridge natural cut up to 400ms, but primary still
+reopens/seeks and may freeze or pause audio. Not decoder promotion/gapless.
+Contiguous same-file source offsets can continue without seek; eligible
+paused plan refresh retains exact image. Strict source/PTS, one in-flight
+job, latest queued, bounded 450ms/1200ms deadlines, 128MiB LRU plus one
+pinned image (extra decoder resources not counted). Pure policy tests
+250,028 PASS optimized and ASan/UBSan, exact blobs verified; Qt/Windows
+application and timing not assistant-tested. Accepted rollback fc7ebe8.
+Delivery-only snapshot b1bfcff0fb71dff1abe8f6a18d68d971d485e797 contains eight verified runtime/build
+files relative to c8c42dd; never merge delivery tree. Validate actual
+preload start/ready/use, scrub, same-file cuts and A/V before promoting
+decoder. Evaluate indexed Preview proxies for cold random access if needed.
+Full OPT-2 remains open; Keyframes/Animation/A/V prior user report preserved.
