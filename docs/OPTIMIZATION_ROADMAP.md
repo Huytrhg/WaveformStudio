@@ -10,7 +10,7 @@ Development branch: feature/b4.3.3-gaussian-glow-filled
 | Phase | Agreed name | Agreed scope | Current status |
 |---|---|---|---|
 | OPT-1 | Core Performance & Profiling | Optimize FFT, clip lookup and Export; add performance statistics. | Accepted as the working baseline for the reported tests; hotfix published. |
-| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency shared Bars/Particles shapes and Qt emit hotfix accepted by user 2026-11-30 at a1acc6e; both renderers visible and all six visual checklist items OK. Edge Glow & Bokeh Visual Consistency accepted by user 2026-11-30 at bd6a760 (all six checklist items); Filled & Lines Glow Optimization accepted by user 2026-11-30 at 69c4a3f (all seven checklist items); Timeline overlap handoff and thin clip borders accepted at 0ff628e (7/7, brief boundary Loading remains); brief boundary hold candidate 3d4f391 failed reported transition tests; Running Handoff Clock Recovery accepted by user 2026-11-30 at fc7ebe8 (all six items, including always-on Snap; no persistent Loading in reported cases, not gapless); remaining other-mode details/keyframe/A/V/end-to-end checks open. NV12 conversion unchanged. |
+| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency shared Bars/Particles shapes and Qt emit hotfix accepted by user 2026-11-30 at a1acc6e; both renderers visible and all six visual checklist items OK. Edge Glow & Bokeh Visual Consistency accepted by user 2026-11-30 at bd6a760 (all six checklist items); Filled & Lines Glow Optimization accepted by user 2026-11-30 at 69c4a3f (all seven checklist items); Timeline overlap handoff and thin clip borders accepted at 0ff628e (7/7, brief boundary Loading remains); brief boundary hold candidate 3d4f391 failed reported transition tests; Running Handoff Clock Recovery accepted by user 2026-11-30 at fc7ebe8 (all six items, including always-on Snap; no persistent Loading in reported cases, not gapless); Keyframes, Animation & A/V Consistency user-confirmed OK; OPT-2.3 Instant Seek & Seamless Playback approved, first candidate c8c42dd pending Windows validation; remaining visual details and final end-to-end checks open. NV12 conversion unchanged. |
 | OPT-3 | GPU Export Acceleration | Accelerate compositing, reduce CPU/GPU transfers, leverage Intel Quick Sync. | Planned, after OPT-2. |
 | OPT-4 | Long Project Optimization | Manage cache, RAM, Timeline and Audio for long projects. | Planned. |
 | OPT-5 | Stability & Release | Stress testing, error handling, project recovery and release preparation. | Planned. |
@@ -147,8 +147,14 @@ old Phase 6F snapshots must not replace it blindly.
   Snap. Earlier 3d4f391 transition candidate remains rejected. Latest
   accepted runtime fc7ebe8, prior overlap/thin-border checkpoint 0ff628e.
   No new numeric transition or A/V measurements or gapless claim.
+- Keyframes, Animation & A/V Consistency user-confirmed OK on 2026-11-30;
+  see OPT2_KEYFRAMES_AV_ACCEPTANCE_2026-11-30.md. No new quantitative measurements.
+- OPT-2.3 Instant Seek & Seamless Timeline Playback approved. See
+  OPT2_3_INSTANT_SEEK_SEAMLESS_PLAYBACK.md. 2.3a candidate c8c42dd pending Windows validation; 2.3b
+  dual decoder preloading, 2.3c continuous playback/A/V clock and 2.3d
+  final Preview validation planned in order. See OPT2_3A_FRAME_CACHE.md.
 - Remaining OPT-2: audit other Qt Spectrum fixed-pixel details as
-  warranted (Lines/Circular/Filled), keyframes/A/V and final end-to-end
+  warranted (Lines/Circular/Filled), OPT-2.3 and final end-to-end
   CPU medium/veryfast/QSV, Cancel, bounded transport, validation and
   safe-saving exit criteria. Reuse existing accepted evidence; target
   remaining gaps rather than repeat completed benchmarks. No forced
@@ -293,3 +299,27 @@ Documentation only. No new ZIP, rebuild or repeated checklist needed.
 Full OPT-2 remains open; review remaining visual, keyframe/animation/A/V
 and final export/transport/cancel/validation/safe-saving criteria when
 user authorizes next work. Reuse prior evidence and target gaps only.
+
+## OPT-2.3 approved; OPT-2.3a candidate (2026-11-30)
+
+User confirms Keyframes, Animation & A/V Consistency checked and OK;
+see OPT2_KEYFRAMES_AV_ACCEPTANCE_2026-11-30.md. Qualitative report only, no new measured offsets
+or detailed matrix. User approved OPT-2.3 to improve perceived Seek and
+boundary responsiveness like a professional editor. See OPT2_3_INSTANT_SEEK_SEAMLESS_PLAYBACK.md.
+Four stages: a immediate dispatch/bounded frame cache; b dual decoder
+lookahead/preload; c continuous Timeline/audio clock; d final validation.
+First candidate c8c42dd603f55c567658b37ef1a89ad2725f327b; technical note OPT2_3A_FRAME_CACHE.md.
+Single clicks/final release dispatch immediately, intermediate drag
+retains 45ms trailing coalescing. Exact known-PTS raw source cache,
+128 MiB image bytes/240 entries, LRU, file path/size/mtime, CPU-owned
+copy of existing <=960x540 committed image. Separate cached presentation
+never satisfies actual decoder gate; audio/Resume still wait for real
+commit. No extra GPU readback, no active prefetch or natural transition
+change yet. Cold misses still incur decode/Loading; no zero-delay
+guarantee. Pure C++ cache/dispatch tests PASS 150,653 optimized and
+ASan/UBSan with exact verified blobs; Qt signal test added but not run,
+no Windows build/latency/RAM claims. Accepted rollback remains fc7ebe8.
+Delivery-only archive 92b646f2f66d479819186202a74e6a6af0290383 has eight verified runtime/build
+files; do not merge delivery tree. Validate 2.3a on Windows before 2.3b.
+Preserve prior accepted effects, keyframes/A/V, Snap, seek/recovery,
+thin borders, render and exporter. Full OPT-2 remains open.

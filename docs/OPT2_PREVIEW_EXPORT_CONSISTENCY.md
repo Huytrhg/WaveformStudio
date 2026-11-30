@@ -334,3 +334,27 @@ Documentation only. No new ZIP, rebuild or repeated checklist needed.
 Full OPT-2 remains open; review remaining visual, keyframe/animation/A/V
 and final export/transport/cancel/validation/safe-saving criteria when
 user authorizes next work. Reuse prior evidence and target gaps only.
+
+## OPT-2.3 approved; OPT-2.3a candidate (2026-11-30)
+
+User confirms Keyframes, Animation & A/V Consistency checked and OK;
+see OPT2_KEYFRAMES_AV_ACCEPTANCE_2026-11-30.md. Qualitative report only, no new measured offsets
+or detailed matrix. User approved OPT-2.3 to improve perceived Seek and
+boundary responsiveness like a professional editor. See OPT2_3_INSTANT_SEEK_SEAMLESS_PLAYBACK.md.
+Four stages: a immediate dispatch/bounded frame cache; b dual decoder
+lookahead/preload; c continuous Timeline/audio clock; d final validation.
+First candidate c8c42dd603f55c567658b37ef1a89ad2725f327b; technical note OPT2_3A_FRAME_CACHE.md.
+Single clicks/final release dispatch immediately, intermediate drag
+retains 45ms trailing coalescing. Exact known-PTS raw source cache,
+128 MiB image bytes/240 entries, LRU, file path/size/mtime, CPU-owned
+copy of existing <=960x540 committed image. Separate cached presentation
+never satisfies actual decoder gate; audio/Resume still wait for real
+commit. No extra GPU readback, no active prefetch or natural transition
+change yet. Cold misses still incur decode/Loading; no zero-delay
+guarantee. Pure C++ cache/dispatch tests PASS 150,653 optimized and
+ASan/UBSan with exact verified blobs; Qt signal test added but not run,
+no Windows build/latency/RAM claims. Accepted rollback remains fc7ebe8.
+Delivery-only archive 92b646f2f66d479819186202a74e6a6af0290383 has eight verified runtime/build
+files; do not merge delivery tree. Validate 2.3a on Windows before 2.3b.
+Preserve prior accepted effects, keyframes/A/V, Snap, seek/recovery,
+thin borders, render and exporter. Full OPT-2 remains open.

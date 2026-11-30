@@ -7,6 +7,12 @@ Read this document and docs/OPTIMIZATION_ROADMAP.md before continuing. Fetch
 the current branch HEAD and verify the source; this note is not a substitute
 for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37a3520f05f6dde4edbb.
 Latest accepted runtime: fc7ebe863180fb0f2db87015a3598084a8870456.
+Keyframes, Animation & A/V Consistency also confirmed OK by user; see
+OPT2_KEYFRAMES_AV_ACCEPTANCE_2026-11-30.md.
+Current candidate runtime (not accepted): c8c42dd603f55c567658b37ef1a89ad2725f327b.
+OPT-2.3 approved; first stage OPT-2.3a Immediate Seek & Frame Cache.
+Read OPT2_3_INSTANT_SEEK_SEAMLESS_PLAYBACK.md and OPT2_3A_FRAME_CACHE.md.
+Windows validation pending before OPT-2.3b decoder preloading.
 Running Handoff Clock Recovery ACCEPTED by user on 2026-11-30 for all six
 final checklist items, including always-on Snap. See OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY_ACCEPTANCE_2026-11-30.md
 and OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY.md. Earlier accepted runtime: 0ff628ea3a7c865ef4063f949b25094d57429615.
@@ -100,8 +106,10 @@ exit criteria). This acceptance update is documentation only.
    2026-11-30 at 2854e77. Shared Overlay Timing & Response: ACCEPTED
    by user on 2026-11-30 at 6b067bf for all six reported checklist items.
    Shared Bars/Particles, Edge Glow/Bokeh and Filled/Lines Soft Glow also
-   accepted for reported cases; remaining visual details as warranted,
-   keyframes/A/V and overall OPT-2 exit criteria still open.
+   accepted for reported cases; Keyframes, Animation & A/V Consistency
+   also user-confirmed OK. OPT-2.3 approved; 2.3a candidate pending Windows
+   validation. Remaining visual details as warranted and final OPT-2 exit
+   criteria still open.
 3. OPT-3 GPU Export Acceleration: planned.
 4. OPT-4 Long Project Optimization: planned.
 5. OPT-5 Stability & Release: planned.
@@ -326,15 +334,21 @@ no assistant-run Windows/HLSL test. See OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-
    borders and Running Handoff Clock Recovery (including Snap) accepted
    for reported scenarios. Latest accepted runtime fc7ebe8; no persistent
    Loading in the final reported checklist, not a gapless guarantee.
-   No new ZIP, rebuild or repeated acceptance checklist needed. Preserve
-   root Waveform Lines Doc.md; review if relevant to a future authorized task.
-2. When user authorizes further work, review remaining OPT-2 exit criteria
-   against accepted evidence and exact current source. Audit Lines,
+   Keyframes/Animation/A/V also confirmed OK; read OPT2_KEYFRAMES_AV_ACCEPTANCE_2026-11-30.md.
+   OPT-2.3 approved; read OPT2_3_INSTANT_SEEK_SEAMLESS_PLAYBACK.md and OPT2_3A_FRAME_CACHE.md.
+   Candidate c8c42dd: validate 2.3a Windows checklist from delivery archive.
+   Do not rerun old acceptance checklists merely to record prior results.
+   Preserve root Waveform Lines Doc.md; review if relevant to future scope.
+2. After 2.3a acceptance, implement OPT-2.3b scoped decoder lookahead;
+   then validate 2.3c continuous clock and 2.3d final Preview checks.
+   Review remaining OPT-2 exit criteria against accepted evidence and
+   exact current source. Audit Lines,
    Circular and Filled Spectrum fixed-pixel details, normalized geometry
    and other remaining visual differences as warranted. These modes
    already share the Qt renderer; do not assume all need a rewrite.
-   Confirm keyframes, A/V alignment, CPU H.264 medium/veryfast and QSV,
-   bounded transport, Cancel, output validation and safe saving.
+   Preserve user-confirmed keyframes/A/V and test affected regressions.
+   Confirm outstanding CPU H.264 medium/veryfast and QSV, bounded transport,
+   Cancel, output validation and safe saving criteria.
    Reuse prior accepted evidence (including OPT-1 benchmarks and recent
    QSV checks); target gaps only. Record residual raster/codec deviations
    explicitly, do not claim bit-exact parity. Propose scoped changes only
@@ -509,3 +523,27 @@ Documentation only. No new ZIP, rebuild or repeated checklist needed.
 Full OPT-2 remains open; review remaining visual, keyframe/animation/A/V
 and final export/transport/cancel/validation/safe-saving criteria when
 user authorizes next work. Reuse prior evidence and target gaps only.
+
+## OPT-2.3 approved; OPT-2.3a candidate (2026-11-30)
+
+User confirms Keyframes, Animation & A/V Consistency checked and OK;
+see OPT2_KEYFRAMES_AV_ACCEPTANCE_2026-11-30.md. Qualitative report only, no new measured offsets
+or detailed matrix. User approved OPT-2.3 to improve perceived Seek and
+boundary responsiveness like a professional editor. See OPT2_3_INSTANT_SEEK_SEAMLESS_PLAYBACK.md.
+Four stages: a immediate dispatch/bounded frame cache; b dual decoder
+lookahead/preload; c continuous Timeline/audio clock; d final validation.
+First candidate c8c42dd603f55c567658b37ef1a89ad2725f327b; technical note OPT2_3A_FRAME_CACHE.md.
+Single clicks/final release dispatch immediately, intermediate drag
+retains 45ms trailing coalescing. Exact known-PTS raw source cache,
+128 MiB image bytes/240 entries, LRU, file path/size/mtime, CPU-owned
+copy of existing <=960x540 committed image. Separate cached presentation
+never satisfies actual decoder gate; audio/Resume still wait for real
+commit. No extra GPU readback, no active prefetch or natural transition
+change yet. Cold misses still incur decode/Loading; no zero-delay
+guarantee. Pure C++ cache/dispatch tests PASS 150,653 optimized and
+ASan/UBSan with exact verified blobs; Qt signal test added but not run,
+no Windows build/latency/RAM claims. Accepted rollback remains fc7ebe8.
+Delivery-only archive 92b646f2f66d479819186202a74e6a6af0290383 has eight verified runtime/build
+files; do not merge delivery tree. Validate 2.3a on Windows before 2.3b.
+Preserve prior accepted effects, keyframes/A/V, Snap, seek/recovery,
+thin borders, render and exporter. Full OPT-2 remains open.
