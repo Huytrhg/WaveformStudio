@@ -8,7 +8,9 @@ Prior indexed proxy runtime: 2acfefe63a79ccf211d71069c15bc81c186d131c
 Latest fully accepted rollback runtime: fc7ebe863180fb0f2db87015a3598084a8870456
 Candidate runtime: 5480e948c5588413f92e9af2610a7d0208ba2779
 Delivery-only archive: https://github.com/Huytrhg/WaveformStudio/archive/bf36f926babb19917803f5125e6b0bd30200a9f1.zip
-Status: candidate; Windows build and validation pending.
+Status: Windows user reports almost complete checklist, small overlaps smooth;
+large overlaps stutter. Not fully accepted. Follow-up candidate 9d7c58606682754b54093022f56306b9f300ee89,
+see OPT2_3_STANDBY_STABILIZATION.md.
 
 ## User validation of indexed proxy (2026-11-30)
 
@@ -153,3 +155,31 @@ at import and visible progress/status remain open. Full OPT-2.3 and
 OPT-2 are not accepted; final export/transport/cancel/validation/safe
 saving criteria remain. Preserve fully accepted fc7ebe8 rollback and
 prior user-confirmed 2acfefe proxy behavior.
+
+## OPT-2.3 standby stabilization candidate (2026-12-01)
+
+User reports six promotion checklist items nearly complete; small overlaps
+transition smoothly and correctly, large overlaps stutter before the correct
+scene. Full 5480e94 acceptance withheld. Actual trace: timeline 15025ms,
+target source 11578ms, exact frame [11544867,11578234)us ready after 526ms.
+At promotion decoder clock 11711ms (+133ms), sink PTS 11778433us (+233566us
+relative to prepared PTS), source matching=true. Strict rejection correct;
+fallback reopened source, prepared image paint-start 58ms, primary gate
+released at 381ms (seekAge 316ms). These are log timings, not display latency.
+User approved scoped standby stabilization.
+Candidate 9d7c58606682754b54093022f56306b9f300ee89; see OPT2_3_STANDBY_STABILIZATION.md. Queue pause immediately after
+capture, separate fallback image from actual promotion-ready evidence, sample
+exact paused clock and sink for 60ms, correct via paused exact seek up to two
+times (700ms per attempt), 2600ms overall stabilization deadline. Initial
+boundary acquisition 1200ms and lookahead 3000ms unchanged; boundary-only
+moving prime delayed to 400ms. Revalidate stable evidence through polling and
+at cut, invalidate stale queued pauses. Scrub, original strict promotion
+gate, indexed Proxy format/store, main transport/audio/renderer/export unchanged.
+Pure policy checks 250050 PASS optimized and ASan/UBSan; exact tested blobs
+verified. Qt SDK absent, full Windows build and observed cut not yet tested.
+Delivery-only snapshot d78efb4e409bfc39a5c1a20d5bc1809862d21a67 contains exactly four changed/new
+runtime/build files versus 5480e94. Do not merge delivery. Retest large overlap
+and brief small/adjoining overlap plus Seek/Resume regression. No proxy rebuild.
+Prior tested checkpoints 2acfefe (proxy) and 5480e94 (partial promotion);
+latest fully accepted rollback fc7ebe8. Independent clock, automatic proxy
+preparation/status and final OPT-2.3/OPT-2 checks remain open.

@@ -34,7 +34,7 @@ validated. Do not conflate cache presentation with decoder readiness.
 | Stage | Scope | Status |
 |---|---|---|
 | OPT-2.3a | Immediate click/release dispatch; bounded exact source image cache; newest drag request wins; measure latency | 2acfefe indexed Proxy Seek/scrub very smooth after ready, confirmed by user; prior c8c42dd and 032ada6 insufficient |
-| OPT-2.3b | Lookahead from visible VideoPlan; separate standby decoder/source and verified prepared frame(s); atomic promotion at adjoining/overlap boundaries | Actual verified decoder promotion candidate 5480e94 pending Windows validation |
+| OPT-2.3b | Lookahead from visible VideoPlan; separate standby decoder/source and verified prepared frame(s); atomic promotion at adjoining/overlap boundaries | 5480e94 nearly passed; large-overlap stutter traced to standby overshoot; stabilization 9d7c586 pending retest |
 | OPT-2.3c | Continuous project/audio clock across prepared transitions, bounded buffering/recovery; avoid unnecessary audio reset; keep seek/animation state consistent | Bounded audio continuity on promoted cuts in 5480e94; independent project/audio clock remains planned if evidence warrants |
 | OPT-2.3d | Cold/warm random Seek, rapid scrub, prepared and unprepared boundaries, A/V, RAM and rendering regressions; final OPT-2 exit criteria | Planned |
 
@@ -150,3 +150,31 @@ Do not merge delivery. Validate promoted/fallback logs, cuts, A/V,
 Seek regression and Source Preview/save-load. Prior 2acfefe proxy
 checkpoint retained; latest fully accepted rollback fc7ebe8.
 Independent clock, import preparation/status and final checks remain.
+
+## OPT-2.3 standby stabilization candidate (2026-12-01)
+
+User reports six promotion checklist items nearly complete; small overlaps
+transition smoothly and correctly, large overlaps stutter before the correct
+scene. Full 5480e94 acceptance withheld. Actual trace: timeline 15025ms,
+target source 11578ms, exact frame [11544867,11578234)us ready after 526ms.
+At promotion decoder clock 11711ms (+133ms), sink PTS 11778433us (+233566us
+relative to prepared PTS), source matching=true. Strict rejection correct;
+fallback reopened source, prepared image paint-start 58ms, primary gate
+released at 381ms (seekAge 316ms). These are log timings, not display latency.
+User approved scoped standby stabilization.
+Candidate 9d7c58606682754b54093022f56306b9f300ee89; see OPT2_3_STANDBY_STABILIZATION.md. Queue pause immediately after
+capture, separate fallback image from actual promotion-ready evidence, sample
+exact paused clock and sink for 60ms, correct via paused exact seek up to two
+times (700ms per attempt), 2600ms overall stabilization deadline. Initial
+boundary acquisition 1200ms and lookahead 3000ms unchanged; boundary-only
+moving prime delayed to 400ms. Revalidate stable evidence through polling and
+at cut, invalidate stale queued pauses. Scrub, original strict promotion
+gate, indexed Proxy format/store, main transport/audio/renderer/export unchanged.
+Pure policy checks 250050 PASS optimized and ASan/UBSan; exact tested blobs
+verified. Qt SDK absent, full Windows build and observed cut not yet tested.
+Delivery-only snapshot d78efb4e409bfc39a5c1a20d5bc1809862d21a67 contains exactly four changed/new
+runtime/build files versus 5480e94. Do not merge delivery. Retest large overlap
+and brief small/adjoining overlap plus Seek/Resume regression. No proxy rebuild.
+Prior tested checkpoints 2acfefe (proxy) and 5480e94 (partial promotion);
+latest fully accepted rollback fc7ebe8. Independent clock, automatic proxy
+preparation/status and final OPT-2.3/OPT-2 checks remain open.
