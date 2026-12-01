@@ -10,7 +10,7 @@ Development branch: feature/b4.3.3-gaussian-glow-filled
 | Phase | Agreed name | Agreed scope | Current status |
 |---|---|---|---|
 | OPT-1 | Core Performance & Profiling | Optimize FFT, clip lookup and Export; add performance statistics. | Accepted as the working baseline for the reported tests; hotfix published. |
-| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency shared Bars/Particles shapes and Qt emit hotfix accepted by user 2026-11-30 at a1acc6e; both renderers visible and all six visual checklist items OK. Edge Glow & Bokeh Visual Consistency accepted by user 2026-11-30 at bd6a760 (all six checklist items); Filled & Lines Glow Optimization accepted by user 2026-11-30 at 69c4a3f (all seven checklist items); Timeline overlap handoff and thin clip borders accepted at 0ff628e (7/7, brief boundary Loading remains); brief boundary hold candidate 3d4f391 failed reported transition tests; Running Handoff Clock Recovery accepted by user 2026-11-30 at fc7ebe8 (all six items, including always-on Snap; no persistent Loading in reported cases, not gapless); Keyframes, Animation & A/V Consistency user-confirmed OK; OPT-2.3 Instant Seek & Seamless Playback approved, first candidate c8c42dd insufficient UX improvement; active image preload 032ada6 also insufficient; indexed proxy 2acfefe Seek/scrub user-confirmed very smooth after ready; OPT-2.3b Dual Decoder Promotion and Standby Stabilization ACCEPTED 2026-12-01 at 9d7c586 (3/3 targeted retests, including large overlap); remaining visual details and final end-to-end checks open. NV12 conversion unchanged. |
+| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency shared Bars/Particles shapes and Qt emit hotfix accepted by user 2026-11-30 at a1acc6e; both renderers visible and all six visual checklist items OK. Edge Glow & Bokeh Visual Consistency accepted by user 2026-11-30 at bd6a760 (all six checklist items); Filled & Lines Glow Optimization accepted by user 2026-11-30 at 69c4a3f (all seven checklist items); Timeline overlap handoff and thin clip borders accepted at 0ff628e (7/7, brief boundary Loading remains); brief boundary hold candidate 3d4f391 failed reported transition tests; Running Handoff Clock Recovery accepted by user 2026-11-30 at fc7ebe8 (all six items, including always-on Snap; no persistent Loading in reported cases, not gapless); Keyframes, Animation & A/V Consistency user-confirmed OK; OPT-2.3 Instant Seek & Seamless Playback approved, first candidate c8c42dd insufficient UX improvement; active image preload 032ada6 also insufficient; indexed proxy 2acfefe Seek/scrub user-confirmed very smooth after ready; OPT-2.3b Dual Decoder Promotion and Standby Stabilization ACCEPTED 2026-12-01 at 9d7c586 (3/3 targeted retests, including large overlap); OPT-2.3c clock diagnostics candidate d63ab64 pending Windows measurement; remaining visual details and final end-to-end checks open. NV12 conversion unchanged. |
 | OPT-3 | GPU Export Acceleration | Accelerate compositing, reduce CPU/GPU transfers, leverage Intel Quick Sync. | Planned, after OPT-2. |
 | OPT-4 | Long Project Optimization | Manage cache, RAM, Timeline and Audio for long projects. | Planned. |
 | OPT-5 | Stability & Release | Stress testing, error handling, project recovery and release preparation. | Planned. |
@@ -157,8 +157,9 @@ old Phase 6F snapshots must not replace it blindly.
   at 9d7c586 on 2026-12-01 (all three targeted retests passed). See
   OPT2_DUAL_DECODER_PROMOTION_ACCEPTANCE_2026-12-01.md.
   Latest accepted rollback 9d7c586; earlier fc7ebe8 retained.
-  Review 2.3c continuous clock needs based on evidence; independent clock
-  not implemented. Import proxy status and 2.3d final checks remain.
+  OPT-2.3c read-only clock telemetry candidate d63ab64 pending Windows
+  measurement; see OPT2_3_AV_CLOCK_DIAGNOSTICS.md. Independent clock not implemented.
+  Import proxy status and 2.3d final checks remain.
 - Remaining OPT-2: audit other Qt Spectrum fixed-pixel details as
   warranted (Lines/Circular/Filled), OPT-2.3 and final end-to-end
   CPU medium/veryfast/QSV, Cancel, bounded transport, validation and
@@ -464,3 +465,34 @@ OPT-2.3d and OPT-2 consistency validation. Do not repeat the accepted
 three-item or earlier six-item checklist solely to record this acceptance.
 Docs-only update; no rebuild, regeneration, new runtime delivery or
 code change required. OPT-2 and release-wide acceptance remain open.
+
+## OPT-2.3c A/V clock diagnostics candidate (2026-12-01)
+
+User authorized proceeding to the next item after accepting all three
+Standby Stabilization checks. Latest accepted rollback remains 9d7c58606682754b54093022f56306b9f300ee89.
+Source audit confirms Media project time maps from the active original
+QMediaPlayer; gaps use elapsed time. TimelineAudio is separately mixed
+48kHz stereo Int16 PCM, anchored to project position. Existing drift
+correction restarts only for >350ms mismatch sustained >1000ms. Verified
+promotion retains the audio sink with bounded 250ms startup grace;
+fallback/explicit transport changes may suspend it. No measured residual
+drift or new stutter report after acceptance, so do not replace the clock
+or weaken exact-frame checks without evidence.
+Candidate d63ab641056c314f8094b6cb012b70dc8e676647; see OPT2_3_AV_CLOCK_DIAGNOSTICS.md. Read-only
+WFS-AV telemetry at one-second sample cadence during UI updates plus
+explicit playback/cut events; run ID, elapsed and mapped positions,
+actual committed frame interval, signed source-to-frame distance,
+estimated audio processed clock offset, audio sink epoch/state/error,
+start/stop reason and existing drift reset events. Missing data reported
+as na, not zero. Qt processed time is not acoustic output latency.
+No clock policy, mix, seek, promotion, proxy, renderer or export changes.
+Standalone C++17 tests PASS 200022 checks optimized and ASan/UBSan;
+tested blob identities verified. No Qt SDK or Windows playback in
+assistant environment. Six-file delivery-only snapshot acf697b1d4590a925e495a759a15e5679a0a6b64
+overlays 9d7c586; do not merge. Preserve existing Proxy. Collect 60-120s
+running log after Proxy/audio preparation, including multiple adjoining
+and overlap boundaries and a deliberate pause/resume/seek. Assess
+software drift and sink resets against event context; no repeat of the
+accepted full checklists or universal gapless claim. Independent clock
+redesign only if actual evidence warrants. Automatic Proxy preparation/
+status and final OPT-2.3d/OPT-2 checks remain open.

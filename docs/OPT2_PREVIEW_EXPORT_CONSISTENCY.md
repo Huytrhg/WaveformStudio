@@ -493,3 +493,34 @@ OPT-2.3d and OPT-2 consistency validation. Do not repeat the accepted
 three-item or earlier six-item checklist solely to record this acceptance.
 Docs-only update; no rebuild, regeneration, new runtime delivery or
 code change required. OPT-2 and release-wide acceptance remain open.
+
+## OPT-2.3c A/V clock diagnostics candidate (2026-12-01)
+
+User authorized proceeding to the next item after accepting all three
+Standby Stabilization checks. Latest accepted rollback remains 9d7c58606682754b54093022f56306b9f300ee89.
+Source audit confirms Media project time maps from the active original
+QMediaPlayer; gaps use elapsed time. TimelineAudio is separately mixed
+48kHz stereo Int16 PCM, anchored to project position. Existing drift
+correction restarts only for >350ms mismatch sustained >1000ms. Verified
+promotion retains the audio sink with bounded 250ms startup grace;
+fallback/explicit transport changes may suspend it. No measured residual
+drift or new stutter report after acceptance, so do not replace the clock
+or weaken exact-frame checks without evidence.
+Candidate d63ab641056c314f8094b6cb012b70dc8e676647; see OPT2_3_AV_CLOCK_DIAGNOSTICS.md. Read-only
+WFS-AV telemetry at one-second sample cadence during UI updates plus
+explicit playback/cut events; run ID, elapsed and mapped positions,
+actual committed frame interval, signed source-to-frame distance,
+estimated audio processed clock offset, audio sink epoch/state/error,
+start/stop reason and existing drift reset events. Missing data reported
+as na, not zero. Qt processed time is not acoustic output latency.
+No clock policy, mix, seek, promotion, proxy, renderer or export changes.
+Standalone C++17 tests PASS 200022 checks optimized and ASan/UBSan;
+tested blob identities verified. No Qt SDK or Windows playback in
+assistant environment. Six-file delivery-only snapshot acf697b1d4590a925e495a759a15e5679a0a6b64
+overlays 9d7c586; do not merge. Preserve existing Proxy. Collect 60-120s
+running log after Proxy/audio preparation, including multiple adjoining
+and overlap boundaries and a deliberate pause/resume/seek. Assess
+software drift and sink resets against event context; no repeat of the
+accepted full checklists or universal gapless claim. Independent clock
+redesign only if actual evidence warrants. Automatic Proxy preparation/
+status and final OPT-2.3d/OPT-2 checks remain open.

@@ -17,7 +17,8 @@ Dual Decoder Promotion and Standby Stabilization ACCEPTED at 9d7c58606682754b540
 user confirmed all three targeted retests on 2026-12-01.
 Read OPT2_DUAL_DECODER_PROMOTION_ACCEPTANCE_2026-12-01.md, OPT2_3_INSTANT_SEEK_SEAMLESS_PLAYBACK.md,
 OPT2_3_INDEXED_PREVIEW_PROXY.md, OPT2_3_DUAL_DECODER_PROMOTION.md and
-OPT2_3_STANDBY_STABILIZATION.md. No newer runtime candidate at this checkpoint.
+OPT2_3_STANDBY_STABILIZATION.md. Current diagnostics candidate: d63ab641056c314f8094b6cb012b70dc8e676647.
+Read OPT2_3_AV_CLOCK_DIAGNOSTICS.md; Windows clock evidence pending. Latest accepted runtime remains 9d7c586.
 Running Handoff Clock Recovery ACCEPTED by user on 2026-11-30 for all six
 final checklist items, including always-on Snap. See OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY_ACCEPTANCE_2026-11-30.md
 and OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY.md. Earlier accepted runtime: 0ff628ea3a7c865ef4063f949b25094d57429615.
@@ -348,11 +349,11 @@ no assistant-run Windows/HLSL test. See OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-
    Read OPT2_DUAL_DECODER_PROMOTION_ACCEPTANCE_2026-12-01.md; preserve this rollback.
    Do not rerun old acceptance checklists merely to record prior results.
    Preserve root Waveform Lines Doc.md; review if relevant to future scope.
-2. Review OPT-2.3c Continuous Timeline/A/V Clock against the accepted
-   9d7c586 transport; assess actual residual drift or interruptions before
-   proposing an independent-clock rewrite. Automatic import preparation/
-   status and 2.3d final Preview checks remain open. Await scoped user
-   approval before another runtime change; no universal gapless claim.
+2. Validate OPT-2.3c read-only diagnostics d63ab64 using OPT2_3_AV_CLOCK_DIAGNOSTICS.md.
+   Collect WFS-AV running samples and cut/transport events; assess actual
+   residual drift/interruptions before any independent-clock rewrite.
+   Automatic import preparation/status and 2.3d final checks remain open.
+   No universal gapless claim; preserve accepted 9d7c586 rollback.
    Review remaining OPT-2 exit criteria against accepted evidence and
    exact current source. Audit Lines,
    Circular and Filled Spectrum fixed-pixel details, normalized geometry
@@ -694,3 +695,34 @@ OPT-2.3d and OPT-2 consistency validation. Do not repeat the accepted
 three-item or earlier six-item checklist solely to record this acceptance.
 Docs-only update; no rebuild, regeneration, new runtime delivery or
 code change required. OPT-2 and release-wide acceptance remain open.
+
+## OPT-2.3c A/V clock diagnostics candidate (2026-12-01)
+
+User authorized proceeding to the next item after accepting all three
+Standby Stabilization checks. Latest accepted rollback remains 9d7c58606682754b54093022f56306b9f300ee89.
+Source audit confirms Media project time maps from the active original
+QMediaPlayer; gaps use elapsed time. TimelineAudio is separately mixed
+48kHz stereo Int16 PCM, anchored to project position. Existing drift
+correction restarts only for >350ms mismatch sustained >1000ms. Verified
+promotion retains the audio sink with bounded 250ms startup grace;
+fallback/explicit transport changes may suspend it. No measured residual
+drift or new stutter report after acceptance, so do not replace the clock
+or weaken exact-frame checks without evidence.
+Candidate d63ab641056c314f8094b6cb012b70dc8e676647; see OPT2_3_AV_CLOCK_DIAGNOSTICS.md. Read-only
+WFS-AV telemetry at one-second sample cadence during UI updates plus
+explicit playback/cut events; run ID, elapsed and mapped positions,
+actual committed frame interval, signed source-to-frame distance,
+estimated audio processed clock offset, audio sink epoch/state/error,
+start/stop reason and existing drift reset events. Missing data reported
+as na, not zero. Qt processed time is not acoustic output latency.
+No clock policy, mix, seek, promotion, proxy, renderer or export changes.
+Standalone C++17 tests PASS 200022 checks optimized and ASan/UBSan;
+tested blob identities verified. No Qt SDK or Windows playback in
+assistant environment. Six-file delivery-only snapshot acf697b1d4590a925e495a759a15e5679a0a6b64
+overlays 9d7c586; do not merge. Preserve existing Proxy. Collect 60-120s
+running log after Proxy/audio preparation, including multiple adjoining
+and overlap boundaries and a deliberate pause/resume/seek. Assess
+software drift and sink resets against event context; no repeat of the
+accepted full checklists or universal gapless claim. Independent clock
+redesign only if actual evidence warrants. Automatic Proxy preparation/
+status and final OPT-2.3d/OPT-2 checks remain open.
