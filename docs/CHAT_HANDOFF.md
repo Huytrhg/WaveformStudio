@@ -18,8 +18,12 @@ user confirmed all three targeted retests on 2026-12-01.
 Read OPT2_DUAL_DECODER_PROMOTION_ACCEPTANCE_2026-12-01.md, OPT2_3_INSTANT_SEEK_SEAMLESS_PLAYBACK.md,
 OPT2_3_INDEXED_PREVIEW_PROXY.md, OPT2_3_DUAL_DECODER_PROMOTION.md and
 OPT2_3_STANDBY_STABILIZATION.md. Measured diagnostics checkpoint: d63ab641056c314f8094b6cb012b70dc8e676647.
-Current Boundary Clock Compensation candidate: 375d84fe1c229729ba6eedec099118f97e417f89.
-Read OPT2_3_AV_CLOCK_DIAGNOSTICS.md and OPT2_3_BOUNDARY_CLOCK_COMPENSATION.md; targeted Windows retest pending. Latest accepted rollback remains 9d7c586.
+Measured Boundary Clock Compensation checkpoint: 375d84fe1c229729ba6eedec099118f97e417f89.
+One real rate pulse reduced software offset with audio sink retained;
+one reused standby fallback remained. Current Standby Decoder Recovery
+candidate: 84828b415e38ab430786a516d56d4f1f0bfefcc7. Read OPT2_3_STANDBY_DECODER_RECOVERY.md and
+OPT2_3_BOUNDARY_CLOCK_COMPENSATION.md. Targeted Windows retest pending.
+Latest accepted rollback remains 9d7c586.
 Running Handoff Clock Recovery ACCEPTED by user on 2026-11-30 for all six
 final checklist items, including always-on Snap. See OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY_ACCEPTANCE_2026-11-30.md
 and OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY.md. Earlier accepted runtime: 0ff628ea3a7c865ef4063f949b25094d57429615.
@@ -350,12 +354,12 @@ no assistant-run Windows/HLSL test. See OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-
    Read OPT2_DUAL_DECODER_PROMOTION_ACCEPTANCE_2026-12-01.md; preserve this rollback.
    Do not rerun old acceptance checklists merely to record prior results.
    Preserve root Waveform Lines Doc.md; review if relevant to future scope.
-2. Validate OPT-2.3c Boundary Clock Compensation 375d84f using OPT2_3_BOUNDARY_CLOCK_COMPENSATION.md.
-   User log confirms sink continuity but step-like software clock offset
-   after promotions. Compare repeated runs, compensation events, frame/
-   audio clocks, rate restoration and smoothness. No independent clock
-   rewrite. Automatic import preparation/status and final checks remain.
-   Preserve accepted 9d7c586 rollback.
+2. Validate Standby Decoder Recovery 84828b4 using OPT2_3_STANDBY_DECODER_RECOVERY.md.
+   Actual compensation pulse confirmed at 375d84f, retain unchanged.
+   Retest reused decoder fallback in saved alternating-source project;
+   distinguish successful fresh recovery from no recovery needed.
+   No independent clock rewrite. Automatic Proxy preparation/status
+   deferred by user until after recovery. Preserve accepted 9d7c586.
    Review remaining OPT-2 exit criteria against accepted evidence and
    exact current source. Audit Lines,
    Circular and Filled Spectrum fixed-pixel details, normalized geometry
@@ -774,3 +778,47 @@ promotion counts, actual perceptual smoothness, restore to 1x through
 Pause/Seek/Source Preview. No need to regenerate Proxy. Latest accepted
 rollback remains 9d7c586. OPT-2.3c acceptance pending; automatic Proxy
 preparation/status and final OPT-2.3d/OPT-2 checks remain.
+
+## OPT-2.3 Standby Decoder Recovery candidate (2026-12-01)
+
+Two Windows retest logs at 375d84f: changed arrangement with one promotion
+showed correct no-compensation behavior (94 samples, videoRate=1; last raw
++90ms, conservative lead +22.533ms); no controlled before/after comparison.
+Subsequent alternating-source test (259 lines, 103 WFS-AV snapshots, two
+Play runs, first 79780ms) confirms one actual compensation pulse at
+timeline 6750ms promotion. Start at timeline 7598ms / age 905ms,
+raw +132ms and conservative +65ms; stop at 9466ms / age 2688ms,
+last +54ms and -13.534ms, rate=1, same audio epoch 1. Subsequent
+periodic raw offsets +27,+26,+5,+4ms. No drift-reset or restore-failed.
+Evidence of effective software-clock catch-up in one instance, not
+acoustic measurement or universal synchronization. Five of six
+noncontiguous promotion attempts succeeded, one fallback; one contiguous
+cut also succeeded. Keep compensation unchanged.
+At timeline 13422ms, target 15600ms (30fps frame boundary), reused decoder
+captured correct PTS 15600000us at age486ms. Correction 1 age719ms with
+sink PTS15633333us, correction 2 age1452ms with sink PTS15566667us,
+miss at2153ms. Fallback paint-start34ms, primary committed gate147ms,
+cut-before to media-ready189ms; audio epoch1 stopped and epoch2 started.
+Second run fresh decoder exact image532ms, stable614ms, switch1ms,
+first-live-frame39ms, epoch3 retained. Reuse/timestamp mismatch observed;
+underlying Qt backend cause not proven. User chose recovery before
+Automatic Proxy Preparation & Status, then authorized implementation.
+Candidate 84828b415e38ab430786a516d56d4f1f0bfefcc7; see OPT2_3_STANDBY_DECODER_RECOVERY.md. Preserve 3s lookahead,
+strict stabilization/promotion and original transport. On reused
+decoder correction timeout (before second identical correction), or
+eligible terminal failure, allow one fresh standby attempt if estimated
+remaining budget >=1100ms. Bound to min(2600,2850-firstAge,
+floor(min(remainingTimelineMs,3000)*100/105)-150). Count teardown/open
+in new attempt clock; actual cut uses poll(0), never reopen there.
+If insufficient time keep old correction/fallback. Cancel generations,
+retain independent fallback image; new decoder must independently
+stabilize. No third active decoder, no proxy/audio/compensation changes.
+Pure C++ policy PASS 200018 checks optimized and ASan/UBSan, exact
+tested blobs verified. No Qt SDK/Windows runtime test here. Verified
+five-file delivery 7a47016bab6253a028970ead52f0d9cd4e2640c8 overlays 375d84f, do not merge.
+Retest saved alternating-source project; if correction failure recurs
+inspect recovery-start/opened, promotion-ready recovery=true,
+promoted or safe fallback, audio epochs and rate restoration. No
+guarantee of eliminating every fallback. Latest accepted rollback
+9d7c586. OPT-2.3c and final validation remain open; Automatic Proxy
+Preparation & Status deliberately deferred.

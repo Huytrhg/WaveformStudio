@@ -35,7 +35,7 @@ validated. Do not conflate cache presentation with decoder readiness.
 |---|---|---|
 | OPT-2.3a | Immediate click/release dispatch; bounded exact source image cache; newest drag request wins; measure latency | 2acfefe indexed Proxy Seek/scrub very smooth after ready, confirmed by user; prior c8c42dd and 032ada6 insufficient |
 | OPT-2.3b | Lookahead from visible VideoPlan; separate standby decoder/source and verified prepared frame(s); atomic promotion at adjoining/overlap boundaries | ACCEPTED at 9d7c586 on 2026-12-01; all three targeted retests passed, including large overlap |
-| OPT-2.3c | Continuous project/audio clock across prepared transitions, bounded buffering/recovery; avoid unnecessary audio reset; keep seek/animation state consistent | d63ab64 measured; sink continuity confirmed, post-promotion software offset up to 184ms; bounded compensation candidate 375d84f pending retest, no independent-clock redesign |
+| OPT-2.3c | Continuous project/audio clock across prepared transitions, bounded buffering/recovery; avoid unnecessary audio reset; keep seek/animation state consistent | 375d84f compensation rate pulse effective in one Windows trace; reused standby fallback remains; recovery candidate 84828b4 pending retest; no independent-clock redesign |
 | OPT-2.3d | Cold/warm random Seek, rapid scrub, prepared and unprepared boundaries, A/V, RAM and rendering regressions; final OPT-2 exit criteria | Planned |
 
 2.3a is deliberately passive caching of already committed Preview frames,
@@ -284,3 +284,47 @@ promotion counts, actual perceptual smoothness, restore to 1x through
 Pause/Seek/Source Preview. No need to regenerate Proxy. Latest accepted
 rollback remains 9d7c586. OPT-2.3c acceptance pending; automatic Proxy
 preparation/status and final OPT-2.3d/OPT-2 checks remain.
+
+## OPT-2.3 Standby Decoder Recovery candidate (2026-12-01)
+
+Two Windows retest logs at 375d84f: changed arrangement with one promotion
+showed correct no-compensation behavior (94 samples, videoRate=1; last raw
++90ms, conservative lead +22.533ms); no controlled before/after comparison.
+Subsequent alternating-source test (259 lines, 103 WFS-AV snapshots, two
+Play runs, first 79780ms) confirms one actual compensation pulse at
+timeline 6750ms promotion. Start at timeline 7598ms / age 905ms,
+raw +132ms and conservative +65ms; stop at 9466ms / age 2688ms,
+last +54ms and -13.534ms, rate=1, same audio epoch 1. Subsequent
+periodic raw offsets +27,+26,+5,+4ms. No drift-reset or restore-failed.
+Evidence of effective software-clock catch-up in one instance, not
+acoustic measurement or universal synchronization. Five of six
+noncontiguous promotion attempts succeeded, one fallback; one contiguous
+cut also succeeded. Keep compensation unchanged.
+At timeline 13422ms, target 15600ms (30fps frame boundary), reused decoder
+captured correct PTS 15600000us at age486ms. Correction 1 age719ms with
+sink PTS15633333us, correction 2 age1452ms with sink PTS15566667us,
+miss at2153ms. Fallback paint-start34ms, primary committed gate147ms,
+cut-before to media-ready189ms; audio epoch1 stopped and epoch2 started.
+Second run fresh decoder exact image532ms, stable614ms, switch1ms,
+first-live-frame39ms, epoch3 retained. Reuse/timestamp mismatch observed;
+underlying Qt backend cause not proven. User chose recovery before
+Automatic Proxy Preparation & Status, then authorized implementation.
+Candidate 84828b415e38ab430786a516d56d4f1f0bfefcc7; see OPT2_3_STANDBY_DECODER_RECOVERY.md. Preserve 3s lookahead,
+strict stabilization/promotion and original transport. On reused
+decoder correction timeout (before second identical correction), or
+eligible terminal failure, allow one fresh standby attempt if estimated
+remaining budget >=1100ms. Bound to min(2600,2850-firstAge,
+floor(min(remainingTimelineMs,3000)*100/105)-150). Count teardown/open
+in new attempt clock; actual cut uses poll(0), never reopen there.
+If insufficient time keep old correction/fallback. Cancel generations,
+retain independent fallback image; new decoder must independently
+stabilize. No third active decoder, no proxy/audio/compensation changes.
+Pure C++ policy PASS 200018 checks optimized and ASan/UBSan, exact
+tested blobs verified. No Qt SDK/Windows runtime test here. Verified
+five-file delivery 7a47016bab6253a028970ead52f0d9cd4e2640c8 overlays 375d84f, do not merge.
+Retest saved alternating-source project; if correction failure recurs
+inspect recovery-start/opened, promotion-ready recovery=true,
+promoted or safe fallback, audio epochs and rate restoration. No
+guarantee of eliminating every fallback. Latest accepted rollback
+9d7c586. OPT-2.3c and final validation remain open; Automatic Proxy
+Preparation & Status deliberately deferred.

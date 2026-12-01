@@ -8,7 +8,7 @@ Previous measured diagnostics runtime: d63ab641056c314f8094b6cb012b70dc8e676647
 Base docs HEAD: 8bcfe72018601bc5e8c9dafce3c255bdd0e3153c
 Candidate runtime: 375d84fe1c229729ba6eedec099118f97e417f89
 Delivery-only archive: https://github.com/Huytrhg/WaveformStudio/archive/b17bddc25e9365f89acafc70a782dd4399b2ab27.zip
-Status: candidate; targeted Windows retest pending.
+Status: Windows trace confirms one effective compensation pulse, normal 1x restoration and continuous audio epoch during that pulse. Residual reused standby fallback requires recovery candidate 84828b4; see OPT2_3_STANDBY_DECODER_RECOVERY.md. OPT-2.3c not yet fully accepted.
 
 ## Evidence and authorization
 
@@ -159,3 +159,47 @@ Run CMake, Clean/Rebuild Release. Preserve proxy packs.
    regression; do not claim measured acoustic lip-sync or universal
    gapless playback. Latest accepted rollback remains 9d7c586.
    Automatic Proxy preparation/status and final OPT-2.3d/OPT-2 open.
+
+## OPT-2.3 Standby Decoder Recovery candidate (2026-12-01)
+
+Two Windows retest logs at 375d84f: changed arrangement with one promotion
+showed correct no-compensation behavior (94 samples, videoRate=1; last raw
++90ms, conservative lead +22.533ms); no controlled before/after comparison.
+Subsequent alternating-source test (259 lines, 103 WFS-AV snapshots, two
+Play runs, first 79780ms) confirms one actual compensation pulse at
+timeline 6750ms promotion. Start at timeline 7598ms / age 905ms,
+raw +132ms and conservative +65ms; stop at 9466ms / age 2688ms,
+last +54ms and -13.534ms, rate=1, same audio epoch 1. Subsequent
+periodic raw offsets +27,+26,+5,+4ms. No drift-reset or restore-failed.
+Evidence of effective software-clock catch-up in one instance, not
+acoustic measurement or universal synchronization. Five of six
+noncontiguous promotion attempts succeeded, one fallback; one contiguous
+cut also succeeded. Keep compensation unchanged.
+At timeline 13422ms, target 15600ms (30fps frame boundary), reused decoder
+captured correct PTS 15600000us at age486ms. Correction 1 age719ms with
+sink PTS15633333us, correction 2 age1452ms with sink PTS15566667us,
+miss at2153ms. Fallback paint-start34ms, primary committed gate147ms,
+cut-before to media-ready189ms; audio epoch1 stopped and epoch2 started.
+Second run fresh decoder exact image532ms, stable614ms, switch1ms,
+first-live-frame39ms, epoch3 retained. Reuse/timestamp mismatch observed;
+underlying Qt backend cause not proven. User chose recovery before
+Automatic Proxy Preparation & Status, then authorized implementation.
+Candidate 84828b415e38ab430786a516d56d4f1f0bfefcc7; see OPT2_3_STANDBY_DECODER_RECOVERY.md. Preserve 3s lookahead,
+strict stabilization/promotion and original transport. On reused
+decoder correction timeout (before second identical correction), or
+eligible terminal failure, allow one fresh standby attempt if estimated
+remaining budget >=1100ms. Bound to min(2600,2850-firstAge,
+floor(min(remainingTimelineMs,3000)*100/105)-150). Count teardown/open
+in new attempt clock; actual cut uses poll(0), never reopen there.
+If insufficient time keep old correction/fallback. Cancel generations,
+retain independent fallback image; new decoder must independently
+stabilize. No third active decoder, no proxy/audio/compensation changes.
+Pure C++ policy PASS 200018 checks optimized and ASan/UBSan, exact
+tested blobs verified. No Qt SDK/Windows runtime test here. Verified
+five-file delivery 7a47016bab6253a028970ead52f0d9cd4e2640c8 overlays 375d84f, do not merge.
+Retest saved alternating-source project; if correction failure recurs
+inspect recovery-start/opened, promotion-ready recovery=true,
+promoted or safe fallback, audio epochs and rate restoration. No
+guarantee of eliminating every fallback. Latest accepted rollback
+9d7c586. OPT-2.3c and final validation remain open; Automatic Proxy
+Preparation & Status deliberately deferred.
