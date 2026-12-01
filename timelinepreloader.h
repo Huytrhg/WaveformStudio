@@ -2,6 +2,7 @@
 #define WFS_TIMELINE_PRELOADER_H
 
 #include "timelinepreloadpolicy.h"
+#include "timelinestandbypolicy.h"
 #include <QObject>
 #include <QElapsedTimer>
 #include <QImage>
@@ -36,14 +37,22 @@ private:
     void releaseDecoder();
     void observe(const QVideoFrame &frame);
     void fail(const char *reason);
+    void resetBoundaryState();
+    void requestBoundaryPause();
+    void pauseBoundary();
+    void serviceBoundary();
+    void correctBoundary();
+    bool exactBoundary(const Prepared &prepared) const;
     QMediaPlayer *player_=nullptr;
     QVideoSink *sink_=nullptr;
     QUrl source_;
     WfsFrameCache::Source decoderKey_;
     WfsPreload::Request job_;
-    std::optional<Prepared> result_,boundaryReady_;
-    QElapsedTimer jobClock_,seekClock_,idleClock_;
-    quint64 generation_=0;
+    std::optional<Prepared> result_,boundaryReady_,boundaryCandidate_;
+    QElapsedTimer jobClock_,seekClock_,idleClock_,boundaryClock_,exactClock_;
+    quint64 generation_=0,boundaryGeneration_=0;
+    WfsStandby::Stage boundaryStage_=WfsStandby::Stage::Acquire;
+    int boundaryCorrections_=0;
     bool busy_=false,issued_=false,primed_=false;
 };
 #endif

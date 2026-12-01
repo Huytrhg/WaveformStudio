@@ -6,6 +6,7 @@
 #include <QVideoFrame>
 #include <QDebug>
 #include <QSize>
+#include <QMetaObject>
 #include <utility>
 
 namespace {
@@ -17,6 +18,15 @@ constexpr qsizetype maxPreparedBytes=8*1024*1024;
 
 TimelinePreloader::~TimelinePreloader(){cancel();}
 
+void TimelinePreloader::resetBoundaryState()
+{
+    ++boundaryGeneration_;
+    boundaryStage_=WfsStandby::Stage::Acquire;
+    boundaryReady_.reset();boundaryCandidate_.reset();
+    boundaryClock_.invalidate();exactClock_.invalidate();
+    boundaryCorrections_=0;
+}
+
 void TimelinePreloader::releaseDecoder()
 {
     // Called by transport/poll, not by the frame callback. A fresh decoder
@@ -24,7 +34,7 @@ void TimelinePreloader::releaseDecoder()
     ++generation_;
     auto *old=player_;
     player_=nullptr;sink_=nullptr;source_=QUrl();decoderKey_={};
-    idleClock_.invalidate();boundaryReady_.reset();
+    idleClock_.invalidate();resetBoundaryState();
     if(old){
         old->stop();
         old->setVideoOutput(nullptr);
@@ -39,7 +49,7 @@ void TimelinePreloader::cancel(bool keepDecoder)
         <<"purpose="<<purposeName(job_.purpose)<<"timelineMs="<<job_.timelineMs
         <<"targetMs="<<job_.sourceMs<<"ageMs="<<jobClock_.elapsed()<<"retained="<<retain;
     busy_=issued_=primed_=false;
-    job_={};result_.reset();boundaryReady_.reset();jobClock_.invalidate();seekClock_.invalidate();
+    job_={};result_.reset();resetBoundaryState();jobClock_.invalidate();seekClock_.invalidate();
     if(retain){
         if(player_->playbackState()==QMediaPlayer::PlayingState)player_->pause();
         idleClock_.restart();
@@ -49,7 +59,7 @@ void TimelinePreloader::cancel(bool keepDecoder)
 void TimelinePreloader::start(const WfsPreload::Request &request)
 {
     if(busy_ || !request.valid())return;
-    result_.reset();boundaryReady_.reset();job_=request;busy_=true;issued_=primed_=false;
+    result_.reset();resetBoundaryState();job_=request;busy_=true;issued_=primed_=false;
     jobClock_.restart();seekClock_.invalidate();idleClock_.invalidate();
     const bool reused=player_ && decoderKey_==request.source &&
         player_->mediaStatus()!=QMediaPlayer::InvalidMedia;
@@ -77,10 +87,19 @@ void TimelinePreloader::fail(const char *reason)
     busy_=false;
     qInfo().noquote()<<"WFS-PRELOAD miss"<<"purpose="<<purposeName(job_.purpose)
         <<"timelineMs="<<job_.timelineMs<<"targetMs="<<job_.sourceMs
-        <<"ageMs="<<jobClock_.elapsed()<<"reason="<<reason;
+        <<"ageMs="<<jobClock_.elapsed()<<"reason="<<reason
+        <<"corrections="<<boundaryCorrections_;
+    resetBoundaryState();
     // poll() owns failure handling, outside videoFrameChanged.
     if(player_ && player_->mediaStatus()==QMediaPlayer::InvalidMedia)releaseDecoder();
-    else if(player_){player_->pause();idleClock_.restart();}
+    else if(player_){
+        player_->pause();
+        // A failed boundary stabilization must not leave a moving standby
+        // decoder consuming resources. Retain only a stopped/paused one.
+        if(job_.purpose==WfsPreload::Purpose::Boundary &&
+           player_->playbackState()==QMediaPlayer::PlayingState)releaseDecoder();
+        else idleClock_.restart();
+    }
 }
 
 void TimelinePreloader::poll()
@@ -91,7 +110,21 @@ void TimelinePreloader::poll()
             qInfo().noquote()<<"WFS-PRELOAD idle-release";
             releaseDecoder();
         }
+        else if(boundaryStage_==WfsStandby::Stage::Stable && boundaryReady_ &&
+                !exactBoundary(*boundaryReady_)){
+            // A late backend callback may invalidate an already stable
+            // decoder. Revoke its promotion evidence before the cut.
+            qInfo().noquote()<<"WFS-PRELOAD promotion-invalidated"
+                <<"timelineMs="<<job_.timelineMs<<"targetMs="<<job_.sourceMs
+                <<"playerMs="<<player_->position()<<"corrections="<<boundaryCorrections_;
+            boundaryCandidate_=std::move(boundaryReady_);boundaryReady_.reset();
+            busy_=true;
+            requestBoundaryPause();
+        }
         return;
+    }
+    if(job_.purpose==WfsPreload::Purpose::Boundary && boundaryStage_!=WfsStandby::Stage::Acquire){
+        serviceBoundary();return;
     }
     const auto timeout=job_.purpose==WfsPreload::Purpose::Boundary?
         WfsPreload::boundaryTimeoutMs:WfsPreload::scrubTimeoutMs;
@@ -110,7 +143,12 @@ void TimelinePreloader::poll()
         if(player_->position()==job_.sourceMs)observe(sink_->videoFrame());
         else player_->setPosition(job_.sourceMs);
     }
-    if(busy_ && issued_ && !primed_ && seekClock_.elapsed()>=WfsPreload::primeAfterMs){
+    // A synchronous frame from setPosition may have started stabilization.
+    // Never issue Play once an exact boundary image has been captured.
+    const bool boundary=job_.purpose==WfsPreload::Purpose::Boundary;
+    if(boundary && boundaryStage_!=WfsStandby::Stage::Acquire)return;
+    const int primeAfter=boundary?WfsStandby::primeAfterMs:WfsPreload::primeAfterMs;
+    if(busy_ && issued_ && !primed_ && seekClock_.elapsed()>=primeAfter){
         primed_=true;
         player_->play();
     }
@@ -119,6 +157,8 @@ void TimelinePreloader::poll()
 void TimelinePreloader::observe(const QVideoFrame &frame)
 {
     if(!busy_ || !issued_ || !player_ || player_->source()!=source_ || !frame.isValid())return;
+    const bool boundary=job_.purpose==WfsPreload::Purpose::Boundary;
+    if(!WfsStandby::canCapture(boundary,boundaryStage_))return;
     const auto start=frame.startTime(),end=frame.endTime();
     if(!WfsPreload::exactImageFor(job_,decoderKey_,job_.sourceMs,start,end))return;
     QImage image=frame.toImage();
@@ -131,21 +171,136 @@ void TimelinePreloader::observe(const QVideoFrame &frame)
     auto owned=image.copy();
     if(owned.isNull())return;
     result_=Prepared{job_,std::move(owned),start,end};
+    if(boundary){
+        // The image is usable as a fallback now, but it is NOT evidence
+        // that the decoder has stopped at the requested position.
+        boundaryCandidate_=result_;
+        requestBoundaryPause();
+        qInfo().noquote()<<"WFS-PRELOAD image-ready"<<"purpose=boundary"
+            <<"timelineMs="<<job_.timelineMs<<"targetMs="<<job_.sourceMs
+            <<"ptsUs="<<start<<"ageMs="<<jobClock_.elapsed()
+            <<"corrections="<<boundaryCorrections_;
+        return;
+    }
     busy_=false;
     qInfo().noquote()<<"WFS-PRELOAD ready"<<"purpose="<<purposeName(job_.purpose)
         <<"timelineMs="<<job_.timelineMs<<"targetMs="<<job_.sourceMs
         <<"ptsUs="<<start<<"ageMs="<<jobClock_.elapsed();
-    // Do not call back into QMediaPlayer from inside its sink callback.
-    // Further frames are ignored; take() pauses outside this callback.
+    // Scrub behavior is unchanged: take() pauses outside this callback.
 }
 
 std::optional<TimelinePreloader::Prepared> TimelinePreloader::take()
 {
-    if(result_ && player_){
+    if(result_ && player_ && result_->request.purpose==WfsPreload::Purpose::Scrub){
         player_->pause();idleClock_.restart();
-        if(result_->request.purpose==WfsPreload::Purpose::Boundary)boundaryReady_=result_;
     }
     auto out=std::move(result_);result_.reset();return out;
+}
+
+bool TimelinePreloader::exactBoundary(const Prepared &p) const
+{
+    if(!player_ || !sink_ || p.image.isNull())return false;
+    const auto status=player_->mediaStatus();
+    const bool usable=player_->source()==source_ && player_->hasVideo() &&
+        player_->duration()>job_.sourceMs &&
+        (status==QMediaPlayer::LoadedMedia || status==QMediaPlayer::BufferedMedia ||
+         status==QMediaPlayer::BufferingMedia || status==QMediaPlayer::StalledMedia);
+    const auto frame=sink_->videoFrame();
+    return frame.isValid() && WfsHandoff::promotable(
+        p.request==job_ && decoderKey_==job_.source,
+        player_->playbackState()==QMediaPlayer::PausedState,usable,
+        job_.sourceMs,player_->duration(),player_->position(),
+        p.startUs,p.endUs,frame.startTime(),frame.endTime());
+}
+
+void TimelinePreloader::requestBoundaryPause()
+{
+    boundaryStage_=WfsStandby::Stage::PausePending;
+    // Queue immediately instead of waiting for the 20ms transport poll.
+    // Never invoke QMediaPlayer::pause from inside videoFrameChanged.
+    // The generation also protects a recycled/promoted player from old
+    // queued requests after a cancel or a new boundary job.
+    const auto ticket=++boundaryGeneration_;
+    QMetaObject::invokeMethod(this,[this,ticket]{
+        if(WfsStandby::canPause(busy_,boundaryStage_,ticket,boundaryGeneration_))
+            pauseBoundary();
+    },Qt::QueuedConnection);
+}
+
+void TimelinePreloader::pauseBoundary()
+{
+    if(!player_ || !busy_ || boundaryStage_!=WfsStandby::Stage::PausePending)return;
+    boundaryStage_=WfsStandby::Stage::Settling;
+    boundaryClock_.restart();exactClock_.invalidate();
+    player_->pause();
+}
+
+void TimelinePreloader::correctBoundary()
+{
+    if(!player_ || player_->playbackState()!=QMediaPlayer::PausedState ||
+       !player_->isSeekable() || !WfsStandby::canCorrect(boundaryCorrections_) ||
+       WfsStandby::expired(jobClock_.elapsed())){
+        fail("boundary-correction-unavailable");return;
+    }
+    ++boundaryCorrections_;
+    const auto frame=sink_->videoFrame();
+    qInfo().noquote()<<"WFS-PRELOAD stabilize-reseek"
+        <<"timelineMs="<<job_.timelineMs<<"targetMs="<<job_.sourceMs
+        <<"playerMs="<<player_->position()<<"ptsUs="<<frame.startTime()
+        <<"attempt="<<boundaryCorrections_<<"ageMs="<<jobClock_.elapsed();
+    // Keep result_ available for the presentation-only fallback. Discard
+    // the old candidate and arm the next phase BEFORE setPosition, which
+    // may synchronously produce the corrected frame.
+    boundaryReady_.reset();boundaryCandidate_.reset();
+    boundaryStage_=WfsStandby::Stage::Correcting;
+    ++boundaryGeneration_;boundaryClock_.restart();exactClock_.invalidate();
+    player_->setPosition(job_.sourceMs);
+    // No Play/prime in a corrective seek.
+}
+
+void TimelinePreloader::serviceBoundary()
+{
+    using WfsStandby::Stage;
+    using WfsStandby::Action;
+    if(!player_ || !sink_)return;
+    if(WfsStandby::expired(jobClock_.elapsed())){
+        fail("boundary-stabilization-deadline");return;
+    }
+    if(player_->mediaStatus()==QMediaPlayer::InvalidMedia){
+        fail("invalid-media");return;
+    }
+    if(boundaryStage_==Stage::PausePending)pauseBoundary();
+    const bool paused=player_->playbackState()==QMediaPlayer::PausedState;
+    if(boundaryStage_==Stage::Correcting){
+        // Some backends retain an exact private-sink frame without a new
+        // notification. This still requires the original exact PTS gate.
+        if(paused && player_->position()==job_.sourceMs)
+            observe(sink_->videoFrame());
+        if(boundaryStage_!=Stage::Correcting)return;
+        const auto action=WfsStandby::correction(paused,boundaryClock_.elapsed(),
+                                                jobClock_.elapsed(),boundaryCorrections_);
+        if(action==Action::Correct)correctBoundary();
+        else if(action==Action::Fail)fail("boundary-correction-timeout");
+        return;
+    }
+    if(boundaryStage_!=Stage::Settling)return;
+    const bool exact=boundaryCandidate_ && exactBoundary(*boundaryCandidate_);
+    if(exact){
+        if(!exactClock_.isValid())exactClock_.start();
+    }else exactClock_.invalidate();
+    const auto action=WfsStandby::settle(paused,exact,
+        exactClock_.isValid()?exactClock_.elapsed():-1,boundaryClock_.elapsed(),
+        jobClock_.elapsed(),boundaryCorrections_);
+    if(action==Action::Correct){correctBoundary();return;}
+    if(action==Action::Fail){fail("boundary-stabilization-failed");return;}
+    if(action!=Action::Ready)return;
+    boundaryReady_=std::move(boundaryCandidate_);boundaryCandidate_.reset();
+    boundaryStage_=Stage::Stable;busy_=false;idleClock_.restart();
+    qInfo().noquote()<<"WFS-PRELOAD promotion-ready"
+        <<"timelineMs="<<job_.timelineMs<<"targetMs="<<job_.sourceMs
+        <<"playerMs="<<player_->position()<<"ptsUs="<<boundaryReady_->startUs
+        <<"quietMs="<<exactClock_.elapsed()<<"ageMs="<<jobClock_.elapsed()
+        <<"corrections="<<boundaryCorrections_;
 }
 
 void TimelinePreloader::watchSink()
@@ -160,9 +315,12 @@ std::optional<TimelinePreloader::Promotion> TimelinePreloader::takePromotable(
     const WfsPreload::Request &request,qint64 sourceEndMs)
 {
     if(!player_ || !sink_ || busy_ || !boundaryReady_ ||
+       boundaryStage_!=WfsStandby::Stage::Stable ||
        request.purpose!=WfsPreload::Purpose::Boundary){
         qInfo().noquote()<<"WFS-HANDOFF rejected"<<"reason=not-prepared"
-            <<"busy="<<busy_<<"timelineMs="<<request.timelineMs<<"targetMs="<<request.sourceMs;
+            <<"busy="<<busy_<<"stage="<<int(boundaryStage_)
+            <<"corrections="<<boundaryCorrections_
+            <<"timelineMs="<<request.timelineMs<<"targetMs="<<request.sourceMs;
         return {};
     }
     const auto status=player_->mediaStatus();
@@ -189,7 +347,7 @@ std::optional<TimelinePreloader::Promotion> TimelinePreloader::takePromotable(
     // Its private sink remains with it. Revoke all old callback generations.
     ++generation_;QObject::disconnect(sink_,nullptr,this,nullptr);
     player_=nullptr;sink_=nullptr;source_=QUrl();decoderKey_={};
-    busy_=issued_=primed_=false;job_={};result_.reset();boundaryReady_.reset();
+    busy_=issued_=primed_=false;job_={};result_.reset();resetBoundaryState();
     idleClock_.invalidate();jobClock_.invalidate();seekClock_.invalidate();
     return promotion;
 }
