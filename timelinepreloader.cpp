@@ -2,6 +2,7 @@
 #include "timelineproxypolicy.h"
 #include "timelinehandoffpolicy.h"
 #include "timelinerecoverypolicy.h"
+#include "timelineframeboundarypolicy.h"
 #include <QMediaPlayer>
 #include <QVideoSink>
 #include <QVideoFrame>
@@ -17,6 +18,7 @@ const char *purposeName(WfsPreload::Purpose purpose) {
 constexpr qsizetype maxPreparedBytes=8*1024*1024;
 static_assert(WfsRecovery::lookaheadMs==WfsPreload::lookaheadMs,"Recovery lookahead must match transport");
 static_assert(WfsRecovery::maxFreshBudgetMs==WfsStandby::stabilizationDeadlineMs,"Recovery must obey standby deadline");
+static_assert(WfsFrameBoundary::returnLimitMs==WfsStandby::correctionDeadlineMs,"Detour return uses the original correction deadline");
 }
 
 TimelinePreloader::~TimelinePreloader(){cancel();}
@@ -28,6 +30,8 @@ void TimelinePreloader::resetBoundaryState()
     boundaryReady_.reset();boundaryCandidate_.reset();
     boundaryClock_.invalidate();exactClock_.invalidate();
     boundaryCorrections_=0;
+    frameDetourUsed_=false;frameDetourAwayMs_=-1;frameDetourBudgetMs_=0;
+    frameDetourClock_.invalidate();
 }
 
 void TimelinePreloader::resetRecoveryState()
@@ -211,6 +215,9 @@ void TimelinePreloader::poll(qint64 recoveryRemainingMs)
 void TimelinePreloader::observe(const QVideoFrame &frame)
 {
     if(!busy_ || !issued_ || !player_ || player_->source()!=source_ || !frame.isValid())return;
+    // Outward evidence is read only from poll(), not captured into
+    // the target-image cache or allowed to queue Pause/Promotion.
+    if(frameDetourAwayMs_>=0)return;
     const bool boundary=job_.purpose==WfsPreload::Purpose::Boundary;
     if(!WfsStandby::canCapture(boundary,boundaryStage_))return;
     const auto start=frame.startTime(),end=frame.endTime();
@@ -291,13 +298,25 @@ void TimelinePreloader::pauseBoundary()
 
 void TimelinePreloader::correctBoundary()
 {
-    if(!player_ || player_->playbackState()!=QMediaPlayer::PausedState ||
+    if(!player_ || !sink_ || player_->playbackState()!=QMediaPlayer::PausedState ||
        !player_->isSeekable() || !WfsStandby::canCorrect(boundaryCorrections_) ||
        WfsStandby::expired(jobClock_.elapsed())){
         fail("boundary-correction-unavailable");return;
     }
     ++boundaryCorrections_;
     const auto frame=sink_->videoFrame();
+    const auto neighbor=WfsFrameBoundary::neighbor(
+        job_.purpose==WfsPreload::Purpose::Boundary && boundaryCandidate_ &&
+        boundaryCandidate_->request==job_ && decoderKey_==job_.source &&
+        player_->source()==source_ && player_->hasVideo() && frame.isValid(),
+        frameDetourUsed_,job_.sourceMs,player_->duration(),player_->position(),
+        boundaryCandidate_?boundaryCandidate_->startUs:-1,
+        boundaryCandidate_?boundaryCandidate_->endUs:-1,frame.startTime(),frame.endTime());
+    const qint64 attemptDeadline=recoveryAttempted_?
+        recoveryBudgetMs_:WfsStandby::stabilizationDeadlineMs;
+    const auto detourBudget=neighbor?WfsFrameBoundary::budget(
+        jobClock_.elapsed(),attemptDeadline,recoveryRemainingMs_,
+        WfsRecovery::lookaheadMs,WfsRecovery::cutGuardMs):0;
     qInfo().noquote()<<"WFS-PRELOAD stabilize-reseek"
         <<"timelineMs="<<job_.timelineMs<<"targetMs="<<job_.sourceMs
         <<"playerMs="<<player_->position()<<"ptsUs="<<frame.startTime()
@@ -308,8 +327,65 @@ void TimelinePreloader::correctBoundary()
     boundaryReady_.reset();boundaryCandidate_.reset();
     boundaryStage_=WfsStandby::Stage::Correcting;
     ++boundaryGeneration_;boundaryClock_.restart();exactClock_.invalidate();
+    frameDetourAwayMs_=-1;frameDetourBudgetMs_=0;frameDetourClock_.invalidate();
+    if(neighbor && detourBudget>0){
+        frameDetourUsed_=true;frameDetourAwayMs_=qint64(*neighbor);
+        frameDetourBudgetMs_=qint64(detourBudget);frameDetourClock_.start();
+        qInfo().noquote()<<"WFS-PRELOAD frame-detour-start"
+            <<"timelineMs="<<job_.timelineMs<<"targetMs="<<job_.sourceMs
+            <<"awayMs="<<frameDetourAwayMs_<<"sinkPtsUs="<<frame.startTime()
+            <<"ageMs="<<jobClock_.elapsed()<<"budgetMs="<<frameDetourBudgetMs_
+            <<"attempt="<<boundaryCorrections_<<"recovery="<<recoveryAttempted_;
+        player_->setPosition(frameDetourAwayMs_);
+        return;
+    }
+    if(neighbor)qInfo().noquote()<<"WFS-PRELOAD frame-detour-skipped"
+        <<"timelineMs="<<job_.timelineMs<<"targetMs="<<job_.sourceMs
+        <<"ageMs="<<jobClock_.elapsed()<<"remainingMs="<<recoveryRemainingMs_;
     player_->setPosition(job_.sourceMs);
     // No Play/prime in a corrective seek.
+}
+
+void TimelinePreloader::serviceFrameDetour()
+{
+    using WfsFrameBoundary::Outward;
+    const auto frame=sink_->videoFrame();
+    const auto status=player_->mediaStatus();
+    const bool usable=player_->source()==source_ && decoderKey_==job_.source &&
+        player_->hasVideo() && player_->duration()>frameDetourAwayMs_ &&
+        player_->isSeekable() && player_->playbackState()==QMediaPlayer::PausedState &&
+        frame.isValid() &&
+        (status==QMediaPlayer::LoadedMedia || status==QMediaPlayer::BufferedMedia ||
+         status==QMediaPlayer::BufferingMedia || status==QMediaPlayer::StalledMedia);
+    const auto action=WfsFrameBoundary::outward(usable,frameDetourClock_.elapsed(),
+        frameDetourBudgetMs_,recoveryRemainingMs_,WfsRecovery::cutGuardMs,
+        job_.sourceMs,frameDetourAwayMs_,player_->position(),frame.startTime(),frame.endTime());
+    if(action==Outward::Abort){abortFrameDetour("outward-timeout-or-cut");return;}
+    if(action!=Outward::Return)return;
+    qInfo().noquote()<<"WFS-PRELOAD frame-detour-return"
+        <<"timelineMs="<<job_.timelineMs<<"targetMs="<<job_.sourceMs
+        <<"awayMs="<<frameDetourAwayMs_<<"playerMs="<<player_->position()
+        <<"ptsUs="<<frame.startTime()<<"endUs="<<frame.endTime()
+        <<"detourAgeMs="<<frameDetourClock_.elapsed();
+    // The actual outward frame has been verified. Arm normal exact-target
+    // capture before the return seek; do not reset the attempt deadline.
+    frameDetourAwayMs_=-1;boundaryClock_.restart();
+    player_->setPosition(job_.sourceMs);
+}
+
+void TimelinePreloader::abortFrameDetour(const char *reason)
+{
+    qInfo().noquote()<<"WFS-PRELOAD frame-detour-abort"
+        <<"timelineMs="<<job_.timelineMs<<"targetMs="<<job_.sourceMs
+        <<"reason="<<reason<<"awayMs="<<frameDetourAwayMs_
+        <<"detourAgeMs="<<frameDetourClock_.elapsed()<<"ageMs="<<jobClock_.elapsed();
+    frameDetourAwayMs_=-1;frameDetourBudgetMs_=0;frameDetourClock_.invalidate();
+    // Do not issue another seek/reopen at the actual cut. An old exact
+    // still remains available, but the decoder is not promotable.
+    if(recoveryRemainingMs_<=WfsRecovery::cutGuardMs){fail(reason,false);return;}
+    if(tryFreshRecovery(reason))return;
+    if(WfsStandby::canCorrect(boundaryCorrections_))correctBoundary();
+    else fail(reason,false);
 }
 
 void TimelinePreloader::serviceBoundary()
@@ -323,9 +399,14 @@ void TimelinePreloader::serviceBoundary()
     if(player_->mediaStatus()==QMediaPlayer::InvalidMedia){
         fail("invalid-media");return;
     }
+    if(frameDetourClock_.isValid() && WfsFrameBoundary::expired(
+            frameDetourClock_.elapsed(),frameDetourBudgetMs_)){
+        abortFrameDetour("frame-detour-deadline");return;
+    }
     if(boundaryStage_==Stage::PausePending)pauseBoundary();
     const bool paused=player_->playbackState()==QMediaPlayer::PausedState;
     if(boundaryStage_==Stage::Correcting){
+        if(frameDetourAwayMs_>=0){serviceFrameDetour();return;}
         // Some backends retain an exact private-sink frame without a new
         // notification. This still requires the original exact PTS gate.
         if(paused && player_->position()==job_.sourceMs)
@@ -359,7 +440,9 @@ void TimelinePreloader::serviceBoundary()
         <<"timelineMs="<<job_.timelineMs<<"targetMs="<<job_.sourceMs
         <<"playerMs="<<player_->position()<<"ptsUs="<<boundaryReady_->startUs
         <<"quietMs="<<exactClock_.elapsed()<<"ageMs="<<jobClock_.elapsed()
-        <<"corrections="<<boundaryCorrections_<<"recovery="<<recoveryAttempted_;
+        <<"corrections="<<boundaryCorrections_<<"recovery="<<recoveryAttempted_
+        <<"frameDetour="<<frameDetourClock_.isValid();
+    frameDetourClock_.invalidate();frameDetourBudgetMs_=0;
 }
 
 void TimelinePreloader::watchSink()
