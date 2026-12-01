@@ -34,6 +34,7 @@ qt_add_executable(WaveformStudio
     timelinepreloadpolicy.h
     timelinehandoffpolicy.h
     timelinestandbypolicy.h
+    timelinerecoverypolicy.h
     timelinepreloader.h
     timelinepreloader.cpp
     timelineproxypolicy.h

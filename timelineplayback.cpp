@@ -404,7 +404,29 @@ void TimelinePlayback::servicePreload()
 {
     if(!active_)return;
     if(window_->timelineExportRunning){cancelPreload();return;}
-    preloader_.poll();collectPreload(true);
+    // Only a live, matching upcoming boundary can spend time reopening
+    // standby. Read the outgoing player clock as tick() does; position_
+    // may still describe the preceding tick. No extra project clock.
+    qint64 remaining=0;
+    const auto *player=window_->player;
+    if(running_ && phase_==Phase::Media && !seekTimer_.isActive() &&
+       !refreshQueued_ && !window_->timelineWidget->hasActiveGesture() &&
+       preloadWanted_.purpose==WfsPreload::Purpose::Boundary &&
+       preloadWanted_==preloadAttempted_ &&
+       preloadWanted_.timelineMs==segment_.end &&
+       player->source()==cacheDecoderSource_ && cacheDecoderKey_.valid() &&
+       player->playbackState()==QMediaPlayer::PlayingState &&
+       player->mediaStatus()!=QMediaPlayer::StalledMedia &&
+       player->mediaStatus()!=QMediaPlayer::InvalidMedia &&
+       player->mediaStatus()!=QMediaPlayer::EndOfMedia &&
+       (rateMatches(player->playbackRate(),1.0) ||
+        rateMatches(player->playbackRate(),WfsClockCompensation::boostRate))){
+        const qint64 mapped=qint64(segment_.start)+player->position()-qint64(segment_.sourceIn);
+        const auto livePosition=qMax(position_,qBound<qint64>(
+            qint64(segment_.start),mapped,qint64(segment_.end)));
+        remaining=qMax<qint64>(0,qint64(segment_.end)-livePosition);
+    }
+    preloader_.poll(remaining);collectPreload(true);
     if(!seekTimer_.isActive()){
         if(phase_!=Phase::Media || !running_ ||
            !WfsPreload::inLookahead(position_,segment_.end))return;

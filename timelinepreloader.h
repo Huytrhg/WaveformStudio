@@ -26,7 +26,9 @@ public:
     explicit TimelinePreloader(QObject *parent=nullptr):QObject(parent){}
     ~TimelinePreloader() override;
     void start(const WfsPreload::Request &request);
-    void poll();
+    // A positive remaining project-clock distance permits a single fresh
+    // retry. Default zero at the actual cut: never reopen there.
+    void poll(qint64 recoveryRemainingMs=0);
     void cancel(bool keepDecoder=false);
     bool busy() const {return busy_;}
     std::optional<Prepared> take();
@@ -36,7 +38,10 @@ private:
     void watchSink();
     void releaseDecoder();
     void observe(const QVideoFrame &frame);
-    void fail(const char *reason);
+    void fail(const char *reason,bool allowRecovery=true);
+    void openDecoder(const WfsPreload::Request &request);
+    void resetRecoveryState();
+    bool tryFreshRecovery(const char *reason);
     void resetBoundaryState();
     void requestBoundaryPause();
     void pauseBoundary();
@@ -53,6 +58,8 @@ private:
     quint64 generation_=0,boundaryGeneration_=0;
     WfsStandby::Stage boundaryStage_=WfsStandby::Stage::Acquire;
     int boundaryCorrections_=0;
+    bool firstAttemptReused_=false,recoveryAttempted_=false;
+    qint64 recoveryRemainingMs_=0,recoveryBudgetMs_=0;
     bool busy_=false,issued_=false,primed_=false;
 };
 #endif
