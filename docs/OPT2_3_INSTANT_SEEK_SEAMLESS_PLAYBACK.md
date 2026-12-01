@@ -35,7 +35,7 @@ validated. Do not conflate cache presentation with decoder readiness.
 |---|---|---|
 | OPT-2.3a | Immediate click/release dispatch; bounded exact source image cache; newest drag request wins; measure latency | 2acfefe indexed Proxy Seek/scrub very smooth after ready, confirmed by user; prior c8c42dd and 032ada6 insufficient |
 | OPT-2.3b | Lookahead from visible VideoPlan; separate standby decoder/source and verified prepared frame(s); atomic promotion at adjoining/overlap boundaries | ACCEPTED at 9d7c586 on 2026-12-01; all three targeted retests passed, including large overlap |
-| OPT-2.3c | Continuous project/audio clock across prepared transitions, bounded buffering/recovery; avoid unnecessary audio reset; keep seek/animation state consistent | 375d84f compensation rate pulse effective in one Windows trace; reused standby fallback remains; recovery candidate 84828b4 pending retest; no independent-clock redesign |
+| OPT-2.3c | Continuous project/audio clock across prepared transitions, bounded buffering/recovery; avoid unnecessary audio reset; keep seek/animation state consistent | 375d84f effective compensation confirmed; 84828b4 measured 14/15 promotions, one fresh recovery also failed; verified two-step frame detour candidate 47f8466 pending retest; no independent-clock redesign |
 | OPT-2.3d | Cold/warm random Seek, rapid scrub, prepared and unprepared boundaries, A/V, RAM and rendering regressions; final OPT-2 exit criteria | Planned |
 
 2.3a is deliberately passive caching of already committed Preview frames,
@@ -328,3 +328,52 @@ promoted or safe fallback, audio epochs and rate restoration. No
 guarantee of eliminating every fallback. Latest accepted rollback
 9d7c586. OPT-2.3c and final validation remain open; Automatic Proxy
 Preparation & Status deliberately deferred.
+
+## OPT-2.3 Standby Frame Boundary Recovery candidate (2026-12-01)
+
+User supplied three complete Play runs at 84828b4, same alternating-source
+project ending at 87712ms. Recounted actual 613 lines, 290 WFS-AV clock
+records (287 with audio sink), 14/15 noncontiguous promotions, 3/3
+contiguous cuts. First-live-frame 36..58ms, switchMs 1..2ms. Wall durations
+87964, 88139, 87862ms. Run1 audio epoch1, run2 epoch2->3 at fallback,
+run3 epoch4. Five rate pulses; all restored 1x, no pulse-related sink
+reset, drift-reset or reported audio-device error. Keep compensation.
+
+Run2 timeline13422ms / source15600ms reused standby image-ready age457,
+correction1 age625 with playerMs15600 and sinkPTS15633333us. Recovery
+at1327ms (remaining1653ms, budget1424ms), replacement/open request19ms.
+Fresh image-ready493ms; still next frame at correction1 age641, previous
+frame PTS15566667us at correction2 age1368. Miss fresh-recovery-deadline
+age1455. Fallback exact prepared image paint-start54ms, primary gate141ms,
+cut-before to media-ready188ms, audio epoch2->3. Run1/run3 passed same cut
+without fresh recovery. Thus replacement alone does not solve the adjacent
+frame mismatch; backend handling of same-position seeks at frame boundaries
+is a hypothesis, not a proven Qt-internal cause. User approved focused
+two-step correction ("OK bạn") before automatic Proxy preparation.
+
+Candidate 47f8466bce01e963e3ed8b9729582a4067692ddb; see OPT2_3_STANDBY_FRAME_BOUNDARY_RECOVERY.md.
+Only TimelinePreloader and new pure helper/build/test files changed.
+Known exact target candidate, paused seekable matching decoder clock at
+target, known adjacent wrong sink interval (gap <=1000us, each width
+<=100000us) enable one detour per decoder attempt if time permits.
+Choose temporary position outside both intervals inside source, preferably
+earlier, step max(80ms,2*ceil(max interval width/1000)+17ms).
+Example target15600, next frame interval modeled at30fps ->15515ms.
+Ignore outward callbacks for image capture. Poll requires paused matching
+decoder, actual clock at temporary position and actual private-sink
+interval covers temporary position but excludes original target. Then
+seek original target, normal exact capture/quiet/promotion. One existing
+correction slot, no extra decoder/Play or new job deadline. Outward <=350ms,
+return <=700ms, entire detour <=1120ms, minimum available >=500ms.
+Budget capped by existing attempt deadline and conservative remaining
+cut time (1.05x allowance,150ms guard). No new detour or verified return
+at actual cut. Failed detour uses bounded fresh recovery/ordinary
+correction if eligible or safe fallback; original exact still preserved.
+Old strict gate, standby/recovery constants, transport, audio, compensation,
+Proxy, export and renderer unchanged. Pure C++17 helper checks PASS
+200034 optimized and ASan/UBSan, exact blobs verified. No Qt SDK/Windows
+execution here. Four-file delivery-only snapshot 50bbe478f175e7be3481eaeab221f4c18617403d
+overlays 84828b4; do not merge. Targeted Windows retest pending. Keep
+9d7c586 accepted rollback; OPT-2.3c not fully accepted. Automatic Proxy
+Preparation & Status remains deferred. No claim of universal gapless
+playback or actual acoustic/display latency.
