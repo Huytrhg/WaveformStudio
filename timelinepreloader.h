@@ -12,8 +12,8 @@ class QMediaPlayer;
 class QVideoSink;
 class QVideoFrame;
 
-// An isolated, muted, one-job image decoder. Never routes raw frames to
-// SpectrumDisplay, changes the primary player, or satisfies its seek gate.
+// Isolated standby decoder. Only a verified boundary job can transfer
+// ownership of the paused player and its private sink to active Preview.
 class TimelinePreloader final : public QObject {
 public:
     struct Prepared {
@@ -21,6 +21,7 @@ public:
         QImage image;
         qint64 startUs=-1,endUs=-1;
     };
+    struct Promotion {QMediaPlayer *player=nullptr; Prepared prepared; double rate=0;};
     explicit TimelinePreloader(QObject *parent=nullptr):QObject(parent){}
     ~TimelinePreloader() override;
     void start(const WfsPreload::Request &request);
@@ -28,7 +29,10 @@ public:
     void cancel(bool keepDecoder=false);
     bool busy() const {return busy_;}
     std::optional<Prepared> take();
+    std::optional<Promotion> takePromotable(const WfsPreload::Request &request,qint64 sourceEndMs);
+    void recycle(QMediaPlayer *player,const WfsFrameCache::Source &source);
 private:
+    void watchSink();
     void releaseDecoder();
     void observe(const QVideoFrame &frame);
     void fail(const char *reason);
@@ -37,7 +41,7 @@ private:
     QUrl source_;
     WfsFrameCache::Source decoderKey_;
     WfsPreload::Request job_;
-    std::optional<Prepared> result_;
+    std::optional<Prepared> result_,boundaryReady_;
     QElapsedTimer jobClock_,seekClock_,idleClock_;
     quint64 generation_=0;
     bool busy_=false,issued_=false,primed_=false;

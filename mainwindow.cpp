@@ -359,10 +359,81 @@ public:
         setAutoFillBackground(false);
         effectClock.start();
         setToolTip("Spectrum Overlay — Bars / Waveform / Circular");
-        videoSink = new QVideoSink(this);
-        connect(videoSink, &QVideoSink::videoFrameChanged, this,
-                [this](const QVideoFrame &frame) {
-                    if (!frame.isValid()) return;
+        bindVideoSink(new QVideoSink(this));
+        // Phase 4D.1: animate between 20 Hz FFT samples at ~30 Hz.
+        // Stop the animation when the analyzer clears its bands.
+        motionTimer = new QTimer(this);
+        motionTimer->setInterval(16);
+        connect(motionTimer, &QTimer::timeout, this, [this]() {
+            if (scheduledEffects || targetBands.isEmpty()) { motionTimer->stop(); return; }
+            bool changed = false;
+            for (int i = 0; i < bands.size(); ++i) {
+                const float delta = targetBands[i] - bands[i];
+                const float response = visualMode == 4
+                    ? (delta > 0.0f ? 0.34f : 0.22f)
+                    : (delta > 0.0f ? 0.52f :
+                        (visualMode == 1 ? float(0.08 + 0.92 * curveReleaseSpeed / 100.0) : 0.32f));
+                const float next = std::abs(delta) < 0.0005f
+                    ? targetBands[i] : bands[i] + delta * response;
+                if (next != bands[i]) { bands[i] = next; changed = true; }
+            }
+            if (peakHoldEnabled && !bands.isEmpty()) {
+                if (peakLevels.size() != bands.size()) {
+                    peakLevels = bands;
+                    peakTicks.fill(0, bands.size());
+                }
+                for (int i = 0; i < bands.size(); ++i) {
+                    if (targetBands[i] >= peakLevels[i]) {
+                        peakLevels[i] = targetBands[i];
+                        peakTicks[i] = 8; // About 264 ms at 33 ms/tick.
+                    } else if (peakTicks[i] > 0) {
+                        --peakTicks[i];
+                    } else {
+                        peakLevels[i] = qMax(bands[i], peakLevels[i] - 0.008f);
+                    }
+                }
+                changed = true;
+            }
+            if (changed) {
+                // Spectrum smoothing alone does not change the cached video background.
+                // Invalidate it only when an audio-reactive background effect needs new values.
+                if (hasAudioReactiveBackgroundEffects()) gpuBackgroundDirty = true;
+                update();
+            }
+        });
+        // Independent animation clock: Bokeh keeps moving when FFT data is absent.
+        bokehTimer = new QTimer(this);
+        bokehTimer->setInterval(33); // ~30 fps, separate from spectrum smoothing.
+        connect(bokehTimer, &QTimer::timeout, this, [this]() {
+            if (scheduledEffects || (!bokehEnabled && !rainGlassEnabled && !particlesEnabled)) return;
+            if (bokehEnabled && bokehAudioReactive) {
+                const qreal target = effectLevel(framePulseEnergy, bokehSensitivity);
+                const qreal smoothing = bokehAudioSmoothing / 100.0;
+                const qreal attack = 0.42 - smoothing * 0.32;
+                const qreal release = 0.18 - smoothing * 0.14;
+                const qreal response = target > bokehSmoothedEnergy ? attack : release;
+                bokehSmoothedEnergy += (target - bokehSmoothedEnergy) * response;
+            }
+            if (ambientAnimationNeeded()) { gpuBackgroundDirty = true; update(); }
+        });
+        gradientStops = {
+            {0.0, QColor("#00D5FF")},
+            {0.5, QColor("#376BFF")},
+            {1.0, QColor("#D64DFF")}
+        };
+    }
+
+    // Every decoder retains its own sink. Changing the selected sink
+    // invalidates already queued callbacks from the previously active one.
+    void bindVideoSink(QVideoSink *sink)
+    {
+        QObject::disconnect(videoSinkConnection);
+        const auto token=++videoSinkGeneration;
+        videoSink=sink;
+        if(!videoSink)return;
+        videoSinkConnection=connect(videoSink, &QVideoSink::videoFrameChanged, this,
+                [this,token](const QVideoFrame &frame) {
+                    if (token!=videoSinkGeneration || !frame.isValid()) return;
                     QElapsedTimer callbackProcessingTimer;
                     callbackProcessingTimer.start();
                     const auto finishCallbackProcessing = [this, &callbackProcessingTimer](int outcome) {
@@ -594,70 +665,22 @@ public:
                             committedFrameEndUs,committedFrameRate);
                     finishCallbackProcessing(1);
                 });
-        // Phase 4D.1: animate between 20 Hz FFT samples at ~30 Hz.
-        // Stop the animation when the analyzer clears its bands.
-        motionTimer = new QTimer(this);
-        motionTimer->setInterval(16);
-        connect(motionTimer, &QTimer::timeout, this, [this]() {
-            if (scheduledEffects || targetBands.isEmpty()) { motionTimer->stop(); return; }
-            bool changed = false;
-            for (int i = 0; i < bands.size(); ++i) {
-                const float delta = targetBands[i] - bands[i];
-                const float response = visualMode == 4
-                    ? (delta > 0.0f ? 0.34f : 0.22f)
-                    : (delta > 0.0f ? 0.52f :
-                        (visualMode == 1 ? float(0.08 + 0.92 * curveReleaseSpeed / 100.0) : 0.32f));
-                const float next = std::abs(delta) < 0.0005f
-                    ? targetBands[i] : bands[i] + delta * response;
-                if (next != bands[i]) { bands[i] = next; changed = true; }
-            }
-            if (peakHoldEnabled && !bands.isEmpty()) {
-                if (peakLevels.size() != bands.size()) {
-                    peakLevels = bands;
-                    peakTicks.fill(0, bands.size());
-                }
-                for (int i = 0; i < bands.size(); ++i) {
-                    if (targetBands[i] >= peakLevels[i]) {
-                        peakLevels[i] = targetBands[i];
-                        peakTicks[i] = 8; // About 264 ms at 33 ms/tick.
-                    } else if (peakTicks[i] > 0) {
-                        --peakTicks[i];
-                    } else {
-                        peakLevels[i] = qMax(bands[i], peakLevels[i] - 0.008f);
-                    }
-                }
-                changed = true;
-            }
-            if (changed) {
-                // Spectrum smoothing alone does not change the cached video background.
-                // Invalidate it only when an audio-reactive background effect needs new values.
-                if (hasAudioReactiveBackgroundEffects()) gpuBackgroundDirty = true;
-                update();
-            }
-        });
-        // Independent animation clock: Bokeh keeps moving when FFT data is absent.
-        bokehTimer = new QTimer(this);
-        bokehTimer->setInterval(33); // ~30 fps, separate from spectrum smoothing.
-        connect(bokehTimer, &QTimer::timeout, this, [this]() {
-            if (scheduledEffects || (!bokehEnabled && !rainGlassEnabled && !particlesEnabled)) return;
-            if (bokehEnabled && bokehAudioReactive) {
-                const qreal target = effectLevel(framePulseEnergy, bokehSensitivity);
-                const qreal smoothing = bokehAudioSmoothing / 100.0;
-                const qreal attack = 0.42 - smoothing * 0.32;
-                const qreal release = 0.18 - smoothing * 0.14;
-                const qreal response = target > bokehSmoothedEnergy ? attack : release;
-                bokehSmoothedEnergy += (target - bokehSmoothedEnergy) * response;
-            }
-            if (ambientAnimationNeeded()) { gpuBackgroundDirty = true; update(); }
-        });
-        gradientStops = {
-            {0.0, QColor("#00D5FF")},
-            {0.5, QColor("#376BFF")},
-            {1.0, QColor("#D64DFF")}
-        };
     }
-
     QVideoSink *getVideoSink() const { return videoSink; }
+    // This image came from the promoted decoder's actual private sink,
+    // not the Proxy/LRU. The transport validated its exact interval and
+    // paused clock before transferring ownership. Do not map it again.
+    void commitPromotedFrame(const QImage &image,qint64 startUs,qint64 endUs,double rate)
+    {
+        clearTimelineSeekImage();clearTimelineBoundaryHold();
+        timelineBlank=false;timelineBlankReason.clear();
+        videoImage=image;cachedGpuBackground=QImage();gpuBackgroundDirty=true;
+        committedFrameStartUs=startUs;committedFrameEndUs=endUs;committedFrameRate=rate;
+        lastVideoPtsUs=lastPresentedVideoPtsUs=startUs;
+        frameClock.restart();videoCallbackClock.invalidate();
+        presentationTracePending=true;update();
+        if(imageCommittedCallback)imageCommittedCallback(startUs,endUs,rate);
+    }
     void setImageCommittedCallback(std::function<void(qint64,qint64,double)> cb)
     {
         imageCommittedCallback=std::move(cb);
@@ -2133,6 +2156,8 @@ private:
     }
 
     QVideoSink *videoSink = nullptr;
+    QMetaObject::Connection videoSinkConnection;
+    quint64 videoSinkGeneration=0;
 #ifdef Q_OS_WIN
     HWND nativePreviewHwnd = nullptr;
     HWND nativeHudHwnd = nullptr;
@@ -2930,6 +2955,8 @@ MainWindow::MainWindow(QWidget *parent)
     spectrumOverlay = new SpectrumDisplay(videoStage);
     stageLayout->addWidget(spectrumOverlay);
     stageContainer->setCanvas(videoStage);
+    // Each player owns its private sink across active/standby exchanges.
+    spectrumOverlay->getVideoSink()->setParent(player);
     player->setVideoOutput(spectrumOverlay->getVideoSink());
     // The image-ready handshake fires after SpectrumDisplay has stored a
     // successfully converted frame and scheduled a paint. No duplicate
@@ -3952,43 +3979,10 @@ MainWindow::MainWindow(QWidget *parent)
         }
         );
 
-    connect(
-        player,
-        &QMediaPlayer::positionChanged,
-        this,
-        &MainWindow::updatePosition
-        );
-
-    connect(
-        player,
-        &QMediaPlayer::durationChanged,
-        this,
-        &MainWindow::updateDuration
-        );
-
-    connect(
-        player,
-        &QMediaPlayer::playbackStateChanged,
-        this,
-        &MainWindow::updatePlaybackState
-        );
-
-    connect(
-        player,
-        &QMediaPlayer::errorOccurred,
-        this,
-        [this](QMediaPlayer::Error error,
-               const QString &errorString) {
-            Q_UNUSED(error);
-
-            if (!errorString.isEmpty()) {
-                statusBar()->showMessage(
-                    "Playback error: " + errorString,
-                    10000
-                    );
-            }
-        }
-        );
+    connect(this,&MainWindow::previewPositionChanged,this,&MainWindow::updatePosition);
+    connect(this,&MainWindow::previewDurationChanged,this,&MainWindow::updateDuration);
+    connect(this,&MainWindow::previewPlaybackStateChanged,this,&MainWindow::updatePlaybackState);
+    bindPreviewPlayerSignals();
 
     // Spectrum analysis runs asynchronously through FFmpeg.
     spectrumTimer->setInterval(50); // 20 spectrum updates per second
@@ -5212,6 +5206,43 @@ void MainWindow::updatePlaybackState(
     } else {
         playButton->setText("▶ Play");
     }
+}
+
+void MainWindow::bindPreviewPlayerSignals()
+{
+    for(const auto &connection:previewPlayerConnections_)QObject::disconnect(connection);
+    previewPlayerConnections_.clear();
+    const auto token=++previewPlayerGeneration_;
+    previewPlayerConnections_<<connect(player,&QMediaPlayer::positionChanged,this,[this,token](qint64 p){
+        if(token==previewPlayerGeneration_)emit previewPositionChanged(p);
+    })<<connect(player,&QMediaPlayer::durationChanged,this,[this,token](qint64 d){
+        if(token==previewPlayerGeneration_)emit previewDurationChanged(d);
+    })<<connect(player,&QMediaPlayer::playbackStateChanged,this,[this,token](QMediaPlayer::PlaybackState state){
+        if(token==previewPlayerGeneration_)emit previewPlaybackStateChanged(state);
+    })<<connect(player,&QMediaPlayer::sourceChanged,this,[this,token](const QUrl &source){
+        if(token==previewPlayerGeneration_)emit previewSourceChanged(source);
+    })<<connect(player,&QMediaPlayer::mediaStatusChanged,this,[this,token](QMediaPlayer::MediaStatus status){
+        if(token==previewPlayerGeneration_)emit previewMediaStatusChanged(status);
+    })<<connect(player,&QMediaPlayer::seekableChanged,this,[this,token](bool seekable){
+        if(token==previewPlayerGeneration_)emit previewSeekableChanged(seekable);
+    })<<connect(player,&QMediaPlayer::errorOccurred,this,[this,token](QMediaPlayer::Error,const QString &message){
+        if(token==previewPlayerGeneration_ && !message.isEmpty())
+            statusBar()->showMessage("Playback error: "+message,10000);
+    });
+}
+
+QMediaPlayer *MainWindow::promoteTimelineDecoder(QMediaPlayer *incoming,const QImage &image,
+                                                qint64 startUs,qint64 endUs,double rate)
+{
+    auto *outgoing=player;
+    // No source change, setPosition, or video-output reattachment on the
+    // incoming player. It is already paused on a validated decoded frame.
+    player=incoming;player->setParent(this);
+    bindPreviewPlayerSignals();
+    spectrumOverlay->bindVideoSink(incoming->videoSink());
+    outgoing->pause();outgoing->setAudioOutput(nullptr);
+    spectrumOverlay->commitPromotedFrame(image,startUs,endUs,rate);
+    return outgoing;
 }
 
 QImage MainWindow::committedTimelineFrameImage() const

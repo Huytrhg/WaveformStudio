@@ -17,8 +17,8 @@
 class MainWindow;
 class QUrl;
 
-// Timeline transport owns the existing single QMediaPlayer only in Timeline
-// mode. Source mode retains the old import/preview/export behavior.
+// Timeline transport can promote the verified standby player at a cut.
+// Source mode retains the currently selected player and original media.
 class TimelinePlayback final : public QObject
 {
     Q_OBJECT
@@ -44,6 +44,8 @@ private:
     void updateUi();
     void failSegment(const QString &reason);
     void advance();
+    bool promoteBoundary(const WfsVideoPlan::Segment &next);
+    void bindFrameTrace();
     void traceSeek(const char *event) const;
     void stopSeekFrameWatch();
     void startSeekFrameWatch(const QUrl &source,bool reuseExisting);
@@ -73,7 +75,9 @@ private:
     QElapsedTimer issuedSeekClock_, runningPrimeClock_;
     bool seekPriming_=false;
     bool waitingPlaybackStarted_=false;
-    int playbackSeekRetries_=0;
+    int playbackSeekRetries_=0,pausedPrimeAttempts_=0;
+    QElapsedTimer promotionClock_;
+    qint64 promotionFirstPts_=-1;
     qint64 nextWaitTraceMs_=0,nextFrameTraceMs_=0;
     qint64 imageCommittedEvents_=0,cachedCommittedFrames_=0;
     WfsVideoPlan::Plan plan_;

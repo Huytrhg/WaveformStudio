@@ -47,6 +47,14 @@ protected:
 signals:
     void effectPropertiesChanged();
     void timelinePreviewImageCommitted(qint64 startUs,qint64 endUs,double frameRate);
+    // Stable facade for Source-mode UI and ProjectController; only the
+    // currently selected player's generation may forward these signals.
+    void previewPositionChanged(qint64 position);
+    void previewDurationChanged(qint64 duration);
+    void previewPlaybackStateChanged(QMediaPlayer::PlaybackState state);
+    void previewSourceChanged(const QUrl &source);
+    void previewMediaStatusChanged(QMediaPlayer::MediaStatus status);
+    void previewSeekableChanged(bool seekable);
 
 private:
     friend class ProjectController;
@@ -85,6 +93,11 @@ private:
                               const QElapsedTimer &requestClock,int maxVisibleMs=0);
     bool hasTimelineSeekImage() const;
     bool adoptCachedTimelineFrame(qint64 targetMs);
+    void bindPreviewPlayerSignals();
+    QMediaPlayer *promoteTimelineDecoder(QMediaPlayer *incoming,const QImage &image,
+                                        qint64 startUs,qint64 endUs,double rate);
+    QVector<QMetaObject::Connection> previewPlayerConnections_;
+    quint64 previewPlayerGeneration_=0;
     bool committedTimelineFrameMetadata(qint64 &startUs,qint64 &endUs,double &rate) const;
     void clearTimelineAudio();
     void analyzeTimelineSource(const QString &path);

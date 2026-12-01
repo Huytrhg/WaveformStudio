@@ -1,5 +1,6 @@
 #include "timelinepreloader.h"
 #include "timelineproxypolicy.h"
+#include "timelinehandoffpolicy.h"
 #include <QMediaPlayer>
 #include <QVideoSink>
 #include <QVideoFrame>
@@ -23,7 +24,7 @@ void TimelinePreloader::releaseDecoder()
     ++generation_;
     auto *old=player_;
     player_=nullptr;sink_=nullptr;source_=QUrl();decoderKey_={};
-    idleClock_.invalidate();
+    idleClock_.invalidate();boundaryReady_.reset();
     if(old){
         old->stop();
         old->setVideoOutput(nullptr);
@@ -38,7 +39,7 @@ void TimelinePreloader::cancel(bool keepDecoder)
         <<"purpose="<<purposeName(job_.purpose)<<"timelineMs="<<job_.timelineMs
         <<"targetMs="<<job_.sourceMs<<"ageMs="<<jobClock_.elapsed()<<"retained="<<retain;
     busy_=issued_=primed_=false;
-    job_={};result_.reset();jobClock_.invalidate();seekClock_.invalidate();
+    job_={};result_.reset();boundaryReady_.reset();jobClock_.invalidate();seekClock_.invalidate();
     if(retain){
         if(player_->playbackState()==QMediaPlayer::PlayingState)player_->pause();
         idleClock_.restart();
@@ -48,7 +49,7 @@ void TimelinePreloader::cancel(bool keepDecoder)
 void TimelinePreloader::start(const WfsPreload::Request &request)
 {
     if(busy_ || !request.valid())return;
-    result_.reset();job_=request;busy_=true;issued_=primed_=false;
+    result_.reset();boundaryReady_.reset();job_=request;busy_=true;issued_=primed_=false;
     jobClock_.restart();seekClock_.invalidate();idleClock_.invalidate();
     const bool reused=player_ && decoderKey_==request.source &&
         player_->mediaStatus()!=QMediaPlayer::InvalidMedia;
@@ -59,10 +60,7 @@ void TimelinePreloader::start(const WfsPreload::Request &request)
         decoderKey_=request.source;
         source_=QUrl::fromLocalFile(QString::fromUtf8(request.source.path.data(),
                                                     int(request.source.path.size())));
-        const auto token=generation_;
-        connect(sink_,&QVideoSink::videoFrameChanged,this,[this,token](const QVideoFrame &frame){
-            if(token==generation_)observe(frame);
-        });
+        watchSink();
         // No QAudioOutput: the detached Timeline audio engine remains
         // the sole audio source. The sink is never shared with Preview.
         player_->setVideoOutput(sink_);
@@ -143,6 +141,71 @@ void TimelinePreloader::observe(const QVideoFrame &frame)
 
 std::optional<TimelinePreloader::Prepared> TimelinePreloader::take()
 {
-    if(result_ && player_){player_->pause();idleClock_.restart();}
+    if(result_ && player_){
+        player_->pause();idleClock_.restart();
+        if(result_->request.purpose==WfsPreload::Purpose::Boundary)boundaryReady_=result_;
+    }
     auto out=std::move(result_);result_.reset();return out;
 }
+
+void TimelinePreloader::watchSink()
+{
+    const auto token=++generation_;
+    connect(sink_,&QVideoSink::videoFrameChanged,this,[this,token](const QVideoFrame &frame){
+        if(token==generation_)observe(frame);
+    });
+}
+
+std::optional<TimelinePreloader::Promotion> TimelinePreloader::takePromotable(
+    const WfsPreload::Request &request,qint64 sourceEndMs)
+{
+    if(!player_ || !sink_ || busy_ || !boundaryReady_ ||
+       request.purpose!=WfsPreload::Purpose::Boundary){
+        qInfo().noquote()<<"WFS-HANDOFF rejected"<<"reason=not-prepared"
+            <<"busy="<<busy_<<"timelineMs="<<request.timelineMs<<"targetMs="<<request.sourceMs;
+        return {};
+    }
+    const auto status=player_->mediaStatus();
+    const bool usable=player_->source()==source_ && player_->hasVideo() &&
+        player_->duration()>request.sourceMs &&
+        (status==QMediaPlayer::LoadedMedia || status==QMediaPlayer::BufferedMedia ||
+         status==QMediaPlayer::BufferingMedia || status==QMediaPlayer::StalledMedia);
+    const auto frame=sink_->videoFrame();
+    const auto &p=*boundaryReady_;
+    if(!frame.isValid() || p.image.isNull() ||
+       !WfsHandoff::promotable(p.request==request && decoderKey_==request.source,
+            player_->playbackState()==QMediaPlayer::PausedState,usable,
+            request.sourceMs,sourceEndMs,player_->position(),p.startUs,p.endUs,
+            frame.startTime(),frame.endTime())){
+        qInfo().noquote()<<"WFS-HANDOFF rejected"<<"reason=decoder-not-exact"
+            <<"timelineMs="<<request.timelineMs<<"targetMs="<<request.sourceMs
+            <<"playerMs="<<player_->position()<<"state="<<int(player_->playbackState())
+            <<"status="<<int(status)<<"ptsUs="<<frame.startTime()
+            <<"preparedPtsUs="<<p.startUs<<"matching="<<(p.request==request && decoderKey_==request.source);
+        return {};
+    }
+    Promotion promotion{player_,p,frame.streamFrameRate()};
+    // Do not stop, detach the output or reopen the incoming decoder.
+    // Its private sink remains with it. Revoke all old callback generations.
+    ++generation_;QObject::disconnect(sink_,nullptr,this,nullptr);
+    player_=nullptr;sink_=nullptr;source_=QUrl();decoderKey_={};
+    busy_=issued_=primed_=false;job_={};result_.reset();boundaryReady_.reset();
+    idleClock_.invalidate();jobClock_.invalidate();seekClock_.invalidate();
+    return promotion;
+}
+
+void TimelinePreloader::recycle(QMediaPlayer *player,const WfsFrameCache::Source &source)
+{
+    cancel();
+    if(!player)return;
+    // MainWindow already detached source audio and disconnected the old
+    // Preview sink callback. Retain the outgoing decoder without reopening.
+    player_=player;player_->setParent(this);sink_=player_->videoSink();
+    source_=player_->source();decoderKey_=source;
+    if(!sink_ || !source.valid() || source_.isEmpty() ||
+       player_->mediaStatus()==QMediaPlayer::InvalidMedia){
+        releaseDecoder();return;
+    }
+    watchSink();idleClock_.restart();
+}
+

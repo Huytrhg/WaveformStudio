@@ -43,12 +43,13 @@ ProjectController::ProjectController(MainWindow *window) : QObject(window), wind
     if (!file || !originalNew_ || !media_ || !window_->timelineWidget) {
         qWarning() << "Project Save/Load integration unavailable: expected UI controls not found."; return;
     }
-    // Replace only the known metadata slot; preserve all video, audio and rendering connections.
-    if (!QObject::disconnect(window_->player, &QMediaPlayer::durationChanged,
+    // Bind the stable MainWindow facade, not one decoder instance.
+    // Promotion preserves project/source metadata and current-player UI.
+    if (!QObject::disconnect(window_, &MainWindow::previewDurationChanged,
                              window_, &MainWindow::updateDuration)) {
         qWarning() << "Project Save/Load integration stopped: duration connection changed."; return;
     }
-    connect(window_->player, &QMediaPlayer::durationChanged, this, [this](qint64 duration) {
+    connect(window_, &MainWindow::previewDurationChanged, this, [this](qint64 duration) {
         if (applying_ || (window_->timelinePlayback && window_->timelinePlayback->active())) return;
         if (restoredPreview_ && window_->pendingTimelineVideoPath.isEmpty()) {
             // Loading a project must not re-import its preview source or change saved clip metadata.
@@ -64,16 +65,17 @@ ProjectController::ProjectController(MainWindow *window) : QObject(window), wind
             queueDirtyCheck();
         }
     });
-    connect(window_->player, &QMediaPlayer::sourceChanged, this, [this](const QUrl &source) {
+    connect(window_, &MainWindow::previewSourceChanged, this, [this](const QUrl &source) {
         if (applying_ || (window_->timelinePlayback && window_->timelinePlayback->active())) return;
         ++generation_; restoreTimeout_.stop(); positionPending_ = restoredPreview_ = false;
         previewReference_ = source.toLocalFile(); savedPreviewPosition_ = 0;
     });
-    connect(window_->player, &QMediaPlayer::mediaStatusChanged, this, [this](QMediaPlayer::MediaStatus status) {
+    connect(window_, &MainWindow::previewMediaStatusChanged, this, [this](QMediaPlayer::MediaStatus status) {
+        if(applying_ || (window_->timelinePlayback && window_->timelinePlayback->active()))return;
         if (status == QMediaPlayer::LoadedMedia || status == QMediaPlayer::BufferedMedia) restorePreviewPosition();
         else if (status == QMediaPlayer::InvalidMedia) { positionPending_ = false; restoreTimeout_.stop(); }
     });
-    connect(window_->player, &QMediaPlayer::seekableChanged, this, [this](bool) { restorePreviewPosition(); });
+    connect(window_, &MainWindow::previewSeekableChanged, this, [this](bool) { restorePreviewPosition(); });
     restoreTimeout_.setSingleShot(true); restoreTimeout_.setInterval(15000);
     connect(&restoreTimeout_, &QTimer::timeout, this, [this] {
         if (positionPending_) window_->statusBar()->showMessage("Project loaded; Preview seek was not available.", 8000);
