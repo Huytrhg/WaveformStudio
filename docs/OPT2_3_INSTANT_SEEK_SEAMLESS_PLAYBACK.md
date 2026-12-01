@@ -36,7 +36,7 @@ validated. Do not conflate cache presentation with decoder readiness.
 | OPT-2.3a | Immediate click/release dispatch; bounded exact source image cache; newest drag request wins; measure latency | 2acfefe indexed Proxy Seek/scrub very smooth after ready, confirmed by user; prior c8c42dd and 032ada6 insufficient |
 | OPT-2.3b | Lookahead from visible VideoPlan; separate standby decoder/source and verified prepared frame(s); atomic promotion at adjoining/overlap boundaries | ACCEPTED at 9d7c586 on 2026-12-01; all three targeted retests passed, including large overlap |
 | OPT-2.3c | Continuous project/audio clock across prepared transitions, bounded buffering/recovery; avoid unnecessary audio reset; keep seek/animation state consistent | ACCEPTED at 47f8466 on 2026-12-01: 15/15 promotions, 18/18 interior cuts, zero fallback or boundary audio reset; five effective compensation pulses, user confirms smooth transitions. Outward detour verified, return timed out, fresh recovery succeeded. No independent-clock redesign. |
-| Follow-on | Automatic Proxy Preparation & Status: import/project lifecycle, bounded background preparation and visible readiness | Next; preserve 47f8466 accepted runtime |
+| Follow-on | Automatic Proxy Preparation & Status: import/project lifecycle, bounded background preparation and visible readiness | 95356a0 candidate; Windows retest pending; preserve 47f8466 accepted runtime |
 | OPT-2.3d | Cold/warm random Seek, rapid scrub, prepared and unprepared boundaries, A/V, RAM and rendering regressions; final OPT-2 exit criteria | Planned |
 
 2.3a is deliberately passive caching of already committed Preview frames,
@@ -409,3 +409,32 @@ project lifecycle and current proxy scheduling/status first; preserve
 accepted transport, exact gates, compensation, Proxy format, renderer,
 NV12 and export. Final OPT-2.3d/OPT-2 validation remains open; OPT-3 not
 started. Read this acceptance before historical candidate instructions.
+
+## Automatic Proxy Preparation & Status candidate (2026-12-01)
+
+User authorized implementation after OPT-2.3c acceptance and asked for a
+runnable test package. Accepted rollback stays 47f8466bce01e963e3ed8b9729582a4067692ddb.
+Candidate runtime 95356a0c0fe329a9d0ab25bfa12b285f6ae6b423, based on docs-only 9f80c9e65baf0aede62a2364808c88d2ac168af9.
+See OPT2_3_AUTOMATIC_PROXY_PREPARATION_STATUS.md. One shared Indexed Proxy store now persists across Source and
+Timeline modes. Library model/selection and Timeline history changes mark
+queue dirty; dedicated 250ms timer services both modes. Queue valid video
+sources from library and visible Timeline references, selected/current
+source priority, original cap16. Idle delay750ms; cancel cooperatively
+for Play/seek/gesture/import/audio preparation/modal/export, restart work
+from beginning when idle; existing single worker and storage/PTS limits
+unchanged. Project replacement resets desired/ready/failure state and
+cancels obsolete result; shutdown stops timer and existing worker destructor
+joins. Separate Project Media label shows ready/preparing/queued/unavailable
+counts and selected-video state, not a persisted media field or percent.
+Idle metadata checks every2s and after accepted worker results invalidate
+missing/evicted/changed packs; no rebuild loop on invalidation. Reopen
+project to retry genuine failure; sources outside16-entry queue may be
+queued when prioritized. Ready means last validated resident index/pack,
+not proof against concurrent filesystem changes. Existing exact lookup
+and original decoder fallback retained. No format change or cache reset.
+Read-only audio preparation hint; mixer and playback/standby/clock logic
+otherwise unchanged. Tests: pure C++17 job policy 150085 checks PASS both
+optimized and ASan/UBSan, exact blobs verified. No Qt/Windows build or
+runtime test here. Nine-file delivery-only ea066472a08e31510c000e295bd7e776464fe46f overlays 47f8466;
+never merge. Git tree verified, not binary ZIP inspected. Candidate pending
+Windows validation. Keep final OPT-2.3d/OPT-2 open.

@@ -30,7 +30,8 @@ continuous audio epochs, five effective compensation pulses, user confirms
 smooth video/audio transitions. Direct detour return not independently
 successful; fresh recovery succeeded. Read OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md,
 OPT2_3_STANDBY_FRAME_BOUNDARY_RECOVERY.md and OPT2_3_STANDBY_DECODER_RECOVERY.md.
-Next scoped item: Automatic Proxy Preparation & Status. Latest rollback 47f8466.
+Current Automatic Proxy Preparation & Status candidate: 95356a0c0fe329a9d0ab25bfa12b285f6ae6b423.
+Read OPT2_3_AUTOMATIC_PROXY_PREPARATION_STATUS.md; targeted Windows retest pending. Latest rollback 47f8466.
 Running Handoff Clock Recovery ACCEPTED by user on 2026-11-30 for all six
 final checklist items, including always-on Snap. See OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY_ACCEPTANCE_2026-11-30.md
 and OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY.md. Earlier accepted runtime: 0ff628ea3a7c865ef4063f949b25094d57429615.
@@ -362,7 +363,8 @@ no assistant-run Windows/HLSL test. See OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-
    Read OPT2_DUAL_DECODER_PROMOTION_ACCEPTANCE_2026-12-01.md; preserve this rollback.
    Do not rerun old acceptance checklists merely to record prior results.
    Preserve root Waveform Lines Doc.md; review if relevant to future scope.
-2. Next: Automatic Proxy Preparation & Status on accepted 47f8466.
+2. Validate Automatic Proxy Preparation & Status 95356a0 on Windows.
+   Read OPT2_3_AUTOMATIC_PROXY_PREPARATION_STATUS.md; preserve 47f8466 accepted rollback.
    Read OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md; OPT-2.3c is accepted. Do not repeat
    decoder tuning or old recovery tests merely to get frameDetour=true.
    Audit current media import/project open lifecycle, Proxy store queue,
@@ -912,3 +914,32 @@ project lifecycle and current proxy scheduling/status first; preserve
 accepted transport, exact gates, compensation, Proxy format, renderer,
 NV12 and export. Final OPT-2.3d/OPT-2 validation remains open; OPT-3 not
 started. Read this acceptance before historical candidate instructions.
+
+## Automatic Proxy Preparation & Status candidate (2026-12-01)
+
+User authorized implementation after OPT-2.3c acceptance and asked for a
+runnable test package. Accepted rollback stays 47f8466bce01e963e3ed8b9729582a4067692ddb.
+Candidate runtime 95356a0c0fe329a9d0ab25bfa12b285f6ae6b423, based on docs-only 9f80c9e65baf0aede62a2364808c88d2ac168af9.
+See OPT2_3_AUTOMATIC_PROXY_PREPARATION_STATUS.md. One shared Indexed Proxy store now persists across Source and
+Timeline modes. Library model/selection and Timeline history changes mark
+queue dirty; dedicated 250ms timer services both modes. Queue valid video
+sources from library and visible Timeline references, selected/current
+source priority, original cap16. Idle delay750ms; cancel cooperatively
+for Play/seek/gesture/import/audio preparation/modal/export, restart work
+from beginning when idle; existing single worker and storage/PTS limits
+unchanged. Project replacement resets desired/ready/failure state and
+cancels obsolete result; shutdown stops timer and existing worker destructor
+joins. Separate Project Media label shows ready/preparing/queued/unavailable
+counts and selected-video state, not a persisted media field or percent.
+Idle metadata checks every2s and after accepted worker results invalidate
+missing/evicted/changed packs; no rebuild loop on invalidation. Reopen
+project to retry genuine failure; sources outside16-entry queue may be
+queued when prioritized. Ready means last validated resident index/pack,
+not proof against concurrent filesystem changes. Existing exact lookup
+and original decoder fallback retained. No format change or cache reset.
+Read-only audio preparation hint; mixer and playback/standby/clock logic
+otherwise unchanged. Tests: pure C++17 job policy 150085 checks PASS both
+optimized and ASan/UBSan, exact blobs verified. No Qt/Windows build or
+runtime test here. Nine-file delivery-only ea066472a08e31510c000e295bd7e776464fe46f overlays 47f8466;
+never merge. Git tree verified, not binary ZIP inspected. Candidate pending
+Windows validation. Keep final OPT-2.3d/OPT-2 open.

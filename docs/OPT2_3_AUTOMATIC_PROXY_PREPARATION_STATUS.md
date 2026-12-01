@@ -1,0 +1,151 @@
+# OPT-2.3 — Automatic Proxy Preparation & Status
+
+Date: 2026-12-01 (Asia/Ho_Chi_Minh)
+Repository: Huytrhg/WaveformStudio
+Branch: feature/b4.3.3-gaussian-glow-filled
+Accepted rollback: 47f8466bce01e963e3ed8b9729582a4067692ddb
+Base docs HEAD: 9f80c9e65baf0aede62a2364808c88d2ac168af9
+Unpublished initial draft: e519ba7e3ab4589db553d7e720e0464ad4e89add
+Candidate runtime: 95356a0c0fe329a9d0ab25bfa12b285f6ae6b423
+Delivery-only archive: https://github.com/Huytrhg/WaveformStudio/archive/ea066472a08e31510c000e295bd7e776464fe46f.zip
+Status: candidate; Windows retest pending.
+
+## Scope and source audit
+
+User approved Automatic Proxy Preparation & Status following acceptance of
+OPT-2.3c at 47f8466. The previous Proxy Store belonged to TimelinePlayback,
+queued visible VideoPlan sources at activation/refresh and was serviced
+only by the 20ms Timeline tick. It reset on Timeline entry/leave.
+Imported videos are already validated by MainWindow's asynchronous
+metadata probe before insertion into Project Media (UserRole path,
+UserRole+1 duration, +2 kind, +3 hasAudio). ProjectController restores
+the same data after validating/relinking the document. Snapshot reads
+item text as media name, so do not append status to that text or mutate
+persistent media roles.
+
+Keep the accepted indexed JPEG v1 format, identity (path,size,mtime),
+exact known half-open PTS lookup, FFmpeg settings, one worker, 640x360
+maximum, 512MiB/source, 2GiB total, 16 resident/desired sources, 120000
+frames/source, original eligibility and cancellation limits. No changes
+to preloader, strict promotion, clock compensation, export algorithms,
+project schema, GPU/NV12, Spectrum renderer, or audio mixing. Proxy
+continues to be preview-only still-image assistance; real decoder is
+responsible for actual playback and exact frame commitment.
+
+## Implementation
+
+- TimelinePlayback owns the existing single TimelineProxyStore throughout
+  Source and Timeline modes; entering/leaving no longer resets it.
+  Project Media model rowsInserted/rowsRemoved/modelReset/dataChanged,
+  selection and Timeline history mark source list dirty. New 250ms timer
+  services regardless of Preview mode, instead of old 20ms tick poll.
+  Coalesce changes and refresh the source list while idle, or at existing
+  Timeline activation/plan refresh. Valid Video entries only; include
+  visible Timeline references. Current Timeline source and plan precede
+  library in Timeline mode; selected video first in Source mode, then
+  library, then visible plan if space. Deduplicate path and use current
+  original file metadata. Keep existing request-time prioritization.
+  Only up to16 valid sources are managed, not an unbounded queue of every
+  project video. Selected media outside the working set reports Not queued.
+- Wait >=750ms of observed idle before starting worker. Block/cancel on
+  running transport, PlayingState, pending Timeline seek/Waiting, slider
+  drag, active Timeline gesture, pending video/audio import, TimelineAudio
+  cache preparation, active source analyzer/direct QProcess, active modal
+  widget, and Timeline export. Legacy source export marks its process
+  throughout setup and encoding; explicit cancel requests at both export
+  entries, Play, import. Source mode playback signal also cancels.
+  Cancellation is cooperative; worker stop may take time and no strict
+  CPU isolation/instant stop guarantee. Completed but cancelled result
+  is not adopted in RAM; any fully atomically published disk cache may
+  be reused later. Cancelled requests become eligible again; encoding is
+  restarted, not resumed mid-stream. Long/frequent foreground actions
+  may delay readiness indefinitely. Existing worker implementation,
+  timeout, atomic staging and disk budget unchanged.
+- Project replacement calls resetProxyPreparation after leave and before
+  applying new document; cancels old worker and clears desired, ready,
+  attempted, failure and selected UI identity. Only one worker until
+  old future finishes. Obsolete/cancelled result discarded. Old valid
+  on-disk cache not deleted. Destructor stops timer/resets store before
+  other MainWindow teardown; existing store destructor cancels and
+  waits for worker. No new persistent project fields.
+- Separate wrapping plain-text QLabel projectProxyStatus in Project Media:
+  counts ready/preparing/queued/unavailable, selected source status,
+  idle-only preparation and pending queue refresh notices. Ready,
+  Preparing, Queued, Cancelling; queued again, Unavailable with reason,
+  Source missing or invalid, Not queued (resident limit). Cancelling
+  counted as queued in aggregate. No fabricated percentage, no file
+  name/role changes. Existing statusBar remains available to import/audio
+  etc rather than overwritten with proxy notices. Counts describe the
+  managed set, not every library item. Selected identity reflects last
+  queue refresh (while busy update deferred).
+- Retain worker failures per desired identity. On idle every2s and when
+  adopting a worker result, check previously ready original identity,
+  regular non-symlink pack/index presence and expected lengths. Remove
+  invalidated ready result and mark cache-evicted-or-source-changed;
+  existing lookup failure additionally marks cache-read-failed.
+  Do not automatically regenerate evicted packs in a loop when working
+  set exceeds disk budget. Genuine failure can be retried by reopening
+  project (also new identity/requeue after removal). A valid cached index
+  can be reused with reused=true. Ready is last-validated state; no
+  continuous checks during playback, no full re-read/hash at each timer,
+  no guarantee against external simultaneous eviction, same-size
+  corruption, or source changes preserving size/mtime. Existing lookup
+  validates image and falls back on failure. Source metadata checks and
+  library enumeration run on GUI thread only at queue/idle checks; measure
+  responsiveness on real storage. Cache limits/format unchanged.
+- WFS-PROXY prepare/ready/reused/unavailable/hit/read-failed retained.
+  Add cancel-request, cancelled, invalidated with short sourceId.
+  No new path logging. The helper WfsProxyJobs supplies tested state
+  precedence, idle gate, result publication gate and resident metadata
+  size checks. Audio header only adds read-only preparingCache() hint.
+
+## Verification and delivery
+
+Pure C++17 helper/tests locally executed:
+timelineproxyjobpolicy.h 23d7b2b972eb98dd6ab72bc47395852afea105eb
+tests/previewseek/test_proxy_job_policy.cpp 8a11a02a3e3113609c6af488c2988e5bfb7d2aae
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic: PASS 150085 checks.
+g++ -std=c++17 -O1 -g -Wall -Wextra -Werror -pedantic
+-fsanitize=address,undefined -fno-omit-frame-pointer -no-pie:
+PASS 150085 checks. State matrix, idle threshold, canceled/obsolete
+result rejection, pack/index metadata presence/length/overflow and
+randomized invariants. These do not exercise Qt signals, actual worker
+scheduling, file I/O or Windows integration. No Qt SDK/Windows build
+available here. Source diff reviewed and CMake-listed files verified.
+Exact helper/test blobs match the executed files.
+
+Nine overlay runtime/build files: CMakeLists.txt, mainwindow.cpp,
+projectcontroller.cpp, timelineaudio.h, timelineplayback.cpp/.h,
+timelineproxyjobpolicy.h, timelineproxystore.cpp/.h.
+Verified exact delivery tree/blob identities against runtime.
+Development test source and test CMake stay on GitHub. GitHub-generated
+ZIP not downloaded/verified as binary here; delivery-only commit must
+not be merged. Preserve 47f8466 accepted rollback.
+
+## Windows retest (Release)
+
+Close app, overlay all nine files on 47f8466, Run CMake, Clean/Rebuild
+Release. Preserve cache and use a short new supported video not
+previously cached to verify actual cold preparation.
+1. New project, import that video, do not drop on Timeline. After
+   inspection and idle, observe Preparing then Ready, WFS-PROXY prepare
+   and ready reused=false. Import a second video, confirm serial
+   processing and selected/aggregate states. No need to erase existing
+   cached media.
+2. Drag ready video onto Timeline, Seek/scrub and Play. Verify no need
+   to rebuild existing proxy on mode change, WFS-PROXY hit when applicable,
+   smooth playback/audio. Try Play during preparation on a fresh long
+   enough source; expect cancel-request/cancelled and no new prepare
+   until idle; pause and see preparation restart/reuse. A fast completion
+   may mean there is nothing left to cancel, so do not require a pulse.
+3. Save/reopen project, observe ready reused=true for valid cached video
+   after idle. Remove unused video or open New Project while a job runs;
+   old result must not populate new project's label. Audio-only import
+   must not queue video proxy. Check missing/unsupported source status
+   if readily available, never deliberately damage real media.
+4. Check export while preparation active if convenient, ensure original
+   export proceeds and proxy queue resumes after idle. Preserve prior
+   acceptance; do not repeat full unrelated benchmark matrix just for
+   this scoped change. Report Project Media status and relevant
+   WFS-PROXY lines, any UI stutter/error. No new acceptance until user
+   validates. Final OPT-2.3d / OPT-2 remain open.

@@ -222,3 +222,32 @@ Do not merge delivery. Validate promoted/fallback logs, cuts, A/V,
 Seek regression and Source Preview/save-load. Prior 2acfefe proxy
 checkpoint retained; latest fully accepted rollback fc7ebe8.
 Independent clock, import preparation/status and final checks remain.
+
+## Automatic Proxy Preparation & Status candidate (2026-12-01)
+
+User authorized implementation after OPT-2.3c acceptance and asked for a
+runnable test package. Accepted rollback stays 47f8466bce01e963e3ed8b9729582a4067692ddb.
+Candidate runtime 95356a0c0fe329a9d0ab25bfa12b285f6ae6b423, based on docs-only 9f80c9e65baf0aede62a2364808c88d2ac168af9.
+See OPT2_3_AUTOMATIC_PROXY_PREPARATION_STATUS.md. One shared Indexed Proxy store now persists across Source and
+Timeline modes. Library model/selection and Timeline history changes mark
+queue dirty; dedicated 250ms timer services both modes. Queue valid video
+sources from library and visible Timeline references, selected/current
+source priority, original cap16. Idle delay750ms; cancel cooperatively
+for Play/seek/gesture/import/audio preparation/modal/export, restart work
+from beginning when idle; existing single worker and storage/PTS limits
+unchanged. Project replacement resets desired/ready/failure state and
+cancels obsolete result; shutdown stops timer and existing worker destructor
+joins. Separate Project Media label shows ready/preparing/queued/unavailable
+counts and selected-video state, not a persisted media field or percent.
+Idle metadata checks every2s and after accepted worker results invalidate
+missing/evicted/changed packs; no rebuild loop on invalidation. Reopen
+project to retry genuine failure; sources outside16-entry queue may be
+queued when prioritized. Ready means last validated resident index/pack,
+not proof against concurrent filesystem changes. Existing exact lookup
+and original decoder fallback retained. No format change or cache reset.
+Read-only audio preparation hint; mixer and playback/standby/clock logic
+otherwise unchanged. Tests: pure C++17 job policy 150085 checks PASS both
+optimized and ASan/UBSan, exact blobs verified. No Qt/Windows build or
+runtime test here. Nine-file delivery-only ea066472a08e31510c000e295bd7e776464fe46f overlays 47f8466;
+never merge. Git tree verified, not binary ZIP inspected. Candidate pending
+Windows validation. Keep final OPT-2.3d/OPT-2 open.
