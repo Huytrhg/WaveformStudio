@@ -1,6 +1,6 @@
 # WaveformStudio - conversation handoff and continuation checkpoint
 
-Last updated: 2026-11-30 (Asia/Ho_Chi_Minh)
+Last updated: 2026-12-01 (Asia/Ho_Chi_Minh)
 Repository: Huytrhg/WaveformStudio
 Authoritative development branch: feature/b4.3.3-gaussian-glow-filled
 Read this document and docs/OPTIMIZATION_ROADMAP.md before continuing. Fetch
@@ -9,11 +9,11 @@ for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37
 Latest accepted runtime: fc7ebe863180fb0f2db87015a3598084a8870456.
 Keyframes, Animation & A/V Consistency also confirmed OK by user; see
 OPT2_KEYFRAMES_AV_ACCEPTANCE_2026-11-30.md.
-Current candidate runtime (not accepted): 2acfefe63a79ccf211d71069c15bc81c186d131c.
-OPT-2.3a c8c42dd and active image preload 032ada6 reported insufficient
-UX improvement. User approved indexed Preview proxy/persistent standby.
-Read OPT2_3_INSTANT_SEEK_SEAMLESS_PLAYBACK.md and OPT2_3_INDEXED_PREVIEW_PROXY.md.
-Windows validation pending; true decoder promotion still planned.
+Prior tested proxy checkpoint: 2acfefe63a79ccf211d71069c15bc81c186d131c.
+User confirms very smooth Seek after Proxy ready; boundary stutter remains.
+Current candidate runtime (not accepted): 5480e948c5588413f92e9af2610a7d0208ba2779.
+Read OPT2_3_INSTANT_SEEK_SEAMLESS_PLAYBACK.md, OPT2_3_INDEXED_PREVIEW_PROXY.md
+and OPT2_3_DUAL_DECODER_PROMOTION.md. Windows validation of actual decoder promotion pending.
 Running Handoff Clock Recovery ACCEPTED by user on 2026-11-30 for all six
 final checklist items, including always-on Snap. See OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY_ACCEPTANCE_2026-11-30.md
 and OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY.md. Earlier accepted runtime: 0ff628ea3a7c865ef4063f949b25094d57429615.
@@ -338,13 +338,14 @@ no assistant-run Windows/HLSL test. See OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-
    Keyframes/Animation/A/V also confirmed OK; read OPT2_KEYFRAMES_AV_ACCEPTANCE_2026-11-30.md.
    OPT-2.3 approved; read OPT2_3_INSTANT_SEEK_SEAMLESS_PLAYBACK.md and OPT2_3A_FRAME_CACHE.md.
    Read OPT2_3_ACTIVE_PRELOAD.md and OPT2_3_INDEXED_PREVIEW_PROXY.md.
-   Candidate 2acfefe: validate indexed proxy after WFS-PROXY ready,
-   random click, scrub, reuse and boundary tests from delivery archive.
+   Prior 2acfefe proxy Seek/scrub confirmed very smooth; residual cuts.
+   Candidate 5480e94: validate OPT2_3_DUAL_DECODER_PROMOTION.md
+   including promotion/fallback logs, audio, Seek and Source Preview/save-load.
    Do not rerun old acceptance checklists merely to record prior results.
    Preserve root Waveform Lines Doc.md; review if relevant to future scope.
-2. Review indexed proxy/persistent standby results before further 2.3b
-   actual decoder promotion; then validate 2.3c continuous clock and 2.3d
-   final Preview checks. Do not claim gapless or lower measured latency yet.
+2. Validate 5480e94 actual decoder promotion and bounded audio continuity
+   before independent 2.3c clock and 2.3d final Preview checks.
+   Automatic import preparation/status also pending; no gapless claim.
    Review remaining OPT-2 exit criteria against accepted evidence and
    exact current source. Audit Lines,
    Circular and Filled Spectrum fixed-pixel details, normalized geometry
@@ -603,3 +604,29 @@ do not merge. Validate after WFS-PROXY ready, random seek, scrub, reuse,
 boundary and A/V; report actual logs. Next true decoder promotion and
 continuous project/audio clock still pending. Accepted rollback fc7ebe8;
 full OPT-2 open.
+
+## OPT-2.3 dual decoder promotion candidate (2026-12-01)
+
+User confirms Seek very smooth after Proxy ready on 2acfefe; residual
+boundary stutter. 844-line trace: 160/160 observed Proxy hits after RAM
+miss, read 3..12ms (median 4, p95 5), 158 paint-start samples median
+14ms p95 22 (two delayed repeat paints, not first appearances). Both
+packs reused (9358 frames / 191198194 bytes). No automatic running
+cut trace or measured A/V offset; proxy Seek/scrub accepted for reported
+scope only, not full runtime. User approved next work.
+Candidate 5480e948c5588413f92e9af2610a7d0208ba2779; see OPT2_3_DUAL_DECODER_PROMOTION.md.
+Prepare actual standby even if exact Proxy/RAM image exists; promote
+only matching paused decoder with exact clock/private-sink frame evidence.
+Swap active player/sink generations, preserve original callback body,
+recycle outgoing decoder; MainWindow signal facade keeps ProjectController
+on active player. Successful promotion keeps Media/audio sink with bounded
+250ms startup grace, not an independent clock or gapless guarantee.
+Unprepared falls back; bound paused prime to two attempts/350ms each
+plus original deadline. Indexed Proxy bytes/format unchanged. Policy
+256037 checks PASS optimized and ASan/UBSan, exact blobs verified.
+Qt/Windows build, actual audio and ownership/signal behavior not tested
+by assistant. Delivery bf36f926babb19917803f5125e6b0bd30200a9f1 exactly nine runtime/build files.
+Do not merge delivery. Validate promoted/fallback logs, cuts, A/V,
+Seek regression and Source Preview/save-load. Prior 2acfefe proxy
+checkpoint retained; latest fully accepted rollback fc7ebe8.
+Independent clock, import preparation/status and final checks remain.

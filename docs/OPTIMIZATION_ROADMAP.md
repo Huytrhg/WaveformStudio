@@ -10,7 +10,7 @@ Development branch: feature/b4.3.3-gaussian-glow-filled
 | Phase | Agreed name | Agreed scope | Current status |
 |---|---|---|---|
 | OPT-1 | Core Performance & Profiling | Optimize FFT, clip lookup and Export; add performance statistics. | Accepted as the working baseline for the reported tests; hotfix published. |
-| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency shared Bars/Particles shapes and Qt emit hotfix accepted by user 2026-11-30 at a1acc6e; both renderers visible and all six visual checklist items OK. Edge Glow & Bokeh Visual Consistency accepted by user 2026-11-30 at bd6a760 (all six checklist items); Filled & Lines Glow Optimization accepted by user 2026-11-30 at 69c4a3f (all seven checklist items); Timeline overlap handoff and thin clip borders accepted at 0ff628e (7/7, brief boundary Loading remains); brief boundary hold candidate 3d4f391 failed reported transition tests; Running Handoff Clock Recovery accepted by user 2026-11-30 at fc7ebe8 (all six items, including always-on Snap; no persistent Loading in reported cases, not gapless); Keyframes, Animation & A/V Consistency user-confirmed OK; OPT-2.3 Instant Seek & Seamless Playback approved, first candidate c8c42dd insufficient UX improvement; active image preload 032ada6 also insufficient; indexed Preview proxy/persistent standby candidate 2acfefe pending Windows validation; remaining visual details and final end-to-end checks open. NV12 conversion unchanged. |
+| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency shared Bars/Particles shapes and Qt emit hotfix accepted by user 2026-11-30 at a1acc6e; both renderers visible and all six visual checklist items OK. Edge Glow & Bokeh Visual Consistency accepted by user 2026-11-30 at bd6a760 (all six checklist items); Filled & Lines Glow Optimization accepted by user 2026-11-30 at 69c4a3f (all seven checklist items); Timeline overlap handoff and thin clip borders accepted at 0ff628e (7/7, brief boundary Loading remains); brief boundary hold candidate 3d4f391 failed reported transition tests; Running Handoff Clock Recovery accepted by user 2026-11-30 at fc7ebe8 (all six items, including always-on Snap; no persistent Loading in reported cases, not gapless); Keyframes, Animation & A/V Consistency user-confirmed OK; OPT-2.3 Instant Seek & Seamless Playback approved, first candidate c8c42dd insufficient UX improvement; active image preload 032ada6 also insufficient; indexed proxy 2acfefe Seek/scrub user-confirmed very smooth after ready; boundary stutter remains; dual decoder promotion 5480e94 pending Windows validation; remaining visual details and final end-to-end checks open. NV12 conversion unchanged. |
 | OPT-3 | GPU Export Acceleration | Accelerate compositing, reduce CPU/GPU transfers, leverage Intel Quick Sync. | Planned, after OPT-2. |
 | OPT-4 | Long Project Optimization | Manage cache, RAM, Timeline and Audio for long projects. | Planned. |
 | OPT-5 | Stability & Release | Stress testing, error handling, project recovery and release preparation. | Planned. |
@@ -152,9 +152,10 @@ old Phase 6F snapshots must not replace it blindly.
 - OPT-2.3 Instant Seek & Seamless Timeline Playback approved. See
   OPT2_3_INSTANT_SEEK_SEAMLESS_PLAYBACK.md. 2.3a c8c42dd not accepted;
   active image preload 032ada6 also insufficient. Indexed Preview proxy
-  and persistent standby candidate 2acfefe pending Windows validation.
-  See OPT2_3_INDEXED_PREVIEW_PROXY.md. Actual 2.3b decoder promotion,
-  2.3c continuous playback/A/V clock and 2.3d final Preview checks remain.
+  and persistent standby 2acfefe confirmed very smooth Seek/scrub after
+  ready. Actual decoder promotion candidate 5480e94 pending Windows tests;
+  see OPT2_3_DUAL_DECODER_PROMOTION.md. Independent 2.3c clock, import proxy status,
+  and 2.3d final Preview checks remain.
 - Remaining OPT-2: audit other Qt Spectrum fixed-pixel details as
   warranted (Lines/Circular/Filled), OPT-2.3 and final end-to-end
   CPU medium/veryfast/QSV, Cancel, bounded transport, validation and
@@ -377,3 +378,29 @@ do not merge. Validate after WFS-PROXY ready, random seek, scrub, reuse,
 boundary and A/V; report actual logs. Next true decoder promotion and
 continuous project/audio clock still pending. Accepted rollback fc7ebe8;
 full OPT-2 open.
+
+## OPT-2.3 dual decoder promotion candidate (2026-12-01)
+
+User confirms Seek very smooth after Proxy ready on 2acfefe; residual
+boundary stutter. 844-line trace: 160/160 observed Proxy hits after RAM
+miss, read 3..12ms (median 4, p95 5), 158 paint-start samples median
+14ms p95 22 (two delayed repeat paints, not first appearances). Both
+packs reused (9358 frames / 191198194 bytes). No automatic running
+cut trace or measured A/V offset; proxy Seek/scrub accepted for reported
+scope only, not full runtime. User approved next work.
+Candidate 5480e948c5588413f92e9af2610a7d0208ba2779; see OPT2_3_DUAL_DECODER_PROMOTION.md.
+Prepare actual standby even if exact Proxy/RAM image exists; promote
+only matching paused decoder with exact clock/private-sink frame evidence.
+Swap active player/sink generations, preserve original callback body,
+recycle outgoing decoder; MainWindow signal facade keeps ProjectController
+on active player. Successful promotion keeps Media/audio sink with bounded
+250ms startup grace, not an independent clock or gapless guarantee.
+Unprepared falls back; bound paused prime to two attempts/350ms each
+plus original deadline. Indexed Proxy bytes/format unchanged. Policy
+256037 checks PASS optimized and ASan/UBSan, exact blobs verified.
+Qt/Windows build, actual audio and ownership/signal behavior not tested
+by assistant. Delivery bf36f926babb19917803f5125e6b0bd30200a9f1 exactly nine runtime/build files.
+Do not merge delivery. Validate promoted/fallback logs, cuts, A/V,
+Seek regression and Source Preview/save-load. Prior 2acfefe proxy
+checkpoint retained; latest fully accepted rollback fc7ebe8.
+Independent clock, import preparation/status and final checks remain.

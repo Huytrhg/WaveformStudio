@@ -8,7 +8,10 @@ Previous candidate: 032ada68c35c8af4e1b0e2908fdefac77d88c82e
 Latest accepted rollback: fc7ebe863180fb0f2db87015a3598084a8870456
 Candidate runtime: 2acfefe63a79ccf211d71069c15bc81c186d131c
 Delivery-only archive: https://github.com/Huytrhg/WaveformStudio/archive/e25a41afd8c6b764dd140599b625626f25541779.zip
-Status: candidate; Windows validation pending.
+Status: Seek/scrub after ready confirmed very smooth by user on 2026-11-30;
+residual boundary stutter. Prior tested proxy checkpoint, not full runtime
+acceptance. Follow-up actual decoder promotion candidate 5480e94; see
+OPT2_3_DUAL_DECODER_PROMOTION.md.
 
 User reported only slight improvement after active frame preloading, then
 approved the proposed Preview Proxy Media & Persistent Dual Decoder direction.
@@ -193,3 +196,29 @@ the next scoped step is actual standby decoder promotion with independent
 source/sink identity and correct original-source save/load behavior, then
 continuous project/audio clock and final validation. No unconditional
 gapless claim. Latest accepted rollback remains fc7ebe8.
+
+## OPT-2.3 dual decoder promotion candidate (2026-12-01)
+
+User confirms Seek very smooth after Proxy ready on 2acfefe; residual
+boundary stutter. 844-line trace: 160/160 observed Proxy hits after RAM
+miss, read 3..12ms (median 4, p95 5), 158 paint-start samples median
+14ms p95 22 (two delayed repeat paints, not first appearances). Both
+packs reused (9358 frames / 191198194 bytes). No automatic running
+cut trace or measured A/V offset; proxy Seek/scrub accepted for reported
+scope only, not full runtime. User approved next work.
+Candidate 5480e948c5588413f92e9af2610a7d0208ba2779; see OPT2_3_DUAL_DECODER_PROMOTION.md.
+Prepare actual standby even if exact Proxy/RAM image exists; promote
+only matching paused decoder with exact clock/private-sink frame evidence.
+Swap active player/sink generations, preserve original callback body,
+recycle outgoing decoder; MainWindow signal facade keeps ProjectController
+on active player. Successful promotion keeps Media/audio sink with bounded
+250ms startup grace, not an independent clock or gapless guarantee.
+Unprepared falls back; bound paused prime to two attempts/350ms each
+plus original deadline. Indexed Proxy bytes/format unchanged. Policy
+256037 checks PASS optimized and ASan/UBSan, exact blobs verified.
+Qt/Windows build, actual audio and ownership/signal behavior not tested
+by assistant. Delivery bf36f926babb19917803f5125e6b0bd30200a9f1 exactly nine runtime/build files.
+Do not merge delivery. Validate promoted/fallback logs, cuts, A/V,
+Seek regression and Source Preview/save-load. Prior 2acfefe proxy
+checkpoint retained; latest fully accepted rollback fc7ebe8.
+Independent clock, import preparation/status and final checks remain.

@@ -410,3 +410,29 @@ do not merge. Validate after WFS-PROXY ready, random seek, scrub, reuse,
 boundary and A/V; report actual logs. Next true decoder promotion and
 continuous project/audio clock still pending. Accepted rollback fc7ebe8;
 full OPT-2 open.
+
+## OPT-2.3 dual decoder promotion candidate (2026-12-01)
+
+User confirms Seek very smooth after Proxy ready on 2acfefe; residual
+boundary stutter. 844-line trace: 160/160 observed Proxy hits after RAM
+miss, read 3..12ms (median 4, p95 5), 158 paint-start samples median
+14ms p95 22 (two delayed repeat paints, not first appearances). Both
+packs reused (9358 frames / 191198194 bytes). No automatic running
+cut trace or measured A/V offset; proxy Seek/scrub accepted for reported
+scope only, not full runtime. User approved next work.
+Candidate 5480e948c5588413f92e9af2610a7d0208ba2779; see OPT2_3_DUAL_DECODER_PROMOTION.md.
+Prepare actual standby even if exact Proxy/RAM image exists; promote
+only matching paused decoder with exact clock/private-sink frame evidence.
+Swap active player/sink generations, preserve original callback body,
+recycle outgoing decoder; MainWindow signal facade keeps ProjectController
+on active player. Successful promotion keeps Media/audio sink with bounded
+250ms startup grace, not an independent clock or gapless guarantee.
+Unprepared falls back; bound paused prime to two attempts/350ms each
+plus original deadline. Indexed Proxy bytes/format unchanged. Policy
+256037 checks PASS optimized and ASan/UBSan, exact blobs verified.
+Qt/Windows build, actual audio and ownership/signal behavior not tested
+by assistant. Delivery bf36f926babb19917803f5125e6b0bd30200a9f1 exactly nine runtime/build files.
+Do not merge delivery. Validate promoted/fallback logs, cuts, A/V,
+Seek regression and Source Preview/save-load. Prior 2acfefe proxy
+checkpoint retained; latest fully accepted rollback fc7ebe8.
+Independent clock, import preparation/status and final checks remain.
