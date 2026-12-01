@@ -35,7 +35,7 @@ validated. Do not conflate cache presentation with decoder readiness.
 |---|---|---|
 | OPT-2.3a | Immediate click/release dispatch; bounded exact source image cache; newest drag request wins; measure latency | 2acfefe indexed Proxy Seek/scrub very smooth after ready, confirmed by user; prior c8c42dd and 032ada6 insufficient |
 | OPT-2.3b | Lookahead from visible VideoPlan; separate standby decoder/source and verified prepared frame(s); atomic promotion at adjoining/overlap boundaries | ACCEPTED at 9d7c586 on 2026-12-01; all three targeted retests passed, including large overlap |
-| OPT-2.3c | Continuous project/audio clock across prepared transitions, bounded buffering/recovery; avoid unnecessary audio reset; keep seek/animation state consistent | Read-only A/V clock diagnostics d63ab64 pending Windows measurement; preserve accepted bounded continuity and assess evidence before any independent-clock redesign |
+| OPT-2.3c | Continuous project/audio clock across prepared transitions, bounded buffering/recovery; avoid unnecessary audio reset; keep seek/animation state consistent | d63ab64 measured; sink continuity confirmed, post-promotion software offset up to 184ms; bounded compensation candidate 375d84f pending retest, no independent-clock redesign |
 | OPT-2.3d | Cold/warm random Seek, rapid scrub, prepared and unprepared boundaries, A/V, RAM and rendering regressions; final OPT-2 exit criteria | Planned |
 
 2.3a is deliberately passive caching of already committed Preview frames,
@@ -238,3 +238,49 @@ software drift and sink resets against event context; no repeat of the
 accepted full checklists or universal gapless claim. Independent clock
 redesign only if actual evidence warrants. Automatic Proxy preparation/
 status and final OPT-2.3d/OPT-2 checks remain open.
+
+## OPT-2.3c boundary clock compensation candidate (2026-12-01)
+
+User supplied d63ab64 Windows Application Output and approved scoped
+Boundary Clock Compensation ("OK, tôi đồng ý"). 415 lines, 107 WFS-AV
+clock samples across five Play runs. First run 81134ms wall time,
+388..81305ms project; five interior cuts (two verified promotions,
+three contiguous same-source cuts), unchanged audio epoch 1, no
+rejected/fallback or drift-reset logged. Other four audio stops due
+to Pause; first due to end. Real standby correction at timeline
+31775ms, target 20614ms: initial image 833ms, +340ms player overshoot,
+one stabilize-reseek, promotion-ready 1799ms, switchMs=1, first-live-frame
+34ms. First promotion at 15025ms: switchMs=2, first-live-frame 53ms.
+Periodic audioMinusTimelineUs samples: before first cut n14 median
+-11ms range -35..22; between promotions n16 median 55.5ms range
+23..91; after second promotion n48 median 137ms range 88..184.
+Conservative lead = offset - max(0,frameEndUs-sourceMs*1000):
+same groups medians -50.333, -7.867, +75.4165ms. Last run1 cut-before
+offset +173ms. No measured acoustic lip-sync; observed step-like
+software clock offset after promotions, not proof of actual output lag.
+
+Candidate 375d84fe1c229729ba6eedec099118f97e417f89; see OPT2_3_BOUNDARY_CLOCK_COMPENSATION.md.
+One bounded 1.05x video-only playbackRate pulse per verified promotion,
+same healthy audio epoch before/after, no source audio output, audible
+Timeline mix, current real-frame/clock evidence, forward progress.
+Warmup 500ms, sample 200ms, three samples offset >=75ms AND conservative
+lead >=35ms; watch <=3s, pulse <=4s, total <=7s, at least 1500ms remaining
+to start and stop within 500ms of cut. Two low samples (offset <=35ms
+or lead <=0), negative offset, invalid evidence, nonadvancing clock,
+epoch/status/rate change or lifecycle stop restore request 1x. No
+invented timeline offset, seek, resampling, or audio reset on normal
+correction; actual source mapping/strict promotion preserved. Qt backend
+support not universal; property readback checked, disable on mismatch.
+If restoration readback fails, pause, suspend active Timeline audio,
+disable compensation and require successful 1x restore before Timeline
+Play; reopen app if necessary. Optional process-local
+WFS_DISABLE_BOUNDARY_CLOCK_COMPENSATION=1 opt-out for A/B or recovery.
+Do not claim rate readback proves backend rate or real synchronization.
+Standalone C++17 tests PASS 150033 optimized and ASan/UBSan; exact
+tested blobs verified. No Qt SDK/Windows execution here. Four-file
+delivery-only snapshot b17bddc25e9365f89acafc70a782dd4399b2ab27 overlays d63ab64; do not merge.
+Retest same continuous project, compare offsets/lead, audio epochs,
+promotion counts, actual perceptual smoothness, restore to 1x through
+Pause/Seek/Source Preview. No need to regenerate Proxy. Latest accepted
+rollback remains 9d7c586. OPT-2.3c acceptance pending; automatic Proxy
+preparation/status and final OPT-2.3d/OPT-2 checks remain.

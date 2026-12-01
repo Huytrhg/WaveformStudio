@@ -17,8 +17,9 @@ Dual Decoder Promotion and Standby Stabilization ACCEPTED at 9d7c58606682754b540
 user confirmed all three targeted retests on 2026-12-01.
 Read OPT2_DUAL_DECODER_PROMOTION_ACCEPTANCE_2026-12-01.md, OPT2_3_INSTANT_SEEK_SEAMLESS_PLAYBACK.md,
 OPT2_3_INDEXED_PREVIEW_PROXY.md, OPT2_3_DUAL_DECODER_PROMOTION.md and
-OPT2_3_STANDBY_STABILIZATION.md. Current diagnostics candidate: d63ab641056c314f8094b6cb012b70dc8e676647.
-Read OPT2_3_AV_CLOCK_DIAGNOSTICS.md; Windows clock evidence pending. Latest accepted runtime remains 9d7c586.
+OPT2_3_STANDBY_STABILIZATION.md. Measured diagnostics checkpoint: d63ab641056c314f8094b6cb012b70dc8e676647.
+Current Boundary Clock Compensation candidate: 375d84fe1c229729ba6eedec099118f97e417f89.
+Read OPT2_3_AV_CLOCK_DIAGNOSTICS.md and OPT2_3_BOUNDARY_CLOCK_COMPENSATION.md; targeted Windows retest pending. Latest accepted rollback remains 9d7c586.
 Running Handoff Clock Recovery ACCEPTED by user on 2026-11-30 for all six
 final checklist items, including always-on Snap. See OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY_ACCEPTANCE_2026-11-30.md
 and OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY.md. Earlier accepted runtime: 0ff628ea3a7c865ef4063f949b25094d57429615.
@@ -349,11 +350,12 @@ no assistant-run Windows/HLSL test. See OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-
    Read OPT2_DUAL_DECODER_PROMOTION_ACCEPTANCE_2026-12-01.md; preserve this rollback.
    Do not rerun old acceptance checklists merely to record prior results.
    Preserve root Waveform Lines Doc.md; review if relevant to future scope.
-2. Validate OPT-2.3c read-only diagnostics d63ab64 using OPT2_3_AV_CLOCK_DIAGNOSTICS.md.
-   Collect WFS-AV running samples and cut/transport events; assess actual
-   residual drift/interruptions before any independent-clock rewrite.
-   Automatic import preparation/status and 2.3d final checks remain open.
-   No universal gapless claim; preserve accepted 9d7c586 rollback.
+2. Validate OPT-2.3c Boundary Clock Compensation 375d84f using OPT2_3_BOUNDARY_CLOCK_COMPENSATION.md.
+   User log confirms sink continuity but step-like software clock offset
+   after promotions. Compare repeated runs, compensation events, frame/
+   audio clocks, rate restoration and smoothness. No independent clock
+   rewrite. Automatic import preparation/status and final checks remain.
+   Preserve accepted 9d7c586 rollback.
    Review remaining OPT-2 exit criteria against accepted evidence and
    exact current source. Audit Lines,
    Circular and Filled Spectrum fixed-pixel details, normalized geometry
@@ -726,3 +728,49 @@ software drift and sink resets against event context; no repeat of the
 accepted full checklists or universal gapless claim. Independent clock
 redesign only if actual evidence warrants. Automatic Proxy preparation/
 status and final OPT-2.3d/OPT-2 checks remain open.
+
+## OPT-2.3c boundary clock compensation candidate (2026-12-01)
+
+User supplied d63ab64 Windows Application Output and approved scoped
+Boundary Clock Compensation ("OK, tôi đồng ý"). 415 lines, 107 WFS-AV
+clock samples across five Play runs. First run 81134ms wall time,
+388..81305ms project; five interior cuts (two verified promotions,
+three contiguous same-source cuts), unchanged audio epoch 1, no
+rejected/fallback or drift-reset logged. Other four audio stops due
+to Pause; first due to end. Real standby correction at timeline
+31775ms, target 20614ms: initial image 833ms, +340ms player overshoot,
+one stabilize-reseek, promotion-ready 1799ms, switchMs=1, first-live-frame
+34ms. First promotion at 15025ms: switchMs=2, first-live-frame 53ms.
+Periodic audioMinusTimelineUs samples: before first cut n14 median
+-11ms range -35..22; between promotions n16 median 55.5ms range
+23..91; after second promotion n48 median 137ms range 88..184.
+Conservative lead = offset - max(0,frameEndUs-sourceMs*1000):
+same groups medians -50.333, -7.867, +75.4165ms. Last run1 cut-before
+offset +173ms. No measured acoustic lip-sync; observed step-like
+software clock offset after promotions, not proof of actual output lag.
+
+Candidate 375d84fe1c229729ba6eedec099118f97e417f89; see OPT2_3_BOUNDARY_CLOCK_COMPENSATION.md.
+One bounded 1.05x video-only playbackRate pulse per verified promotion,
+same healthy audio epoch before/after, no source audio output, audible
+Timeline mix, current real-frame/clock evidence, forward progress.
+Warmup 500ms, sample 200ms, three samples offset >=75ms AND conservative
+lead >=35ms; watch <=3s, pulse <=4s, total <=7s, at least 1500ms remaining
+to start and stop within 500ms of cut. Two low samples (offset <=35ms
+or lead <=0), negative offset, invalid evidence, nonadvancing clock,
+epoch/status/rate change or lifecycle stop restore request 1x. No
+invented timeline offset, seek, resampling, or audio reset on normal
+correction; actual source mapping/strict promotion preserved. Qt backend
+support not universal; property readback checked, disable on mismatch.
+If restoration readback fails, pause, suspend active Timeline audio,
+disable compensation and require successful 1x restore before Timeline
+Play; reopen app if necessary. Optional process-local
+WFS_DISABLE_BOUNDARY_CLOCK_COMPENSATION=1 opt-out for A/B or recovery.
+Do not claim rate readback proves backend rate or real synchronization.
+Standalone C++17 tests PASS 150033 optimized and ASan/UBSan; exact
+tested blobs verified. No Qt SDK/Windows execution here. Four-file
+delivery-only snapshot b17bddc25e9365f89acafc70a782dd4399b2ab27 overlays d63ab64; do not merge.
+Retest same continuous project, compare offsets/lead, audio epochs,
+promotion counts, actual perceptual smoothness, restore to 1x through
+Pause/Seek/Source Preview. No need to regenerate Proxy. Latest accepted
+rollback remains 9d7c586. OPT-2.3c acceptance pending; automatic Proxy
+preparation/status and final OPT-2.3d/OPT-2 checks remain.
