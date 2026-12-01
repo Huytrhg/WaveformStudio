@@ -35,7 +35,8 @@ validated. Do not conflate cache presentation with decoder readiness.
 |---|---|---|
 | OPT-2.3a | Immediate click/release dispatch; bounded exact source image cache; newest drag request wins; measure latency | 2acfefe indexed Proxy Seek/scrub very smooth after ready, confirmed by user; prior c8c42dd and 032ada6 insufficient |
 | OPT-2.3b | Lookahead from visible VideoPlan; separate standby decoder/source and verified prepared frame(s); atomic promotion at adjoining/overlap boundaries | ACCEPTED at 9d7c586 on 2026-12-01; all three targeted retests passed, including large overlap |
-| OPT-2.3c | Continuous project/audio clock across prepared transitions, bounded buffering/recovery; avoid unnecessary audio reset; keep seek/animation state consistent | 375d84f effective compensation confirmed; 84828b4 measured 14/15 promotions, one fresh recovery also failed; verified two-step frame detour candidate 47f8466 pending retest; no independent-clock redesign |
+| OPT-2.3c | Continuous project/audio clock across prepared transitions, bounded buffering/recovery; avoid unnecessary audio reset; keep seek/animation state consistent | ACCEPTED at 47f8466 on 2026-12-01: 15/15 promotions, 18/18 interior cuts, zero fallback or boundary audio reset; five effective compensation pulses, user confirms smooth transitions. Outward detour verified, return timed out, fresh recovery succeeded. No independent-clock redesign. |
+| Follow-on | Automatic Proxy Preparation & Status: import/project lifecycle, bounded background preparation and visible readiness | Next; preserve 47f8466 accepted runtime |
 | OPT-2.3d | Cold/warm random Seek, rapid scrub, prepared and unprepared boundaries, A/V, RAM and rendering regressions; final OPT-2 exit criteria | Planned |
 
 2.3a is deliberately passive caching of already committed Preview frames,
@@ -377,3 +378,34 @@ overlays 84828b4; do not merge. Targeted Windows retest pending. Keep
 9d7c586 accepted rollback; OPT-2.3c not fully accepted. Automatic Proxy
 Preparation & Status remains deferred. No claim of universal gapless
 playback or actual acoustic/display latency.
+
+## OPT-2.3c acceptance (2026-12-01) — supersedes earlier pending checkpoints
+
+User explicitly confirms: “OK, tôi thấy video/audio chuyển mượt rồi, có thể nghiệm thu”.
+Accept Continuous Timeline & A/V Clock and the integrated bounded decoder
+recovery stack at runtime 47f8466bce01e963e3ed8b9729582a4067692ddb for the tested scenarios.
+Latest accepted rollback is now 47f8466; prior accepted OPT-2.3b
+9d7c58606682754b54093022f56306b9f300ee89 remains available as an earlier checkpoint.
+See OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md for the verified three-run evidence and limitations.
+577 log lines; 291 clock records (247 periodic, 288 with audio sink).
+All three runs reach 87712ms; elapsed 87824/87867/87851ms; 15/15 exact
+promotions and 3/3 contiguous cuts, zero rejected/fallback, one audio
+epoch per run, no boundary reset, no drift-reset or device error.
+Six ordinary corrections succeed. At 13422ms run2, one two-step detour
+verifies its outward leg in49ms but the return does not stabilize;
+bounded fresh recovery succeeds (ready569ms, budget1361ms), retaining
+epoch2. Do not describe this as a successful direct two-step return.
+Five compensation pulses restore 1x, reduce sampled raw offset and
+conservative lead, and retain their audio epochs. Maximum observed raw
+offset181ms is a software-clock measurement, not speaker/display lag.
+No guarantee of zero future fallback, gapless or perfect lip-sync.
+Earlier accepted Seek, overlap, keyframe/animation and export evidence
+retained; not newly rerun by this three-play log. No new Qt build,
+benchmark or universal release qualification. Documentation only;
+no runtime/test changes, new ZIP, rebuild or duplicate acceptance test.
+Next scoped item: Automatic Proxy Preparation & Status (previously
+user-approved, deferred until this recovery acceptance). Audit import,
+project lifecycle and current proxy scheduling/status first; preserve
+accepted transport, exact gates, compensation, Proxy format, renderer,
+NV12 and export. Final OPT-2.3d/OPT-2 validation remains open; OPT-3 not
+started. Read this acceptance before historical candidate instructions.

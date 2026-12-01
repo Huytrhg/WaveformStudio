@@ -3,12 +3,14 @@
 Date: 2026-12-01 (Asia/Ho_Chi_Minh)
 Repository: Huytrhg/WaveformStudio
 Branch: feature/b4.3.3-gaussian-glow-filled
-Latest accepted rollback: 9d7c58606682754b54093022f56306b9f300ee89
+Accepted rollback at original candidate checkpoint: 9d7c58606682754b54093022f56306b9f300ee89
+Current accepted OPT-2.3c rollback: 47f8466bce01e963e3ed8b9729582a4067692ddb
+Final acceptance record: OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md
 Measured compensation checkpoint: 375d84fe1c229729ba6eedec099118f97e417f89
 Base docs HEAD: a1d438489087ca1840cfa8de098a2035fbcbbfd7
 Candidate runtime: 84828b415e38ab430786a516d56d4f1f0bfefcc7
 Delivery-only archive: https://github.com/Huytrhg/WaveformStudio/archive/7a47016bab6253a028970ead52f0d9cd4e2640c8.zip
-Status: three Windows runs measured, 14/15 promotions; one fresh recovery exhausted its budget with same adjacent-frame mismatch. Follow-up 47f8466 pending retest; see OPT2_3_STANDBY_FRAME_BOUNDARY_RECOVERY.md.
+Status: historical 84828b4 evidence (14/15 promotions, one fresh recovery timeout); superseded by accepted 47f8466, including one successful fresh recovery. See OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md.
 
 ## Evidence and authorized scope
 
@@ -220,3 +222,10 @@ overlays 84828b4; do not merge. Targeted Windows retest pending. Keep
 9d7c586 accepted rollback; OPT-2.3c not fully accepted. Automatic Proxy
 Preparation & Status remains deferred. No claim of universal gapless
 playback or actual acoustic/display latency.
+
+## Final acceptance cross-reference (2026-12-01)
+
+OPT-2.3c accepted at 47f8466 after the user's three complete runs and
+explicit smooth video/audio confirmation. Earlier pending instructions
+in this historical record are superseded. See OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md for
+actual evidence, limitations and next scope. No runtime changes for acceptance.

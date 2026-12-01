@@ -3,11 +3,13 @@
 Date: 2026-12-01 (Asia/Ho_Chi_Minh)
 Repository: Huytrhg/WaveformStudio
 Branch: feature/b4.3.3-gaussian-glow-filled
-Latest accepted rollback: 9d7c58606682754b54093022f56306b9f300ee89
+Accepted rollback at original candidate checkpoint: 9d7c58606682754b54093022f56306b9f300ee89
+Current accepted OPT-2.3c rollback: 47f8466bce01e963e3ed8b9729582a4067692ddb
+Final acceptance record: OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md
 Base docs HEAD: f93e0f5714f1d9fac81ed76d30a4fd255a2f9eea
 Candidate runtime: d63ab641056c314f8094b6cb012b70dc8e676647
 Delivery-only archive: https://github.com/Huytrhg/WaveformStudio/archive/acf697b1d4590a925e495a759a15e5679a0a6b64.zip
-Status: Windows diagnostic trace received; continuous sink confirmed, residual software clock offset after promotions. Follow-up 375d84f pending retest; see OPT2_3_BOUNDARY_CLOCK_COMPENSATION.md.
+Status: historical measured diagnostic checkpoint d63ab64; superseded by accepted 47f8466 with bounded compensation and recovery. See OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md.
 
 ## Scope and reason for measurement first
 
@@ -197,3 +199,10 @@ promotion counts, actual perceptual smoothness, restore to 1x through
 Pause/Seek/Source Preview. No need to regenerate Proxy. Latest accepted
 rollback remains 9d7c586. OPT-2.3c acceptance pending; automatic Proxy
 preparation/status and final OPT-2.3d/OPT-2 checks remain.
+
+## Final acceptance cross-reference (2026-12-01)
+
+OPT-2.3c accepted at 47f8466 after the user's three complete runs and
+explicit smooth video/audio confirmation. Earlier pending instructions
+in this historical record are superseded. See OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md for
+actual evidence, limitations and next scope. No runtime changes for acceptance.

@@ -3,12 +3,14 @@
 Date: 2026-12-01 (Asia/Ho_Chi_Minh)
 Repository: Huytrhg/WaveformStudio
 Branch: feature/b4.3.3-gaussian-glow-filled
-Latest accepted rollback: 9d7c58606682754b54093022f56306b9f300ee89
+Accepted rollback at original candidate checkpoint: 9d7c58606682754b54093022f56306b9f300ee89
+Current accepted OPT-2.3c rollback: 47f8466bce01e963e3ed8b9729582a4067692ddb
+Final acceptance record: OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md
 Previous measured diagnostics runtime: d63ab641056c314f8094b6cb012b70dc8e676647
 Base docs HEAD: 8bcfe72018601bc5e8c9dafce3c255bdd0e3153c
 Candidate runtime: 375d84fe1c229729ba6eedec099118f97e417f89
 Delivery-only archive: https://github.com/Huytrhg/WaveformStudio/archive/b17bddc25e9365f89acafc70a782dd4399b2ab27.zip
-Status: Windows trace confirms one effective compensation pulse, normal 1x restoration and continuous audio epoch during that pulse. Residual reused standby fallback requires recovery candidate 84828b4; see OPT2_3_STANDBY_DECODER_RECOVERY.md. OPT-2.3c not yet fully accepted.
+Status: measured compensation 375d84f, retained unchanged in accepted 47f8466; latest three-run trace confirms five additional effective pulses with normal 1x restoration and continuous audio epochs. OPT-2.3c accepted; see OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md.
 
 ## Evidence and authorization
 
@@ -203,3 +205,10 @@ promoted or safe fallback, audio epochs and rate restoration. No
 guarantee of eliminating every fallback. Latest accepted rollback
 9d7c586. OPT-2.3c and final validation remain open; Automatic Proxy
 Preparation & Status deliberately deferred.
+
+## Final acceptance cross-reference (2026-12-01)
+
+OPT-2.3c accepted at 47f8466 after the user's three complete runs and
+explicit smooth video/audio confirmation. Earlier pending instructions
+in this historical record are superseded. See OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md for
+actual evidence, limitations and next scope. No runtime changes for acceptance.

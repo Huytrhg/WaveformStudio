@@ -3,12 +3,14 @@
 Date: 2026-12-01 (Asia/Ho_Chi_Minh)
 Repository: Huytrhg/WaveformStudio
 Branch: feature/b4.3.3-gaussian-glow-filled
-Latest accepted rollback: 9d7c58606682754b54093022f56306b9f300ee89
+Accepted rollback at original candidate checkpoint: 9d7c58606682754b54093022f56306b9f300ee89
+Current accepted OPT-2.3c rollback: 47f8466bce01e963e3ed8b9729582a4067692ddb
+Final acceptance record: OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md
 Previous measured recovery checkpoint: 84828b415e38ab430786a516d56d4f1f0bfefcc7
 Base docs HEAD: c04847a8fc69377b41ae2bf40c1d5c77f3637d01
 Candidate runtime: 47f8466bce01e963e3ed8b9729582a4067692ddb
 Delivery-only archive: https://github.com/Huytrhg/WaveformStudio/archive/50bbe478f175e7be3481eaeab221f4c18617403d.zip
-Status: candidate; targeted Windows retest pending.
+Status: ACCEPTED as part of integrated OPT-2.3c at 47f8466. Three runs pass all 18 cuts; direct detour return timed out once, successful fresh recovery retained audio. See OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md.
 
 ## Evidence and scope
 
@@ -182,3 +184,10 @@ Do not change cut placement just to force a success. Quick seek/pause/
 resume regression if convenient. Keep 9d7c586 accepted rollback
 until user validation. Automatic Proxy Preparation & Status and
 final OPT-2.3/OPT-2 validation remain open.
+
+## Final acceptance cross-reference (2026-12-01)
+
+OPT-2.3c accepted at 47f8466 after the user's three complete runs and
+explicit smooth video/audio confirmation. Earlier pending instructions
+in this historical record are superseded. See OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md for
+actual evidence, limitations and next scope. No runtime changes for acceptance.

@@ -6,7 +6,9 @@ Authoritative development branch: feature/b4.3.3-gaussian-glow-filled
 Read this document and docs/OPTIMIZATION_ROADMAP.md before continuing. Fetch
 the current branch HEAD and verify the source; this note is not a substitute
 for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37a3520f05f6dde4edbb.
-Latest accepted runtime: 9d7c58606682754b54093022f56306b9f300ee89 (OPT-2.3b, 2026-12-01).
+Latest accepted runtime: 47f8466bce01e963e3ed8b9729582a4067692ddb (OPT-2.3c, 2026-12-01).
+Earlier accepted OPT-2.3b runtime: 9d7c58606682754b54093022f56306b9f300ee89.
+Acceptance: OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md.
 Earlier accepted transport checkpoint: fc7ebe863180fb0f2db87015a3598084a8870456.
 Keyframes, Animation & A/V Consistency also confirmed OK by user; see
 OPT2_KEYFRAMES_AV_ACCEPTANCE_2026-11-30.md.
@@ -22,10 +24,13 @@ Measured Boundary Clock Compensation checkpoint: 375d84fe1c229729ba6eedec099118f
 One real rate pulse reduced software offset with audio sink retained;
 one reused standby fallback remained. Measured recovery 84828b415e38ab430786a516d56d4f1f0bfefcc7:
 14/15 promotions across three complete runs, one fresh retry also
-failed with adjacent-frame mismatch. Current Frame Boundary Recovery
-candidate: 47f8466bce01e963e3ed8b9729582a4067692ddb. Read OPT2_3_STANDBY_FRAME_BOUNDARY_RECOVERY.md and
-OPT2_3_STANDBY_DECODER_RECOVERY.md. Targeted Windows retest pending.
-Latest accepted rollback remains 9d7c586.
+failed with adjacent-frame mismatch. OPT-2.3c ACCEPTED at 47f8466bce01e963e3ed8b9729582a4067692ddb:
+three complete runs, 15/15 promotions, 18/18 interior cuts without fallback,
+continuous audio epochs, five effective compensation pulses, user confirms
+smooth video/audio transitions. Direct detour return not independently
+successful; fresh recovery succeeded. Read OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md,
+OPT2_3_STANDBY_FRAME_BOUNDARY_RECOVERY.md and OPT2_3_STANDBY_DECODER_RECOVERY.md.
+Next scoped item: Automatic Proxy Preparation & Status. Latest rollback 47f8466.
 Running Handoff Clock Recovery ACCEPTED by user on 2026-11-30 for all six
 final checklist items, including always-on Snap. See OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY_ACCEPTANCE_2026-11-30.md
 and OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY.md. Earlier accepted runtime: 0ff628ea3a7c865ef4063f949b25094d57429615.
@@ -347,7 +352,8 @@ no assistant-run Windows/HLSL test. See OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-
    borders and Running Handoff Clock Recovery (including Snap) accepted
    for reported scenarios. Earlier accepted runtime fc7ebe8; no persistent
    Loading in that checklist, not a gapless guarantee. Latest accepted
-   runtime 9d7c586 includes the now accepted OPT-2.3b stabilization.
+   runtime 47f8466 includes accepted OPT-2.3b stabilization and OPT-2.3c
+   continuous playback/clock compensation/recovery.
    Keyframes/Animation/A/V also confirmed OK; read OPT2_KEYFRAMES_AV_ACCEPTANCE_2026-11-30.md.
    OPT-2.3 approved; read OPT2_3_INSTANT_SEEK_SEAMLESS_PLAYBACK.md and OPT2_3A_FRAME_CACHE.md.
    Read OPT2_3_ACTIVE_PRELOAD.md and OPT2_3_INDEXED_PREVIEW_PROXY.md.
@@ -356,12 +362,14 @@ no assistant-run Windows/HLSL test. See OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-
    Read OPT2_DUAL_DECODER_PROMOTION_ACCEPTANCE_2026-12-01.md; preserve this rollback.
    Do not rerun old acceptance checklists merely to record prior results.
    Preserve root Waveform Lines Doc.md; review if relevant to future scope.
-2. Validate Standby Frame Boundary Recovery 47f8466 using OPT2_3_STANDBY_FRAME_BOUNDARY_RECOVERY.md.
-   84828b4 had one adjacent-frame fallback even after fresh recovery.
-   Retest saved alternating-source project, distinguish verified detour
-   success from no detour needed. Keep measured compensation unchanged.
-   No independent clock rewrite. Automatic Proxy preparation/status
-   deferred by user until after recovery. Preserve accepted 9d7c586.
+2. Next: Automatic Proxy Preparation & Status on accepted 47f8466.
+   Read OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md; OPT-2.3c is accepted. Do not repeat
+   decoder tuning or old recovery tests merely to get frameDetour=true.
+   Audit current media import/project open lifecycle, Proxy store queue,
+   cancellation/resource bounds and visible status. Scope the next runtime
+   update to automatic preparation and status, not a new Proxy format or
+   independent clock. Preserve accepted 47f8466 rollback and strict gates.
+   Final OPT-2.3d and remaining OPT-2 exit checks stay open.
    Review remaining OPT-2 exit criteria against accepted evidence and
    exact current source. Audit Lines,
    Circular and Filled Spectrum fixed-pixel details, normalized geometry
@@ -873,3 +881,34 @@ overlays 84828b4; do not merge. Targeted Windows retest pending. Keep
 9d7c586 accepted rollback; OPT-2.3c not fully accepted. Automatic Proxy
 Preparation & Status remains deferred. No claim of universal gapless
 playback or actual acoustic/display latency.
+
+## OPT-2.3c acceptance (2026-12-01) — supersedes earlier pending checkpoints
+
+User explicitly confirms: “OK, tôi thấy video/audio chuyển mượt rồi, có thể nghiệm thu”.
+Accept Continuous Timeline & A/V Clock and the integrated bounded decoder
+recovery stack at runtime 47f8466bce01e963e3ed8b9729582a4067692ddb for the tested scenarios.
+Latest accepted rollback is now 47f8466; prior accepted OPT-2.3b
+9d7c58606682754b54093022f56306b9f300ee89 remains available as an earlier checkpoint.
+See OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md for the verified three-run evidence and limitations.
+577 log lines; 291 clock records (247 periodic, 288 with audio sink).
+All three runs reach 87712ms; elapsed 87824/87867/87851ms; 15/15 exact
+promotions and 3/3 contiguous cuts, zero rejected/fallback, one audio
+epoch per run, no boundary reset, no drift-reset or device error.
+Six ordinary corrections succeed. At 13422ms run2, one two-step detour
+verifies its outward leg in49ms but the return does not stabilize;
+bounded fresh recovery succeeds (ready569ms, budget1361ms), retaining
+epoch2. Do not describe this as a successful direct two-step return.
+Five compensation pulses restore 1x, reduce sampled raw offset and
+conservative lead, and retain their audio epochs. Maximum observed raw
+offset181ms is a software-clock measurement, not speaker/display lag.
+No guarantee of zero future fallback, gapless or perfect lip-sync.
+Earlier accepted Seek, overlap, keyframe/animation and export evidence
+retained; not newly rerun by this three-play log. No new Qt build,
+benchmark or universal release qualification. Documentation only;
+no runtime/test changes, new ZIP, rebuild or duplicate acceptance test.
+Next scoped item: Automatic Proxy Preparation & Status (previously
+user-approved, deferred until this recovery acceptance). Audit import,
+project lifecycle and current proxy scheduling/status first; preserve
+accepted transport, exact gates, compensation, Proxy format, renderer,
+NV12 and export. Final OPT-2.3d/OPT-2 validation remains open; OPT-3 not
+started. Read this acceptance before historical candidate instructions.
