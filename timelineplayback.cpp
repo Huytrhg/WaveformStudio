@@ -20,10 +20,22 @@
 #include <QVideoFrame>
 #include <QImage>
 #include <set>
+#include <cmath>
 
 namespace {
 constexpr qint64 loadTimeoutMs=15000;
 constexpr qint64 seekToleranceMs=100;
+
+bool healthyCompensationAudio(const TimelineAudio::ClockSnapshot &audio)
+{
+    return audio.hasRegions && audio.hasSink && !audio.deviceFailed &&
+        audio.epoch!=0 && audio.anchorMs>=0 && audio.processedUs>=0 &&
+        audio.state==int(QAudio::ActiveState) && audio.error==int(QAudio::NoError);
+}
+bool rateMatches(double actual,double expected)
+{
+    return std::isfinite(actual) && std::abs(actual-expected)<0.001;
+}
 
 // File identity is checked on requests/source changes, not on every frame.
 // Keep the decoder's original identity while the same source remains open.
@@ -39,6 +51,9 @@ WfsFrameCache::Source cacheKey(const std::string &path)
 
 TimelinePlayback::TimelinePlayback(MainWindow *window) : QObject(window),window_(window)
 {
+    // Optional process-local A/B and recovery switch; no project setting.
+    compensationDisabled_=qEnvironmentVariableIntValue("WFS_DISABLE_BOUNDARY_CLOCK_COMPENSATION")!=0;
+    if(compensationDisabled_)qInfo().noquote()<<"WFS-AV compensation-disabled reason=environment";
     tickTimer_.setInterval(20);tickTimer_.setTimerType(Qt::PreciseTimer);
     seekTimer_.setSingleShot(true);seekTimer_.setInterval(WfsFrameCache::scrubDelayMs);
     connect(&tickTimer_,&QTimer::timeout,this,[this]{tick();});
@@ -126,6 +141,7 @@ void TimelinePlayback::leave(bool restoreSource)
 {
     if(!active_)return;
     traceAvClock("leave",true);avRunClock_.invalidate();
+    stopClockCompensation("leave");
     running_=false;promotionClock_.invalidate();promotionFirstPts_=-1;
     tickTimer_.stop();seekTimer_.stop();stopSeekFrameWatch();
     QObject::disconnect(frameTraceConnection_);frameTraceConnection_={};
@@ -160,6 +176,7 @@ void TimelinePlayback::leave(bool restoreSource)
 void TimelinePlayback::refreshPlan()
 {
     if(!active_ || window_->timelineWidget->hasActiveGesture())return;
+    stopClockCompensation("plan-refresh");
     const auto timeline=window_->timelineWidget->projectTimeline();
     const bool hadEffects=!effectPlan_.items.empty();
     effectPlan_=WfsEffectPlan::build(timeline);
@@ -196,6 +213,7 @@ void TimelinePlayback::seek(qint64 position,bool coalesce)
     QElapsedTimer requestClock;requestClock.start();
     if(!activate())return;
     traceAvClock("seek-request",true);avRunClock_.invalidate();
+    stopClockCompensation("seek");
     promotionClock_.invalidate();promotionFirstPts_=-1;
     const bool interruptMovingWait=running_ && phase_==Phase::Waiting && waitingPlaybackStarted_;
     window_->clearTimelineBoundaryHold();
@@ -432,6 +450,15 @@ void TimelinePlayback::toggle()
     if(!active_)return;
     if(running_){pause();return;}
     if(plan_.end<=0)return;
+    // A backend that accepted the temporary rate but refuses restoration
+    // must not silently resume Timeline playback at that rate.
+    if(compensationDisabled_ && !rateMatches(window_->player->playbackRate(),1.0)){
+        window_->player->setPlaybackRate(1.0);
+        if(!rateMatches(window_->player->playbackRate(),1.0)){
+            window_->statusBar()->showMessage(tr("Cannot restore normal video rate. Reopen WaveformStudio."),10000);
+            return;
+        }
+    }
     running_=true;traceSeek("play-request");
     ++avRunId_;avRunClock_.restart();avLastLogMs_=avLastPositionMs_=-1;
     traceAvClock("play-request",true);
@@ -451,6 +478,7 @@ void TimelinePlayback::toggle()
 void TimelinePlayback::pause()
 {
     traceAvClock("pause-request",true);avRunClock_.invalidate();
+    stopClockCompensation("pause");
     promotionClock_.invalidate();promotionFirstPts_=-1;
     if(window_->timelineExportRunning){cancelPreload();proxyStore_.cancelWork();}
     else cancelPreload(true);
@@ -478,6 +506,7 @@ qint64 TimelinePlayback::sourcePosition() const
 void TimelinePlayback::beginAt(qint64 position,bool naturalBoundary)
 {
     if(!active_)return;
+    stopClockCompensation("begin-at");
     promotionClock_.invalidate();promotionFirstPts_=-1;
     if(naturalBoundary || position!=seekRequestPosition_){
         seekRequestClock_.invalidate();seekRequestPosition_=-1;
@@ -575,6 +604,7 @@ void TimelinePlayback::beginAt(qint64 position,bool naturalBoundary)
 
 void TimelinePlayback::beginGap(const QString &reason)
 {
+    stopClockCompensation("gap");
     promotionClock_.invalidate();promotionFirstPts_=-1;
     cancelPreload();
     stopSeekFrameWatch();
@@ -599,6 +629,7 @@ void TimelinePlayback::failSegment(const QString &reason)
 void TimelinePlayback::advance()
 {
     traceAvClock("cut-before",true);
+    stopClockCompensation("cut");
     // For an exact contiguous cut within the same open file, the decoder
     // and Timeline audio are already progressing at the correct source time.
     // Re-evaluate clip-local animation/effects without a redundant seek.
@@ -641,6 +672,9 @@ bool TimelinePlayback::promoteBoundary(const WfsVideoPlan::Segment &next)
     auto promotion=preloader_.takePromotable(request,qint64(next.sourceAt(next.end)));
     if(!promotion)return false;
     QElapsedTimer switchClock;switchClock.start();
+    // Only an already healthy audio sink that survives this verified cut
+    // can authorize clock compensation. Never arm on a cold seek/fallback.
+    const auto audioBefore=window_->timelineAudio->clockSnapshot();
     const auto outgoingKey=cacheDecoderKey_;
     stopSeekFrameWatch();
     QObject::disconnect(frameTraceConnection_);frameTraceConnection_={};
@@ -663,7 +697,9 @@ bool TimelinePlayback::promoteBoundary(const WfsVideoPlan::Segment &next)
     qInfo().noquote()<<"WFS-HANDOFF promoted"<<"timelineMs="<<position_
         <<"targetMs="<<targetSource_<<"ptsUs="<<promotion->prepared.startUs
         <<"switchMs="<<switchClock.elapsed();
-    updateUi();traceAvClock("cut-promoted",true);return true;
+    updateUi();
+    if(healthyCompensationAudio(audioBefore))armClockCompensation(audioBefore.epoch);
+    traceAvClock("cut-promoted",true);return true;
 }
 
 void TimelinePlayback::tick()
@@ -841,6 +877,7 @@ void TimelinePlayback::updateUi()
         promotionClock_.invalidate();promotionFirstPts_=-1;
     }
     window_->timelineAudio->sync(position_,playing,sourceMuted_?0.0f:window_->audioOutput->volume());
+    serviceClockCompensation();
     traceAvClock("sample");
     // Preserve the legacy raw-band presence/message update cadence.
     // Scheduled Spectrum and overlay envelopes use shared project time.
@@ -906,6 +943,113 @@ void TimelinePlayback::startSeekFrameWatch(const QUrl &source,bool reuseExisting
     }
 }
 
+void TimelinePlayback::armClockCompensation(quint64 audioEpoch)
+{
+    using namespace WfsClockCompensation;
+    stopClockCompensation("rearm");
+    auto *player=window_->player;
+    if(compensationDisabled_ || !active_ || !running_ || phase_!=Phase::Media ||
+       window_->timelineExportRunning || sourceMuted_ || window_->audioOutput->volume()<=0 ||
+       player->audioOutput()!=nullptr || !rateMatches(player->playbackRate(),1.0) ||
+       qint64(segment_.end)-position_<minStartRemainingMs+warmupMs+2*sampleMs)return;
+    const auto audio=window_->timelineAudio->clockSnapshot();
+    if(!healthyCompensationAudio(audio) || audio.epoch!=audioEpoch)return;
+    compensationPulse_.arm();compensationLast_={};
+    compensationPlayer_=player;compensationEpoch_=audioEpoch;
+    compensationClock_.restart();
+    qInfo().noquote()<<"WFS-AV compensation-armed"<<"epoch="<<audioEpoch
+        <<"timelineMs="<<position_<<"segmentEndMs="<<segment_.end;
+}
+
+void TimelinePlayback::stopClockCompensation(const char *reason)
+{
+    if(!compensationClock_.isValid())return;
+    const auto age=compensationClock_.elapsed();
+    const auto epoch=compensationEpoch_;
+    const auto last=compensationLast_;
+    auto *player=compensationPlayer_.data();
+    const bool owned=compensationRateOwned_;
+    // Clear ownership first: rate changes may emit synchronous Qt signals.
+    compensationPulse_.cancel();compensationClock_.invalidate();
+    compensationPlayer_.clear();compensationRateOwned_=false;
+    compensationEpoch_=0;compensationLast_={};
+    if(owned && player){
+        player->setPlaybackRate(1.0);
+        if(!rateMatches(player->playbackRate(),1.0)){
+            compensationDisabled_=true;
+            qWarning().noquote()<<"WFS-AV compensation-restore-failed"
+                <<"timelineMs="<<position_<<"rate="<<player->playbackRate();
+            player->pause();
+            if(active_ && player==window_->player){
+                running_=false;
+                window_->timelineAudio->suspend();
+                window_->statusBar()->showMessage(tr("Cannot restore normal video rate. Reopen WaveformStudio."),10000);
+            }
+        }
+    }
+    qInfo().noquote()<<"WFS-AV compensation-stop"<<"reason="<<reason
+        <<"epoch="<<epoch<<"timelineMs="<<position_<<"ageMs="<<age
+        <<"rateRequested="<<owned<<"rate="<<(player?player->playbackRate():0.0)
+        <<"lastOffsetUs="<<(last.valid?QString::number(qint64(last.offsetUs)):QStringLiteral("na"))
+        <<"lastLeadUs="<<(last.valid?QString::number(qint64(last.leadUs)):QStringLiteral("na"));
+}
+
+void TimelinePlayback::serviceClockCompensation()
+{
+    using namespace WfsClockCompensation;
+    if(!compensationClock_.isValid())return;
+    auto *player=compensationPlayer_.data();
+    const auto age=compensationClock_.elapsed();
+    const qint64 remaining=qint64(segment_.end)-position_;
+    // No change during paused/seek/gap/export, unprepared transition,
+    // source replacement, user mute, or non-playing backend state.
+    if(!player || player!=window_->player || !active_ || !running_ ||
+       phase_!=Phase::Media || seekTimer_.isActive() ||
+       window_->timelineExportRunning || sourceMuted_ || window_->audioOutput->volume()<=0 ||
+       player->audioOutput()!=nullptr || player->source()!=cacheDecoderSource_ ||
+       !cacheDecoderKey_.valid() || player->playbackState()!=QMediaPlayer::PlayingState ||
+       player->mediaStatus()==QMediaPlayer::StalledMedia ||
+       player->mediaStatus()==QMediaPlayer::InvalidMedia ||
+       player->mediaStatus()==QMediaPlayer::EndOfMedia){
+        stopClockCompensation("transport-or-backend");return;
+    }
+    if(!rateMatches(player->playbackRate(),compensationRateOwned_?boostRate:1.0)){
+        compensationDisabled_=true;
+        stopClockCompensation("rate-changed");return;
+    }
+    if(compensationPulse_.expired(age,remaining)){
+        stopClockCompensation("budget-or-cut");return;
+    }
+    if(!compensationPulse_.due(age))return;
+    const auto audio=window_->timelineAudio->clockSnapshot();
+    qint64 startUs=-1,endUs=-1;double frameRate=0;
+    const bool realFrame=!window_->hasTimelineSeekImage() &&
+        window_->committedTimelineFrameMetadata(startUs,endUs,frameRate);
+    const auto e=evidence(healthyCompensationAudio(audio) &&
+        audio.epoch==compensationEpoch_ && realFrame,
+        audio.anchorMs,audio.processedUs,position_,
+        qint64(segment_.sourceAt(position_)),startUs,endUs);
+    compensationLast_=e;
+    const auto action=compensationPulse_.observe(age,remaining,e);
+    if(action==Action::Stop){
+        stopClockCompensation(e.valid?"policy-stop":"clock-or-frame-unavailable");return;
+    }
+    if(action!=Action::Start)return;
+    // Never move the playhead by an invented offset or seek the decoder.
+    // Leave the separate audio mixer at 1x. Only the actual promoted
+    // video decoder may temporarily catch up with processed audio.
+    compensationRateOwned_=true;
+    player->setPlaybackRate(boostRate);
+    if(!rateMatches(player->playbackRate(),boostRate)){
+        compensationDisabled_=true;
+        stopClockCompensation("rate-not-applied");return;
+    }
+    qInfo().noquote()<<"WFS-AV compensation-start"<<"epoch="<<audio.epoch
+        <<"timelineMs="<<position_<<"ageMs="<<age
+        <<"offsetUs="<<e.offsetUs<<"leadUs="<<e.leadUs
+        <<"rate="<<player->playbackRate();
+}
+
 // Read-only software clock measurements. No frame conversion, new timer,
 // seek, resync decision, or independent clock is introduced here.
 void TimelinePlayback::traceAvClock(const char *event,bool force)
@@ -944,6 +1088,8 @@ void TimelinePlayback::traceAvClock(const char *event,bool force)
         <<"playerMs="<<player->position()<<"sourceMs="<<mappedSource
         <<"mediaStatus="<<int(player->mediaStatus())
         <<"playbackState="<<int(player->playbackState())
+        <<"videoRate="<<player->playbackRate()
+        <<"compensating="<<compensationRateOwned_
         <<"frameStartUs="<<startUs<<"frameEndUs="<<endUs
         <<"sourceOutsideFrameUs="<<text(gap)
         <<"audioRegions="<<audio.hasRegions<<"audioSink="<<audio.hasSink

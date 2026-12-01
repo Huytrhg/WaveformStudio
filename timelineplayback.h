@@ -7,14 +7,17 @@
 #include "timelineframecache.h"
 #include "timelinepreloader.h"
 #include "timelineproxystore.h"
+#include "timelineclockcompensation.h"
 #include <QImage>
 #include <QUrl>
 #include <QObject>
 #include <QTimer>
 #include <QElapsedTimer>
+#include <QPointer>
 #include <QString>
 
 class MainWindow;
+class QMediaPlayer;
 class QUrl;
 
 // Timeline transport can promote the verified standby player at a cut.
@@ -48,6 +51,9 @@ private:
     void bindFrameTrace();
     void traceSeek(const char *event) const;
     void traceAvClock(const char *event,bool force=false);
+    void armClockCompensation(quint64 audioEpoch);
+    void serviceClockCompensation();
+    void stopClockCompensation(const char *reason);
     void stopSeekFrameWatch();
     void startSeekFrameWatch(const QUrl &source,bool reuseExisting);
     void rememberCurrentFrame();
@@ -78,6 +84,15 @@ private:
     bool waitingPlaybackStarted_=false;
     int playbackSeekRetries_=0,pausedPrimeAttempts_=0;
     QElapsedTimer promotionClock_;
+    // A bounded, video-only rate pulse after verified promotion. Its
+    // elapsed clock never advances the project position independently.
+    WfsClockCompensation::Pulse compensationPulse_;
+    WfsClockCompensation::Evidence compensationLast_;
+    QElapsedTimer compensationClock_;
+    QPointer<QMediaPlayer> compensationPlayer_;
+    quint64 compensationEpoch_=0;
+    bool compensationRateOwned_=false;
+    bool compensationDisabled_=false;
     qint64 promotionFirstPts_=-1;
     qint64 nextWaitTraceMs_=0,nextFrameTraceMs_=0;
     qint64 imageCommittedEvents_=0,cachedCommittedFrames_=0;
