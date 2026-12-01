@@ -6,17 +6,20 @@ Branch: feature/b4.3.3-gaussian-glow-filled
 Base: 7e86babb6e12fe9b51b0618dcd228e76cdb28afa
 Prior runtime: 5480e948c5588413f92e9af2610a7d0208ba2779
 Candidate runtime: 9d7c58606682754b54093022f56306b9f300ee89
-Latest fully accepted rollback: fc7ebe863180fb0f2db87015a3598084a8870456
+Latest fully accepted rollback before this candidate: fc7ebe863180fb0f2db87015a3598084a8870456
+New accepted rollback: 9d7c58606682754b54093022f56306b9f300ee89
 Prior tested proxy checkpoint: 2acfefe63a79ccf211d71069c15bc81c186d131c
 Delivery-only ZIP: https://github.com/Huytrhg/WaveformStudio/archive/d78efb4e409bfc39a5c1a20d5bc1809862d21a67.zip
-Status: candidate; Windows validation pending.
+Status: ACCEPTED on 2026-12-01; all three targeted Windows retests
+confirmed by the user. See OPT2_DUAL_DECODER_PROMOTION_ACCEPTANCE_2026-12-01.md.
 
 ## User feedback and actual failure
 
 User reports six checklist items almost complete, except large overlap:
 small overlap smooth and correct; large overlap stutters, eventually correct
 scene. User supplied a detailed trace and authorized "OK bạn, hãy triển khai".
-Do not mark the full checklist accepted yet.
+This was the pre-fix state. The later 9d7c586 retest is accepted;
+see the acceptance record linked above.
 
 At timelineMs=15025, targetMs=11578, AV1 1920x1080 29.97fps source:
 - WFS-PRELOAD start boundary, reused=false.
@@ -126,6 +129,36 @@ Close app, Run CMake, Clean/Rebuild Release. Preserve existing Proxy.
    scene and smooth transition, no regression. Try large overlap twice.
 3. Quick random Seek/Scrub after Proxy ready, Pause/Resume smoke check.
    No need to rerun all six prior checks or unrelated export/Glow benchmarks.
-Do not accept all of OPT-2.3 until residual overlap case is validated.
-Retain prior tested checkpoints; independent continuous project/audio
-clock, import-time proxy preparation/status and final validation remain.
+The residual overlap case and all three targeted checks were confirmed
+on 2026-12-01; OPT-2.3b accepted. Retain prior tested checkpoints.
+Independent continuous project/audio clock assessment, import-time proxy
+preparation/status and final OPT-2.3 validation remain open.
+
+## OPT-2.3b Dual Decoder Promotion and Standby Stabilization ACCEPTANCE (2026-12-01)
+
+User explicitly confirms all three targeted Standby Decoder Stabilization
+checks passed and asks to accept Dual Decoder Promotion and update GitHub.
+Accepted runtime: 9d7c58606682754b54093022f56306b9f300ee89.
+See OPT2_DUAL_DECODER_PROMOTION_ACCEPTANCE_2026-12-01.md. This supersedes the pending-retest status
+of 9d7c586 and the partial promotion result at 5480e94. Latest accepted
+rollback for subsequent work: 9d7c586; retain fc7ebe8 as the earlier fully
+accepted transport baseline, 2acfefe as the tested indexed Proxy checkpoint,
+and 5480e94 as the partial promotion checkpoint.
+The accepted scope is large/small overlaps and adjoining cuts, correct
+scene, smooth transition and no clearly audible interruption in the tested
+cases, plus retained Seek/Scrub and Pause/Resume behavior, combined with
+the earlier near-complete promotion checklist. No new trace, measured cut
+latency, A/V drift, promotion/fallback counts, full Qt test run or new
+export benchmark was supplied at acceptance. Do not infer that every cut
+used promotion, that all media are gapless, or that an independent master
+clock has already been implemented.
+OPT-2.3a indexed seek has user-confirmed smooth behavior after Proxy ready;
+OPT-2.3b accepted. Existing bounded audio continuity on verified promotion
+is retained. OPT-2.3c independent project/audio clock remains an open
+assessment, not an authorized rewrite; measure residual continuity/drift
+before changing the accepted clock. Automatic Proxy preparation at import
+and visible preparation/status remain open, followed by targeted final
+OPT-2.3d and OPT-2 consistency validation. Do not repeat the accepted
+three-item or earlier six-item checklist solely to record this acceptance.
+Docs-only update; no rebuild, regeneration, new runtime delivery or
+code change required. OPT-2 and release-wide acceptance remain open.

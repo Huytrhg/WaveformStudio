@@ -10,7 +10,7 @@ Development branch: feature/b4.3.3-gaussian-glow-filled
 | Phase | Agreed name | Agreed scope | Current status |
 |---|---|---|---|
 | OPT-1 | Core Performance & Profiling | Optimize FFT, clip lookup and Export; add performance statistics. | Accepted as the working baseline for the reported tests; hotfix published. |
-| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency shared Bars/Particles shapes and Qt emit hotfix accepted by user 2026-11-30 at a1acc6e; both renderers visible and all six visual checklist items OK. Edge Glow & Bokeh Visual Consistency accepted by user 2026-11-30 at bd6a760 (all six checklist items); Filled & Lines Glow Optimization accepted by user 2026-11-30 at 69c4a3f (all seven checklist items); Timeline overlap handoff and thin clip borders accepted at 0ff628e (7/7, brief boundary Loading remains); brief boundary hold candidate 3d4f391 failed reported transition tests; Running Handoff Clock Recovery accepted by user 2026-11-30 at fc7ebe8 (all six items, including always-on Snap; no persistent Loading in reported cases, not gapless); Keyframes, Animation & A/V Consistency user-confirmed OK; OPT-2.3 Instant Seek & Seamless Playback approved, first candidate c8c42dd insufficient UX improvement; active image preload 032ada6 also insufficient; indexed proxy 2acfefe Seek/scrub user-confirmed very smooth after ready; boundary stutter remains; dual decoder promotion 5480e94 nearly passed, large-overlap stutter remains; standby stabilization 9d7c586 pending targeted Windows retest; remaining visual details and final end-to-end checks open. NV12 conversion unchanged. |
+| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency shared Bars/Particles shapes and Qt emit hotfix accepted by user 2026-11-30 at a1acc6e; both renderers visible and all six visual checklist items OK. Edge Glow & Bokeh Visual Consistency accepted by user 2026-11-30 at bd6a760 (all six checklist items); Filled & Lines Glow Optimization accepted by user 2026-11-30 at 69c4a3f (all seven checklist items); Timeline overlap handoff and thin clip borders accepted at 0ff628e (7/7, brief boundary Loading remains); brief boundary hold candidate 3d4f391 failed reported transition tests; Running Handoff Clock Recovery accepted by user 2026-11-30 at fc7ebe8 (all six items, including always-on Snap; no persistent Loading in reported cases, not gapless); Keyframes, Animation & A/V Consistency user-confirmed OK; OPT-2.3 Instant Seek & Seamless Playback approved, first candidate c8c42dd insufficient UX improvement; active image preload 032ada6 also insufficient; indexed proxy 2acfefe Seek/scrub user-confirmed very smooth after ready; OPT-2.3b Dual Decoder Promotion and Standby Stabilization ACCEPTED 2026-12-01 at 9d7c586 (3/3 targeted retests, including large overlap); remaining visual details and final end-to-end checks open. NV12 conversion unchanged. |
 | OPT-3 | GPU Export Acceleration | Accelerate compositing, reduce CPU/GPU transfers, leverage Intel Quick Sync. | Planned, after OPT-2. |
 | OPT-4 | Long Project Optimization | Manage cache, RAM, Timeline and Audio for long projects. | Planned. |
 | OPT-5 | Stability & Release | Stress testing, error handling, project recovery and release preparation. | Planned. |
@@ -153,10 +153,12 @@ old Phase 6F snapshots must not replace it blindly.
   OPT2_3_INSTANT_SEEK_SEAMLESS_PLAYBACK.md. 2.3a c8c42dd not accepted;
   active image preload 032ada6 also insufficient. Indexed Preview proxy
   and persistent standby 2acfefe confirmed very smooth Seek/scrub after
-  ready. Actual decoder promotion 5480e94 nearly passed except large overlaps;
-  standby stabilization 9d7c586 pending targeted retest. See OPT2_3_STANDBY_STABILIZATION.md.
-  Independent 2.3c clock, import proxy status,
-  and 2.3d final Preview checks remain.
+  ready. OPT-2.3b Dual Decoder Promotion / Standby Stabilization accepted
+  at 9d7c586 on 2026-12-01 (all three targeted retests passed). See
+  OPT2_DUAL_DECODER_PROMOTION_ACCEPTANCE_2026-12-01.md.
+  Latest accepted rollback 9d7c586; earlier fc7ebe8 retained.
+  Review 2.3c continuous clock needs based on evidence; independent clock
+  not implemented. Import proxy status and 2.3d final checks remain.
 - Remaining OPT-2: audit other Qt Spectrum fixed-pixel details as
   warranted (Lines/Circular/Filled), OPT-2.3 and final end-to-end
   CPU medium/veryfast/QSV, Cancel, bounded transport, validation and
@@ -433,3 +435,32 @@ and brief small/adjoining overlap plus Seek/Resume regression. No proxy rebuild.
 Prior tested checkpoints 2acfefe (proxy) and 5480e94 (partial promotion);
 latest fully accepted rollback fc7ebe8. Independent clock, automatic proxy
 preparation/status and final OPT-2.3/OPT-2 checks remain open.
+
+## OPT-2.3b Dual Decoder Promotion and Standby Stabilization ACCEPTANCE (2026-12-01)
+
+User explicitly confirms all three targeted Standby Decoder Stabilization
+checks passed and asks to accept Dual Decoder Promotion and update GitHub.
+Accepted runtime: 9d7c58606682754b54093022f56306b9f300ee89.
+See OPT2_DUAL_DECODER_PROMOTION_ACCEPTANCE_2026-12-01.md. This supersedes the pending-retest status
+of 9d7c586 and the partial promotion result at 5480e94. Latest accepted
+rollback for subsequent work: 9d7c586; retain fc7ebe8 as the earlier fully
+accepted transport baseline, 2acfefe as the tested indexed Proxy checkpoint,
+and 5480e94 as the partial promotion checkpoint.
+The accepted scope is large/small overlaps and adjoining cuts, correct
+scene, smooth transition and no clearly audible interruption in the tested
+cases, plus retained Seek/Scrub and Pause/Resume behavior, combined with
+the earlier near-complete promotion checklist. No new trace, measured cut
+latency, A/V drift, promotion/fallback counts, full Qt test run or new
+export benchmark was supplied at acceptance. Do not infer that every cut
+used promotion, that all media are gapless, or that an independent master
+clock has already been implemented.
+OPT-2.3a indexed seek has user-confirmed smooth behavior after Proxy ready;
+OPT-2.3b accepted. Existing bounded audio continuity on verified promotion
+is retained. OPT-2.3c independent project/audio clock remains an open
+assessment, not an authorized rewrite; measure residual continuity/drift
+before changing the accepted clock. Automatic Proxy preparation at import
+and visible preparation/status remain open, followed by targeted final
+OPT-2.3d and OPT-2 consistency validation. Do not repeat the accepted
+three-item or earlier six-item checklist solely to record this acceptance.
+Docs-only update; no rebuild, regeneration, new runtime delivery or
+code change required. OPT-2 and release-wide acceptance remain open.

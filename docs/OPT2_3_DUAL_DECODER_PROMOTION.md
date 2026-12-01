@@ -8,9 +8,10 @@ Prior indexed proxy runtime: 2acfefe63a79ccf211d71069c15bc81c186d131c
 Latest fully accepted rollback runtime: fc7ebe863180fb0f2db87015a3598084a8870456
 Candidate runtime: 5480e948c5588413f92e9af2610a7d0208ba2779
 Delivery-only archive: https://github.com/Huytrhg/WaveformStudio/archive/bf36f926babb19917803f5125e6b0bd30200a9f1.zip
-Status: Windows user reports almost complete checklist, small overlaps smooth;
-large overlaps stutter. Not fully accepted. Follow-up candidate 9d7c58606682754b54093022f56306b9f300ee89,
-see OPT2_3_STANDBY_STABILIZATION.md.
+Status: 5480e94 was the partial promotion checkpoint. OPT-2.3b ACCEPTED
+on 2026-12-01 at follow-up runtime 9d7c58606682754b54093022f56306b9f300ee89 after all
+three Standby Stabilization retests passed. See OPT2_DUAL_DECODER_PROMOTION_ACCEPTANCE_2026-12-01.md.
+Earlier 5480e94 results and validation instructions below are historical.
 
 ## User validation of indexed proxy (2026-11-30)
 
@@ -149,12 +150,12 @@ metadata changes or eviction.
    elapsedMs, whether cut/audio perceptibly stutter. Measure actual
    audio/clock drift if needed before proposing a new independent clock.
 
-Next: validate this candidate before further architecture changes.
-Independent continuous project/audio clock, automatic proxy preparation
-at import and visible progress/status remain open. Full OPT-2.3 and
-OPT-2 are not accepted; final export/transport/cancel/validation/safe
-saving criteria remain. Preserve fully accepted fc7ebe8 rollback and
-prior user-confirmed 2acfefe proxy behavior.
+Next (updated 2026-12-01): preserve accepted 9d7c586 and review the need
+for an independent continuous project/audio clock from actual evidence.
+Automatic proxy preparation at import and visible progress/status remain
+open. Full OPT-2.3 and OPT-2 are not yet accepted; final export/transport/
+cancel/validation/safe saving criteria remain. Preserve earlier fc7ebe8
+rollback and user-confirmed 2acfefe proxy behavior.
 
 ## OPT-2.3 standby stabilization candidate (2026-12-01)
 
@@ -183,3 +184,32 @@ and brief small/adjoining overlap plus Seek/Resume regression. No proxy rebuild.
 Prior tested checkpoints 2acfefe (proxy) and 5480e94 (partial promotion);
 latest fully accepted rollback fc7ebe8. Independent clock, automatic proxy
 preparation/status and final OPT-2.3/OPT-2 checks remain open.
+
+## OPT-2.3b Dual Decoder Promotion and Standby Stabilization ACCEPTANCE (2026-12-01)
+
+User explicitly confirms all three targeted Standby Decoder Stabilization
+checks passed and asks to accept Dual Decoder Promotion and update GitHub.
+Accepted runtime: 9d7c58606682754b54093022f56306b9f300ee89.
+See OPT2_DUAL_DECODER_PROMOTION_ACCEPTANCE_2026-12-01.md. This supersedes the pending-retest status
+of 9d7c586 and the partial promotion result at 5480e94. Latest accepted
+rollback for subsequent work: 9d7c586; retain fc7ebe8 as the earlier fully
+accepted transport baseline, 2acfefe as the tested indexed Proxy checkpoint,
+and 5480e94 as the partial promotion checkpoint.
+The accepted scope is large/small overlaps and adjoining cuts, correct
+scene, smooth transition and no clearly audible interruption in the tested
+cases, plus retained Seek/Scrub and Pause/Resume behavior, combined with
+the earlier near-complete promotion checklist. No new trace, measured cut
+latency, A/V drift, promotion/fallback counts, full Qt test run or new
+export benchmark was supplied at acceptance. Do not infer that every cut
+used promotion, that all media are gapless, or that an independent master
+clock has already been implemented.
+OPT-2.3a indexed seek has user-confirmed smooth behavior after Proxy ready;
+OPT-2.3b accepted. Existing bounded audio continuity on verified promotion
+is retained. OPT-2.3c independent project/audio clock remains an open
+assessment, not an authorized rewrite; measure residual continuity/drift
+before changing the accepted clock. Automatic Proxy preparation at import
+and visible preparation/status remain open, followed by targeted final
+OPT-2.3d and OPT-2 consistency validation. Do not repeat the accepted
+three-item or earlier six-item checklist solely to record this acceptance.
+Docs-only update; no rebuild, regeneration, new runtime delivery or
+code change required. OPT-2 and release-wide acceptance remain open.

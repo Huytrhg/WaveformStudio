@@ -6,16 +6,18 @@ Authoritative development branch: feature/b4.3.3-gaussian-glow-filled
 Read this document and docs/OPTIMIZATION_ROADMAP.md before continuing. Fetch
 the current branch HEAD and verify the source; this note is not a substitute
 for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37a3520f05f6dde4edbb.
-Latest accepted runtime: fc7ebe863180fb0f2db87015a3598084a8870456.
+Latest accepted runtime: 9d7c58606682754b54093022f56306b9f300ee89 (OPT-2.3b, 2026-12-01).
+Earlier accepted transport checkpoint: fc7ebe863180fb0f2db87015a3598084a8870456.
 Keyframes, Animation & A/V Consistency also confirmed OK by user; see
 OPT2_KEYFRAMES_AV_ACCEPTANCE_2026-11-30.md.
 Prior tested proxy checkpoint: 2acfefe63a79ccf211d71069c15bc81c186d131c.
-User confirms very smooth Seek after Proxy ready; boundary stutter remains.
-Prior promotion runtime 5480e948c5588413f92e9af2610a7d0208ba2779: user reports nearly complete
-checklist, small overlaps smooth, large overlaps still stutter. Not fully accepted.
-Current candidate runtime (not accepted): 9d7c58606682754b54093022f56306b9f300ee89.
-Read OPT2_3_INSTANT_SEEK_SEAMLESS_PLAYBACK.md, OPT2_3_INDEXED_PREVIEW_PROXY.md,
-OPT2_3_DUAL_DECODER_PROMOTION.md and OPT2_3_STANDBY_STABILIZATION.md. Targeted Windows retest pending.
+User confirms very smooth Seek after Proxy ready. Prior promotion runtime
+5480e948c5588413f92e9af2610a7d0208ba2779 had residual large-overlap stutter.
+Dual Decoder Promotion and Standby Stabilization ACCEPTED at 9d7c58606682754b54093022f56306b9f300ee89;
+user confirmed all three targeted retests on 2026-12-01.
+Read OPT2_DUAL_DECODER_PROMOTION_ACCEPTANCE_2026-12-01.md, OPT2_3_INSTANT_SEEK_SEAMLESS_PLAYBACK.md,
+OPT2_3_INDEXED_PREVIEW_PROXY.md, OPT2_3_DUAL_DECODER_PROMOTION.md and
+OPT2_3_STANDBY_STABILIZATION.md. No newer runtime candidate at this checkpoint.
 Running Handoff Clock Recovery ACCEPTED by user on 2026-11-30 for all six
 final checklist items, including always-on Snap. See OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY_ACCEPTANCE_2026-11-30.md
 and OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY.md. Earlier accepted runtime: 0ff628ea3a7c865ef4063f949b25094d57429615.
@@ -335,19 +337,22 @@ no assistant-run Windows/HLSL test. See OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-
    OPT-1, OPT-2.1a/b, Shared Overlay Timing & Response, shared Spectrum
    shapes, Edge Glow & Bokeh, Filled & Lines Glow, Timeline overlap/thin
    borders and Running Handoff Clock Recovery (including Snap) accepted
-   for reported scenarios. Latest accepted runtime fc7ebe8; no persistent
-   Loading in the final reported checklist, not a gapless guarantee.
+   for reported scenarios. Earlier accepted runtime fc7ebe8; no persistent
+   Loading in that checklist, not a gapless guarantee. Latest accepted
+   runtime 9d7c586 includes the now accepted OPT-2.3b stabilization.
    Keyframes/Animation/A/V also confirmed OK; read OPT2_KEYFRAMES_AV_ACCEPTANCE_2026-11-30.md.
    OPT-2.3 approved; read OPT2_3_INSTANT_SEEK_SEAMLESS_PLAYBACK.md and OPT2_3A_FRAME_CACHE.md.
    Read OPT2_3_ACTIVE_PRELOAD.md and OPT2_3_INDEXED_PREVIEW_PROXY.md.
-   Prior 2acfefe proxy Seek/scrub confirmed very smooth; residual cuts.
-   Candidate 9d7c586: targeted retest in OPT2_3_STANDBY_STABILIZATION.md
-   of large overlap, quick small/adjoining cuts and Proxy Seek/Resume.
+   Prior 2acfefe proxy Seek/scrub confirmed very smooth.
+   OPT-2.3b accepted at 9d7c586: all three targeted retests passed.
+   Read OPT2_DUAL_DECODER_PROMOTION_ACCEPTANCE_2026-12-01.md; preserve this rollback.
    Do not rerun old acceptance checklists merely to record prior results.
    Preserve root Waveform Lines Doc.md; review if relevant to future scope.
-2. Validate 9d7c586 standby stabilization at large overlaps
-   before independent 2.3c clock and 2.3d final Preview checks.
-   Automatic import preparation/status also pending; no gapless claim.
+2. Review OPT-2.3c Continuous Timeline/A/V Clock against the accepted
+   9d7c586 transport; assess actual residual drift or interruptions before
+   proposing an independent-clock rewrite. Automatic import preparation/
+   status and 2.3d final Preview checks remain open. Await scoped user
+   approval before another runtime change; no universal gapless claim.
    Review remaining OPT-2 exit criteria against accepted evidence and
    exact current source. Audit Lines,
    Circular and Filled Spectrum fixed-pixel details, normalized geometry
@@ -660,3 +665,32 @@ and brief small/adjoining overlap plus Seek/Resume regression. No proxy rebuild.
 Prior tested checkpoints 2acfefe (proxy) and 5480e94 (partial promotion);
 latest fully accepted rollback fc7ebe8. Independent clock, automatic proxy
 preparation/status and final OPT-2.3/OPT-2 checks remain open.
+
+## OPT-2.3b Dual Decoder Promotion and Standby Stabilization ACCEPTANCE (2026-12-01)
+
+User explicitly confirms all three targeted Standby Decoder Stabilization
+checks passed and asks to accept Dual Decoder Promotion and update GitHub.
+Accepted runtime: 9d7c58606682754b54093022f56306b9f300ee89.
+See OPT2_DUAL_DECODER_PROMOTION_ACCEPTANCE_2026-12-01.md. This supersedes the pending-retest status
+of 9d7c586 and the partial promotion result at 5480e94. Latest accepted
+rollback for subsequent work: 9d7c586; retain fc7ebe8 as the earlier fully
+accepted transport baseline, 2acfefe as the tested indexed Proxy checkpoint,
+and 5480e94 as the partial promotion checkpoint.
+The accepted scope is large/small overlaps and adjoining cuts, correct
+scene, smooth transition and no clearly audible interruption in the tested
+cases, plus retained Seek/Scrub and Pause/Resume behavior, combined with
+the earlier near-complete promotion checklist. No new trace, measured cut
+latency, A/V drift, promotion/fallback counts, full Qt test run or new
+export benchmark was supplied at acceptance. Do not infer that every cut
+used promotion, that all media are gapless, or that an independent master
+clock has already been implemented.
+OPT-2.3a indexed seek has user-confirmed smooth behavior after Proxy ready;
+OPT-2.3b accepted. Existing bounded audio continuity on verified promotion
+is retained. OPT-2.3c independent project/audio clock remains an open
+assessment, not an authorized rewrite; measure residual continuity/drift
+before changing the accepted clock. Automatic Proxy preparation at import
+and visible preparation/status remain open, followed by targeted final
+OPT-2.3d and OPT-2 consistency validation. Do not repeat the accepted
+three-item or earlier six-item checklist solely to record this acceptance.
+Docs-only update; no rebuild, regeneration, new runtime delivery or
+code change required. OPT-2 and release-wide acceptance remain open.
