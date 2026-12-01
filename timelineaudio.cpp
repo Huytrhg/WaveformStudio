@@ -5,6 +5,7 @@
 #include <QMediaDevices>
 #include <QFileInfo>
 #include <QIODevice>
+#include <QDebug>
 #include <QtEndian>
 #include <QtConcurrent/QtConcurrentRun>
 #include <complex>
@@ -34,7 +35,7 @@ TimelineAudio::TimelineAudio(QObject *parent):QObject(parent)
 TimelineAudio::~TimelineAudio(){reset();}
 void TimelineAudio::reset()
 {
-    suspend();resetting_=true;decodeTimeout_.stop();queue_.clear();importPath_.clear();
+    suspendWithReason("reset");resetting_=true;decodeTimeout_.stop();queue_.clear();importPath_.clear();
     if(decoder_.state()!=QProcess::NotRunning){decoder_.kill();decoder_.waitForFinished(1000);}
     decoder_.readAllStandardOutput();decoder_.readAllStandardError();
     if(scanner_){
@@ -48,7 +49,7 @@ void TimelineAudio::reset()
 void TimelineAudio::setTimeline(const WfsProject::Timeline &timeline,bool preview)
 {
     auto next=preview?WfsAudioRules::build(timeline,WfsVideoPlan::build(timeline)):std::vector<Region>{};
-    if(next!=regions_){suspend();regions_=std::move(next);regionIndex_.rebuild(regions_,FramesPerMs);}
+    if(next!=regions_){suspendWithReason("regions-changed");regions_=std::move(next);regionIndex_.rebuild(regions_,FramesPerMs);}
     for(const auto &track:timeline.tracks){
         const auto kind=WfsProject::effectiveTrackKind(track);
         if(kind!="Audio" && !(preview && kind=="Video"))continue;
@@ -203,8 +204,26 @@ QByteArray TimelineAudio::mix(qint64 startFrame,int frames)
 }
 void TimelineAudio::suspend()
 {
+    suspendWithReason("transport");
+}
+void TimelineAudio::suspendWithReason(const char *reason)
+{
+    const bool wasStarted=sink_ && output_;
     if(sink_)sink_->reset();
     output_=nullptr;sink_.reset();pending_.clear();driftClock_.invalidate();
+    if(wasStarted)qInfo().noquote()<<"WFS-AV audio-stop"
+        <<"epoch="<<sinkEpoch_<<"reason="<<reason;
+}
+
+TimelineAudio::ClockSnapshot TimelineAudio::clockSnapshot() const
+{
+    ClockSnapshot out;
+    out.hasRegions=!regions_.empty();out.deviceFailed=deviceFailed_;
+    if(!sink_ || !output_)return out;
+    out.hasSink=true;out.epoch=sinkEpoch_;
+    out.anchorMs=anchor_/FramesPerMs;out.processedUs=sink_->processedUSecs();
+    out.state=int(sink_->state());out.error=int(sink_->error());
+    return out;
 }
 bool TimelineAudio::startSink(qint64 position,float volume)
 {
@@ -221,14 +240,20 @@ bool TimelineAudio::startSink(qint64 position,float volume)
     output_=sink_->start();
     if(!output_){suspend();deviceFailed_=true;emit notice(tr("Cannot start Timeline audio output."));return false;}
     anchor_=position*FramesPerMs;cursor_=anchor_;
+    ++sinkEpoch_;
+    qInfo().noquote()<<"WFS-AV audio-start"<<"epoch="<<sinkEpoch_
+        <<"anchorMs="<<position;
     return true;
 }
 void TimelineAudio::sync(qint64 position,bool playing,float volume)
 {
-    if(!playing || regions_.empty()){if(sink_)suspend();return;}
+    if(!playing || regions_.empty()){
+        if(sink_)suspendWithReason(!playing?"not-playing":"no-regions");
+        return;
+    }
     if(!sink_ && !startSink(position,volume))return;
     if(sink_->error()!=QAudio::NoError && sink_->error()!=QAudio::UnderrunError){
-        suspend();deviceFailed_=true;emit notice(tr("Timeline audio output failed."));return;
+        suspendWithReason("device-error");deviceFailed_=true;emit notice(tr("Timeline audio output failed."));return;
     }
     sink_->setVolume(volume);
     const qint64 target=position*FramesPerMs;
@@ -239,7 +264,10 @@ void TimelineAudio::sync(qint64 position,bool playing,float volume)
     if(qAbs(audible-target)>FramesPerMs*350){
         if(!driftClock_.isValid())driftClock_.start();
         else if(driftClock_.elapsed()>1000){
-            suspend();if(!startSink(position,volume))return;
+            qInfo().noquote()<<"WFS-AV drift-reset"<<"epoch="<<sinkEpoch_
+                <<"timelineMs="<<position<<"audioMinusTimelineFrames="<<(audible-target)
+                <<"sustainedMs="<<driftClock_.elapsed();
+            suspendWithReason("sustained-drift");if(!startSink(position,volume))return;
         }
     }else driftClock_.invalidate();
     for(int attempt=0;attempt<10;++attempt){
@@ -250,7 +278,7 @@ void TimelineAudio::sync(qint64 position,bool playing,float volume)
             pending_=mix(cursor_,ChunkFrames);cursor_+=ChunkFrames;
         }
         const qint64 count=output_->write(pending_);
-        if(count<0){suspend();return;}
+        if(count<0){suspendWithReason("write-error");return;}
         if(count==0)break;
         pending_.remove(0,qsizetype(count));
         if(!pending_.isEmpty())break;

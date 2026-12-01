@@ -47,6 +47,7 @@ private:
     bool promoteBoundary(const WfsVideoPlan::Segment &next);
     void bindFrameTrace();
     void traceSeek(const char *event) const;
+    void traceAvClock(const char *event,bool force=false);
     void stopSeekFrameWatch();
     void startSeekFrameWatch(const QUrl &source,bool reuseExisting);
     void rememberCurrentFrame();
@@ -92,5 +93,9 @@ private:
     bool refreshQueued_=false;
     bool sourceMuted_=false;
     QElapsedTimer spectrumClock_;
+    // Diagnostics only: reset on each user Play request.
+    QElapsedTimer avRunClock_;
+    quint64 avRunId_=0;
+    qint64 avLastLogMs_=-1,avLastPositionMs_=-1;
 };
 #endif

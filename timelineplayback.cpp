@@ -1,6 +1,7 @@
 #include "timelineplayback.h"
 #include "timelineboundaryhold.h"
 #include "timelinehandoffpolicy.h"
+#include "timelineavclockdiagnostics.h"
 #include "mainwindow.h"
 #include "timelinewidget.h"
 #include "timelineaudio.h"
@@ -124,6 +125,7 @@ void TimelinePlayback::enter()
 void TimelinePlayback::leave(bool restoreSource)
 {
     if(!active_)return;
+    traceAvClock("leave",true);avRunClock_.invalidate();
     running_=false;promotionClock_.invalidate();promotionFirstPts_=-1;
     tickTimer_.stop();seekTimer_.stop();stopSeekFrameWatch();
     QObject::disconnect(frameTraceConnection_);frameTraceConnection_={};
@@ -193,6 +195,7 @@ void TimelinePlayback::seek(qint64 position,bool coalesce)
 {
     QElapsedTimer requestClock;requestClock.start();
     if(!activate())return;
+    traceAvClock("seek-request",true);avRunClock_.invalidate();
     promotionClock_.invalidate();promotionFirstPts_=-1;
     const bool interruptMovingWait=running_ && phase_==Phase::Waiting && waitingPlaybackStarted_;
     window_->clearTimelineBoundaryHold();
@@ -430,6 +433,8 @@ void TimelinePlayback::toggle()
     if(running_){pause();return;}
     if(plan_.end<=0)return;
     running_=true;traceSeek("play-request");
+    ++avRunId_;avRunClock_.restart();avLastLogMs_=avLastPositionMs_=-1;
+    traceAvClock("play-request",true);
     if(seekTimer_.isActive()){seekTimer_.stop();beginAt(position_);}
     else if(position_>=plan_.end || phase_==Phase::End)beginAt(0);
     else if(phase_==Phase::Gap){gapStart_=position_;gapClock_.restart();}
@@ -445,6 +450,7 @@ void TimelinePlayback::toggle()
 
 void TimelinePlayback::pause()
 {
+    traceAvClock("pause-request",true);avRunClock_.invalidate();
     promotionClock_.invalidate();promotionFirstPts_=-1;
     if(window_->timelineExportRunning){cancelPreload();proxyStore_.cancelWork();}
     else cancelPreload(true);
@@ -579,7 +585,7 @@ void TimelinePlayback::beginGap(const QString &reason)
     analyzedPath_.clear();
     window_->setTimelinePreviewBlank(true,reason);
     window_->videoInfoLabel->setText(tr("Timeline | %1").arg(reason));
-    updateUi();
+    updateUi();traceAvClock("gap-enter",true);
 }
 
 void TimelinePlayback::failSegment(const QString &reason)
@@ -592,6 +598,7 @@ void TimelinePlayback::failSegment(const QString &reason)
 
 void TimelinePlayback::advance()
 {
+    traceAvClock("cut-before",true);
     // For an exact contiguous cut within the same open file, the decoder
     // and Timeline audio are already progressing at the correct source time.
     // Re-evaluate clip-local animation/effects without a redundant seek.
@@ -609,7 +616,8 @@ void TimelinePlayback::advance()
             promotionClock_.invalidate();promotionFirstPts_=-1;
             segment_=*next;position_=mapped;targetSource_=qint64(next->sourceIn);
             spectrumClock_.invalidate();
-            traceSeek("continuous-same-source-cut");updateUi();return;
+            traceSeek("continuous-same-source-cut");updateUi();
+            traceAvClock("cut-contiguous",true);return;
         }
     }
     // A prepared source decoder, unlike an image cache hit, can become
@@ -655,7 +663,7 @@ bool TimelinePlayback::promoteBoundary(const WfsVideoPlan::Segment &next)
     qInfo().noquote()<<"WFS-HANDOFF promoted"<<"timelineMs="<<position_
         <<"targetMs="<<targetSource_<<"ptsUs="<<promotion->prepared.startUs
         <<"switchMs="<<switchClock.elapsed();
-    updateUi();return true;
+    updateUi();traceAvClock("cut-promoted",true);return true;
 }
 
 void TimelinePlayback::tick()
@@ -782,7 +790,7 @@ void TimelinePlayback::tick()
         rememberCurrentFrame();
         seekRequestClock_.invalidate();seekRequestPosition_=-1;
         if(running_)player->play();
-        updateUi();return;
+        updateUi();traceAvClock("media-ready",true);return;
     }
     if(phase_==Phase::Gap){
         if(!running_)return;
@@ -833,6 +841,7 @@ void TimelinePlayback::updateUi()
         promotionClock_.invalidate();promotionFirstPts_=-1;
     }
     window_->timelineAudio->sync(position_,playing,sourceMuted_?0.0f:window_->audioOutput->volume());
+    traceAvClock("sample");
     // Preserve the legacy raw-band presence/message update cadence.
     // Scheduled Spectrum and overlay envelopes use shared project time.
     if(!effectPlan_.items.empty() && spectrumReady && (!spectrumClock_.isValid() || (running_ && spectrumClock_.elapsed()>=50))){
@@ -895,6 +904,55 @@ void TimelinePlayback::startSeekFrameWatch(const QUrl &source,bool reuseExisting
             seekGate_.observe(token,true,startUs,endUs,rate);
         }
     }
+}
+
+// Read-only software clock measurements. No frame conversion, new timer,
+// seek, resync decision, or independent clock is introduced here.
+void TimelinePlayback::traceAvClock(const char *event,bool force)
+{
+    if(!active_ || !running_ || !avRunClock_.isValid())return;
+    const qint64 elapsed=avRunClock_.elapsed();
+    if(!WfsAVClock::sampleDue(elapsed,avLastLogMs_,force))return;
+    const auto *player=window_->player;
+    const auto audio=window_->timelineAudio->clockSnapshot();
+    const char *phase=phase_==Phase::Media?"media":phase_==Phase::Gap?"gap":
+                      phase_==Phase::Waiting?"waiting":"end";
+    qint64 mappedSource=-1,startUs=-1,endUs=-1;
+    if(phase_==Phase::Media && !seekTimer_.isActive() &&
+       cacheDecoderKey_.valid() && player->source()==cacheDecoderSource_){
+        // At cut-before, segment_ is deliberately still the outgoing
+        // segment; include its bounds rather than looking up the incoming one.
+        mappedSource=qint64(segment_.sourceAt(position_));
+        double rate=0;
+        if(window_->hasTimelineSeekImage() ||
+           !window_->committedTimelineFrameMetadata(startUs,endUs,rate) ||
+           startUs<0 || endUs<=startUs)startUs=endUs=-1;
+    }
+    const auto offset=audio.hasSink?WfsAVClock::audioMinusTimelineUs(
+        audio.anchorMs,audio.processedUs,position_):std::optional<WfsAVClock::Time>{};
+    const auto gap=WfsAVClock::sourceOutsideFrameUs(mappedSource,startUs,endUs);
+    const auto text=[](const std::optional<WfsAVClock::Time> &value){
+        return value?QString::number(qint64(*value)):QStringLiteral("na");
+    };
+    qInfo().noquote()<<"WFS-AV clock"<<"event="<<event<<"run="<<avRunId_
+        <<"phase="<<phase<<"elapsedMs="<<elapsed
+        <<"timelineMs="<<position_
+        <<"previousTimelineMs="<<avLastPositionMs_
+        <<"wallDeltaMs="<<(avLastLogMs_>=0?elapsed-avLastLogMs_:-1)
+        <<"segmentStartMs="<<segment_.start<<"segmentEndMs="<<segment_.end
+        <<"sourceInMs="<<segment_.sourceIn
+        <<"playerMs="<<player->position()<<"sourceMs="<<mappedSource
+        <<"mediaStatus="<<int(player->mediaStatus())
+        <<"playbackState="<<int(player->playbackState())
+        <<"frameStartUs="<<startUs<<"frameEndUs="<<endUs
+        <<"sourceOutsideFrameUs="<<text(gap)
+        <<"audioRegions="<<audio.hasRegions<<"audioSink="<<audio.hasSink
+        <<"audioEpoch="<<audio.epoch<<"audioAnchorMs="<<audio.anchorMs
+        <<"audioProcessedUs="<<audio.processedUs
+        <<"audioState="<<audio.state<<"audioError="<<audio.error
+        <<"audioDeviceFailed="<<audio.deviceFailed
+        <<"audioMinusTimelineUs="<<text(offset);
+    avLastLogMs_=elapsed;avLastPositionMs_=position_;
 }
 
 // Read-only, low-frequency playback trace for Qt Creator Application Output.

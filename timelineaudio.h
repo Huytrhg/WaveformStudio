@@ -29,6 +29,14 @@ public:
     void suspend();
     void sync(qint64 position,bool playing,float volume);
     QVector<float> spectrum(qint64 position);
+    // Read-only sampled backend clock; does not drive transport.
+    struct ClockSnapshot {
+        bool hasRegions=false,hasSink=false,deviceFailed=false;
+        quint64 epoch=0;
+        qint64 anchorMs=-1,processedUs=-1;
+        int state=-1,error=-1;
+    };
+    ClockSnapshot clockSnapshot() const;
 signals:
     void waveformReady(const QString &path,const QVector<float> &peaks);
     void imported(const QString &path,qint64 duration);
@@ -54,6 +62,7 @@ private:
     void completeImport(const QString &path,Cache &entry);
     QByteArray mix(qint64 startFrame,int frames);
     bool startSink(qint64 position,float volume);
+    void suspendWithReason(const char *reason);
     QTemporaryDir directory_;
     std::map<QString,std::unique_ptr<Cache>> cache_;
     QStringList queue_;
@@ -70,6 +79,7 @@ private:
     QIODevice *output_=nullptr;
     QByteArray pending_;
     qint64 cursor_=0,anchor_=0,totalBytes_=0;
+    quint64 sinkEpoch_=0;
     int serial_=0;
     bool resetting_=false,decodeFailed_=false,deviceFailed_=false;
 };

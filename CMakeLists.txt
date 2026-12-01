@@ -45,6 +45,7 @@ qt_add_executable(WaveformStudio
     timelineaudio.h
     timelineaudio.cpp
     timelineaudiorules.h
+    timelineavclockdiagnostics.h
     timelineeffectplan.h
     timelineexport.h
     timelineexport.cpp
