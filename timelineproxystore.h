@@ -9,6 +9,7 @@
 #include <atomic>
 #include <memory>
 #include <set>
+#include <map>
 
 class TimelineProxyStore {
 public:
@@ -21,6 +22,10 @@ public:
     void prioritize(const WfsFrameCache::Source &source);
     void reset();
     void cancelWork();
+    QString status(const WfsFrameCache::Source &source) const;
+    QString summary() const;
+    // Idle-only metadata check; never read/decode a full pack here.
+    void refreshReady();
     // Harvest an asynchronous result and start at most one idle job.
     // Return a short status message for the status bar, never Preview.
     QString poll(bool allowStart);
@@ -33,6 +38,7 @@ private:
         qint64 bytes=0,elapsedMs=0;
         bool reused=false;
     };
+    static bool resident(const Result &result);
     static Result prepare(WfsFrameCache::Source source,
                           const std::shared_ptr<std::atomic_bool> &cancel);
     QFuture<Result> work_;
@@ -42,6 +48,7 @@ private:
     std::vector<WfsFrameCache::Source> desired_;
     std::vector<Result> ready_;
     std::set<QString> attempted_;
+    std::map<QString,QString> failed_;
 };
 
 #endif

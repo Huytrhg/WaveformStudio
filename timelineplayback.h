@@ -35,6 +35,9 @@ public:
     void pause();
     void jump(qint64 delta);
     qint64 sourcePosition() const;
+    void resetProxyPreparation();
+    void stopProxyPreparation();
+    void cancelProxyWork(){proxyIdleClock_.invalidate();proxyStore_.cancelWork();}
 signals:
     void modeChanged(bool timelineMode);
 private:
@@ -74,7 +77,11 @@ private:
     QElapsedTimer seekRequestClock_;
     qint64 seekRequestPosition_=-1;
     MainWindow *window_;
-    QTimer tickTimer_, seekTimer_;
+    QTimer tickTimer_, seekTimer_, proxyTimer_;
+    bool proxySourcesDirty_=true;
+    QElapsedTimer proxyIdleClock_,proxyValidationClock_;
+    WfsFrameCache::Source selectedProxySource_;
+    bool selectedProxyVideo_=false;
     QElapsedTimer waitClock_, gapClock_;
     QMetaObject::Connection frameTraceConnection_;
     QMetaObject::Connection seekFrameConnection_;

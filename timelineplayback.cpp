@@ -2,6 +2,8 @@
 #include "timelineboundaryhold.h"
 #include "timelinehandoffpolicy.h"
 #include "timelineavclockdiagnostics.h"
+#include "timelineproxyjobpolicy.h"
+#include "spectrumanalyzer.h"
 #include "mainwindow.h"
 #include "timelinewidget.h"
 #include "timelineaudio.h"
@@ -10,6 +12,10 @@
 #include <QDateTime>
 #include <QMediaPlayer>
 #include <QLabel>
+#include <QListWidget>
+#include <QAbstractItemModel>
+#include <QApplication>
+#include <QProcess>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSlider>
@@ -58,6 +64,22 @@ TimelinePlayback::TimelinePlayback(MainWindow *window) : QObject(window),window_
     seekTimer_.setSingleShot(true);seekTimer_.setInterval(WfsFrameCache::scrubDelayMs);
     connect(&tickTimer_,&QTimer::timeout,this,[this]{tick();});
     connect(&seekTimer_,&QTimer::timeout,this,[this]{dispatchSeek();});
+    // Shared store lives across Source/Timeline modes. Library signals
+    // only mark dirty; defer file metadata reads until the idle service.
+    if(auto *list=window_->findChild<QListWidget *>("projectMediaList")){
+        auto dirty=[this]{proxySourcesDirty_=true;};
+        connect(list->model(),&QAbstractItemModel::rowsInserted,this,dirty);
+        connect(list->model(),&QAbstractItemModel::rowsRemoved,this,dirty);
+        connect(list->model(),&QAbstractItemModel::modelReset,this,dirty);
+        connect(list->model(),&QAbstractItemModel::dataChanged,this,dirty);
+        connect(list,&QListWidget::currentRowChanged,this,dirty);
+    }
+    proxyTimer_.setInterval(int(WfsProxyJobs::pollMs));
+    connect(&proxyTimer_,&QTimer::timeout,this,[this]{serviceProxy();});
+    proxyTimer_.start();
+    connect(window_,&MainWindow::previewPlaybackStateChanged,this,[this](QMediaPlayer::PlaybackState state){
+        if(state==QMediaPlayer::PlayingState)cancelProxyWork();
+    });
     connect(window_,&MainWindow::timelinePreviewImageCommitted,this,
             [this](qint64,qint64,double){rememberCurrentFrame();});
     connect(window_->timelineAudio,&TimelineAudio::waveformReady,this,[this]{
@@ -70,6 +92,7 @@ TimelinePlayback::TimelinePlayback(MainWindow *window) : QObject(window),window_
         }
     });
     connect(window_->timelineWidget,&TimelineWidget::historyChanged,this,[this]{
+        proxySourcesDirty_=true;
         if(!active_ || refreshQueued_)return;
         refreshQueued_=true;
         QTimer::singleShot(0,this,[this]{if(!refreshQueued_)return;refreshQueued_=false;refreshPlan();});
@@ -96,7 +119,7 @@ bool TimelinePlayback::activate()
     // treat Timeline switches as imports or reset the project playhead.
     active_=true;running_=false;phase_=Phase::End;
     cancelPreload();
-    proxyStore_.reset();queueProxySources();
+    queueProxySources();
     frameCache_.clear();cacheDecoderKey_={};cacheDecoderSource_=QUrl();
     seekRequestClock_.invalidate();seekRequestPosition_=-1;
     window_->setTimelineStillPresentation(true);
@@ -151,7 +174,7 @@ void TimelinePlayback::leave(bool restoreSource)
     if(window_->player->audioOutput()!=window_->audioOutput)
         window_->player->setAudioOutput(window_->audioOutput);
     active_=false;phase_=Phase::End;analyzedPath_.clear();
-    cancelPreload();proxyStore_.reset();
+    cancelPreload();proxySourcesDirty_=true;
     frameCache_.clear();cacheDecoderKey_={};cacheDecoderSource_=QUrl();
     seekRequestClock_.invalidate();seekRequestPosition_=-1;
     window_->leaveTimelineEffects();
@@ -340,33 +363,93 @@ void TimelinePlayback::presentCachedSeekFrame()
     }
 }
 
+void TimelinePlayback::resetProxyPreparation()
+{
+    proxyStore_.reset();proxySourcesDirty_=true;proxyIdleClock_.invalidate();
+    proxyValidationClock_.invalidate();selectedProxySource_={};selectedProxyVideo_=false;
+}
+
+void TimelinePlayback::stopProxyPreparation()
+{
+    proxyTimer_.stop();proxyStore_.reset();
+}
+
 void TimelinePlayback::queueProxySources()
 {
     std::vector<WfsFrameCache::Source> sources;
     std::set<std::string> seen;
-    for(const auto &segment:plan_.segments){
-        if(segment.path.empty() || !seen.insert(segment.path).second)continue;
-        const auto source=cacheKey(segment.path);
+    const auto add=[&](const std::string &path){
+        if(path.empty() || sources.size()>=WfsProxy::maxResidentSources ||
+           !seen.insert(path).second)return;
+        const auto source=cacheKey(path);
         if(source.valid())sources.push_back(source);
-        if(sources.size()>=WfsProxy::maxResidentSources)break;
+    };
+    // The current Timeline target keeps priority. In Source mode the
+    // selected library video comes first. Include library-only sources
+    // and visible Timeline references, even before entering Preview.
+    auto *list=window_->findChild<QListWidget *>("projectMediaList");
+    const auto *selected=list?list->currentItem():nullptr;
+    const auto videoItem=[](const QListWidgetItem *item){
+        return item && item->data(Qt::UserRole+2).toString()==QStringLiteral("Video");
+    };
+    selectedProxyVideo_=videoItem(selected);
+    const std::string selectedPath=selectedProxyVideo_?
+        selected->data(Qt::UserRole).toString().toUtf8().toStdString():std::string{};
+    selectedProxySource_=cacheKey(selectedPath);
+    if(active_){
+        if(const auto *chosen=plan_.at(position_))add(chosen->path);
+        for(const auto &segment:plan_.segments)add(segment.path);
+    }
+    add(selectedPath);
+    if(list)for(int i=0;i<list->count() && sources.size()<WfsProxy::maxResidentSources;++i){
+        const auto *item=list->item(i);
+        if(videoItem(item))add(item->data(Qt::UserRole).toString().toUtf8().toStdString());
+    }
+    if(!active_ && sources.size()<WfsProxy::maxResidentSources){
+        const auto projectPlan=WfsVideoPlan::build(window_->timelineWidget->projectTimeline());
+        for(const auto &segment:projectPlan.segments)add(segment.path);
     }
     proxyStore_.setSources(sources);
-    if(const auto *chosen=plan_.at(position_);chosen && !chosen->path.empty())
-        proxyStore_.prioritize(cacheKey(chosen->path));
+    proxySourcesDirty_=false;proxyValidationClock_.invalidate();
 }
 
 void TimelinePlayback::serviceProxy()
 {
-    if(window_->timelineExportRunning){proxyStore_.cancelWork();return;}
-    const auto notice=proxyStore_.poll(!running_ && phase_!=Phase::Waiting &&
-        !seekTimer_.isActive() && !window_->timelineWidget->hasActiveGesture());
-    if(!notice.isEmpty()){
-        window_->statusBar()->showMessage(notice,5000);
-        if(seekRequestClock_.isValid() && !window_->hasTimelineSeekImage() &&
-           (seekTimer_.isActive() || phase_==Phase::Waiting)){
-            presentCachedSeekFrame();
-            if(window_->hasTimelineSeekImage())updateUi();
+    // No work starts while playback, import, editing, modal dialogs or
+    // either export path is active. Running jobs cancel cooperatively;
+    // a cancelled source is eligible again, but not a genuine failure.
+    bool processBusy=false;
+    for(auto *process:window_->findChildren<QProcess *>(QString(),Qt::FindDirectChildrenOnly))
+        if(process->state()!=QProcess::NotRunning || process->property("wfsSourceExport").toBool()){
+            processBusy=true;break;
         }
+    for(auto *process:window_->spectrumAnalyzer->findChildren<QProcess *>(QString(),Qt::FindDirectChildrenOnly))
+        if(process->state()!=QProcess::NotRunning){processBusy=true;break;}
+    const bool busy=window_->timelineExportRunning || processBusy || running_ ||
+        window_->player->playbackState()==QMediaPlayer::PlayingState ||
+        (active_ && phase_==Phase::Waiting) || seekTimer_.isActive() ||
+        window_->isSeeking || window_->timelineWidget->hasActiveGesture() ||
+        !window_->pendingTimelineVideoPath.isEmpty() || window_->timelineAudio->importPending() ||
+        window_->timelineAudio->preparingCache() ||
+        QApplication::activeModalWidget()!=nullptr;
+    if(busy)cancelProxyWork();
+    else{
+        if(!proxyIdleClock_.isValid())proxyIdleClock_.start();
+        if(proxySourcesDirty_)queueProxySources();
+        if(!proxyValidationClock_.isValid() || proxyValidationClock_.elapsed()>=WfsProxyJobs::validateMs){
+            proxyStore_.refreshReady();proxyValidationClock_.restart();
+        }
+    }
+    proxyStore_.poll(WfsProxyJobs::mayStart(busy,proxySourcesDirty_,
+        proxyIdleClock_.isValid()?proxyIdleClock_.elapsed():-1));
+    // Separate label: never modify media item text/data (project identity).
+    if(auto *label=window_->findChild<QLabel *>("projectProxyStatus")){
+        QString message=proxyStore_.summary();
+        if(busy)message+=QStringLiteral(" (idle-only preparation)");
+        if(proxySourcesDirty_)message+=QStringLiteral("\nUpdating media queue when idle");
+        else if(selectedProxyVideo_)
+            message+=QStringLiteral("\nSelected: ")+proxyStore_.status(selectedProxySource_);
+        if(label->text()!=message)label->setText(message);
     }
 }
 
@@ -481,6 +564,7 @@ void TimelinePlayback::toggle()
             return;
         }
     }
+    cancelProxyWork();
     running_=true;traceSeek("play-request");
     ++avRunId_;avRunClock_.restart();avLastLogMs_=avLastPositionMs_=-1;
     traceAvClock("play-request",true);
@@ -727,7 +811,6 @@ bool TimelinePlayback::promoteBoundary(const WfsVideoPlan::Segment &next)
 void TimelinePlayback::tick()
 {
     if(!active_)return;
-    serviceProxy();
     servicePreload();
     if(seekTimer_.isActive())return;
     auto *player=window_->player;

@@ -292,7 +292,10 @@ void ProjectController::applyDocument(const WfsProject::Document &doc, const QSt
 {
     QScopedValueRollback<bool> guard(applying_, true);
     ++generation_; restoreTimeout_.stop(); positionPending_ = false;
-    if(window_->timelinePlayback)window_->timelinePlayback->leave(false);
+    if(window_->timelinePlayback){
+        window_->timelinePlayback->leave(false);
+        window_->timelinePlayback->resetProxyPreparation();
+    }
     window_->cancelVideoProbe(); window_->spectrumTimer->stop();
     originalNew_->trigger(); // The exact, existing renderer/analyzer reset code remains unchanged.
     window_->isSeeking = false;

@@ -2828,6 +2828,12 @@ MainWindow::MainWindow(QWidget *parent)
     projectMediaList->item(0)->setFlags(Qt::NoItemFlags);
     projectMediaList->setToolTip("File > Import (Ctrl+I), then drag media onto the matching Timeline track.");
     projectLayout->addWidget(projectMediaList, 1);
+    auto *proxyStatus=new QLabel(QStringLiteral("Proxy: no queued video"),projectPage);
+    proxyStatus->setObjectName(QStringLiteral("projectProxyStatus"));
+    proxyStatus->setWordWrap(true);
+    proxyStatus->setTextFormat(Qt::PlainText);
+    proxyStatus->setToolTip(QStringLiteral("Preview-only indexed proxies prepare while idle. Original media remains usable. Up to 16 resident sources; cancelled work restarts when idle. Unavailable/evicted proxies can be retried by reopening the project."));
+    projectLayout->addWidget(proxyStatus);
 
     QHBoxLayout *mediaActionsLayout = new QHBoxLayout;
     QPushButton *removeProjectMediaButton = new QPushButton("Remove", projectPage);
@@ -4175,6 +4181,7 @@ MainWindow::MainWindow(QWidget *parent)
                 return;
             }
 
+            if(timelinePlayback)timelinePlayback->cancelProxyWork();
             // Pause live preview during encoding to reduce GPU/CPU load.
             const bool resumePreviewAfterExport =
                 player->playbackState() == QMediaPlayer::PlayingState;
@@ -4199,6 +4206,9 @@ MainWindow::MainWindow(QWidget *parent)
             progress->setValue(0);
 
             auto *process = new QProcess(this);
+            // Include the setup phase before FFmpeg starts; the existing
+            // finish/error paths delete the process and clear this marker.
+            process->setProperty("wfsSourceExport",true);
             process->setProcessChannelMode(QProcess::SeparateChannels);
 
             connect(progress, &QProgressDialog::canceled, process, [process]() {
@@ -4912,6 +4922,7 @@ MainWindow::MainWindow(QWidget *parent)
             QMessageBox::information(this,"Export Timeline","Finish importing or editing media first.");return;
         }
         QScopedValueRollback<bool> guard(timelineExportRunning,true);
+        if(timelinePlayback)timelinePlayback->cancelProxyWork();
         if(timelinePlayback->active())timelinePlayback->pause();
         else player->pause();
         QStringList protectedPaths;
@@ -5027,6 +5038,7 @@ bool MainWindow::eventFilter(QObject *watched,QEvent *event)
 MainWindow::~MainWindow()
 {
     qApp->removeEventFilter(this);
+    if(timelinePlayback)timelinePlayback->stopProxyPreparation();
     cancelVideoProbe();
     if(timelinePlayback)timelinePlayback->leave(false);
     if(timelineAudio)timelineAudio->reset();
@@ -5087,6 +5099,7 @@ void MainWindow::probeVideo(const QString &path,bool allowAudioOnly)
             list->setCurrentItem(item);statusBar()->showMessage("Media already imported. Drag it onto a Video track.",5000);return;
         }
     }
+    if(timelinePlayback)timelinePlayback->cancelProxyWork();
     pendingTimelineVideoPath=path;
     auto *probe=new QMediaPlayer(this);mediaProbe=probe;
     const auto finish=[this,probe,path,allowAudioOnly](bool success){
@@ -5131,6 +5144,7 @@ void MainWindow::importAudioFile(const QString &path)
     if(timelineAudio->importPending()){
         statusBar()->showMessage("Wait for the current audio import to finish.",5000);return;
     }
+    if(timelinePlayback)timelinePlayback->cancelProxyWork();
     statusBar()->showMessage("Decoding audio with FFmpeg: "+QFileInfo(path).fileName());
     timelineAudio->importFile(path);
 }

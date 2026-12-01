@@ -1,4 +1,5 @@
 #include "timelineproxystore.h"
+#include "timelineproxyjobpolicy.h"
 #include <QBuffer>
 #include <QCryptographicHash>
 #include <QDataStream>
@@ -324,10 +325,13 @@ TimelineProxyStore::~TimelineProxyStore(){
     if(jobActive_)work_.waitForFinished();
 }
 void TimelineProxyStore::cancelWork(){
-    if(jobActive_ && cancel_ && !cancel_->exchange(true))attempted_.erase(key(working_));
+    if(jobActive_ && cancel_ && !cancel_->exchange(true)){
+        attempted_.erase(key(working_));
+        qInfo().noquote()<<"WFS-PROXY cancel-request"<<"sourceId="<<key(working_).left(8);
+    }
 }
 void TimelineProxyStore::reset(){
-    cancelWork();desired_.clear();ready_.clear();attempted_.clear();
+    cancelWork();desired_.clear();ready_.clear();attempted_.clear();failed_.clear();
 }
 void TimelineProxyStore::setSources(const std::vector<Source> &sources){
     desired_.clear();
@@ -343,6 +347,8 @@ void TimelineProxyStore::setSources(const std::vector<Source> &sources){
     for(const auto &s:desired_)keys.insert(key(s));
     for(auto it=attempted_.begin();it!=attempted_.end();)
         if(!keys.count(*it))it=attempted_.erase(it);else ++it;
+    for(auto it=failed_.begin();it!=failed_.end();)
+        if(!keys.count(it->first))it=failed_.erase(it);else ++it;
 }
 void TimelineProxyStore::prioritize(const Source &source){
     if(!source.valid() || (!desired_.empty() && desired_.front()==source))return;
@@ -350,6 +356,27 @@ void TimelineProxyStore::prioritize(const Source &source){
     next.erase(std::remove_if(next.begin(),next.end(),[&](const Source &s){return s.path==source.path;}),next.end());
     next.insert(next.begin(),source);
     setSources(next);
+}
+bool TimelineProxyStore::resident(const Result &r)
+{
+    if(!r.index)return false;
+    const QFileInfo pack(r.pack),index(QDir(pack.absolutePath()).filePath("index.bin"));
+    return WfsProxyJobs::residentFiles(sameFile(r.source),
+        pack.isFile() && !pack.isSymLink(),index.isFile() && !index.isSymLink(),
+        r.bytes,pack.size(),qint64(r.index->size()),index.size());
+}
+void TimelineProxyStore::refreshReady()
+{
+    for(auto it=ready_.begin();it!=ready_.end();){
+        if(resident(*it)){++it;continue;}
+        const auto id=key(it->source);
+        // Do not automatically rebuild an evicted cache in a loop when
+        // the desired working set exceeds the existing disk budget.
+        failed_[id]=QStringLiteral("cache-evicted-or-source-changed");
+        qInfo().noquote()<<"WFS-PROXY invalidated"<<"sourceId="<<id.left(8)
+            <<"reason="<<failed_.at(id);
+        it=ready_.erase(it);
+    }
 }
 QString TimelineProxyStore::poll(bool allowStart){
     if(jobActive_){
@@ -360,7 +387,13 @@ QString TimelineProxyStore::poll(bool allowStart){
         catch(...){result.source=working_;result.reason="worker-exception";}
         const bool cancelled=cancel_ && cancel_->load();
         cancel_.reset();
-        if(!cancelled && std::find(desired_.begin(),desired_.end(),result.source)!=desired_.end()){
+        if(cancelled)qInfo().noquote()<<"WFS-PROXY cancelled"<<"sourceId="<<key(working_).left(8);
+        if(WfsProxyJobs::mayPublish(cancelled,std::find(desired_.begin(),desired_.end(),result.source)!=desired_.end())){
+            // A new job may have evicted earlier resident packs.
+            refreshReady();
+            if(result.index && !resident(result)){
+                result.index.reset();result.reason=QStringLiteral("cache-evicted-or-source-changed");
+            }
             if(result.index){
                 qInfo().noquote()<<"WFS-PROXY ready"<<"sourceId="<<key(result.source).left(8)
                     <<"reused="<<result.reused
@@ -369,6 +402,7 @@ QString TimelineProxyStore::poll(bool allowStart){
                 ready_.push_back(std::move(result));
                 return QStringLiteral("Preview proxy ready");
             }
+            failed_[key(result.source)]=result.reason;
             qInfo().noquote()<<"WFS-PROXY unavailable"<<"sourceId="<<key(result.source).left(8)
                 <<"reason="<<result.reason<<"ageMs="<<result.elapsedMs;
             return QStringLiteral("Preview proxy unavailable; using original media");
@@ -376,7 +410,7 @@ QString TimelineProxyStore::poll(bool allowStart){
     }
     if(!allowStart)return {};
     for(const auto &source:desired_){
-        if(attempted_.count(key(source)))continue;
+        if(attempted_.count(key(source)) || failed_.count(key(source)))continue;
         attempted_.insert(key(source));working_=source;
         cancel_=std::make_shared<std::atomic_bool>(false);
         const auto cancel=cancel_;
@@ -386,6 +420,38 @@ QString TimelineProxyStore::poll(bool allowStart){
         return QStringLiteral("Preparing Preview proxy (background)");
     }
     return {};
+}
+QString TimelineProxyStore::status(const Source &source) const
+{
+    using WfsProxyJobs::State;
+    const auto failure=failed_.find(key(source));
+    const auto s=WfsProxyJobs::state(source.valid(),
+        std::find(desired_.begin(),desired_.end(),source)!=desired_.end(),
+        std::any_of(ready_.begin(),ready_.end(),[&](const Result &r){return r.source==source;}),
+        jobActive_ && working_==source,cancel_ && cancel_->load(),failure!=failed_.end());
+    switch(s){
+    case State::Missing:return QStringLiteral("Source missing or invalid");
+    case State::OutsideQueue:return QStringLiteral("Not queued (resident limit)");
+    case State::Ready:return QStringLiteral("Ready");
+    case State::Preparing:return QStringLiteral("Preparing");
+    case State::Cancelling:return QStringLiteral("Cancelling; queued again");
+    case State::Unavailable:return QStringLiteral("Unavailable: ")+failure->second;
+    case State::Queued:return QStringLiteral("Queued");
+    }
+    return QStringLiteral("Queued");
+}
+QString TimelineProxyStore::summary() const
+{
+    if(desired_.empty())return QStringLiteral("Proxy: no queued video");
+    int ready=0,failed=0,working=0;
+    for(const auto &s:desired_){
+        const auto state=status(s);
+        if(state==QStringLiteral("Ready"))++ready;
+        else if(state.startsWith(QStringLiteral("Unavailable:")))++failed;
+        else if(state==QStringLiteral("Preparing"))++working;
+    }
+    return QStringLiteral("Proxy: %1 ready / %2 preparing / %3 queued / %4 unavailable")
+        .arg(ready).arg(working).arg(int(desired_.size())-ready-working-failed).arg(failed);
 }
 bool TimelineProxyStore::find(const Source &source,qint64 targetMs,Hit &hit){
     hit={};
@@ -413,6 +479,7 @@ bool TimelineProxyStore::find(const Source &source,qint64 targetMs,Hit &hit){
         // Missing, evicted or corrupted cache is a miss, never an image
         // substitute. Do not repeatedly reopen the broken pack per mouse move.
         qInfo().noquote()<<"WFS-PROXY read-failed";
+        failed_[key(source)]=QStringLiteral("cache-read-failed");
         ready_.erase(it);return false;
     }
     return false;

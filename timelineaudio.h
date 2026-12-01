@@ -24,6 +24,8 @@ public:
     void setTimeline(const WfsProject::Timeline &timeline,bool preview);
     void importFile(const QString &path);
     bool importPending() const { return !importPath_.isEmpty(); }
+    // Read-only scheduling hint for background Preview proxy work.
+    bool preparingCache() const { return !decoding_.isEmpty() || !queue_.isEmpty(); }
     void cancelImport() { importPath_.clear(); }
     void reset();
     void suspend();
