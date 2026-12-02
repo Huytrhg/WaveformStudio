@@ -5,7 +5,7 @@ Accepted rollback: d1e8163577b8be8acd895c2cd413196ba757cfe3
 Acceptance documentation checkpoint: a105a0091a0185b309893864dec9752c89d670d7
 Candidate runtime: e674dbb1a02bb0bc74d24ddcab5af2ec17420b95
 Delivery commit: 0f829e435d5ad1a9f20119af5cc9b2dc904ebd48
-Status: implemented, awaiting targeted Windows validation. Not a visual acceptance.
+Status: L1-L4/L6 PASS by user on e674dbb; L5 not accepted (stutter). Superseded test candidate: d9a6b38c71df84d5622f7ecbdade83a992bc4e84; see OPT2_WAVEFORM_LINES_FAST_GLOW_GRADIENT.md.
 
 Authoritative reference: repository-root Waveform Lines Doc.md, blob bdb0ca97fd6137918d55ec37f75ece69cbf10de0 (unchanged). User accepted OPT-2.3 and P1-P6 except Lines design. Do not reopen accepted non-Lines work or start OPT-3 yet.
 
@@ -37,3 +37,7 @@ Windows checklist (Release; use copy of accepted project, no proxy deletion):
 4. Compare CPU and Hybrid Preview with short QSV Export at matching timestamps/resolutions, optionally 24/30/60 FPS. Allow small raster differences. Check smoothness at ordinary/high neon.
 5. Save and reopen test project; check property restoration and old project loading; smoke-test Filled/Bars and ordinary transport. If a problem, capture timestamp, settings and Preview/Export images or log/profile.
 6. Ask user for explicit Lines acceptance; only then close OPT-2 and plan OPT-3. No full repeat of previously accepted checks unless regression is found.
+
+## Lines performance/Gradient follow-up (2026-12-02)
+
+User confirms L1-L4/L6 PASS at e674dbb; L5 fails due to stutter and requests additional Gradient like Bars. New candidate d9a6b38c71df84d5622f7ecbdade83a992bc4e84, nine-file overlay https://github.com/Huytrhg/WaveformStudio/archive/d2050ef62879d19642b6dd4f5c47f27edc1f6246.zip on e674dbb, archive-only branch never merge. See OPT2_WAVEFORM_LINES_FAST_GLOW_GRADIENT.md. Alpha16 rolling Gaussian approximation, mirrored halo reuse and grow-only ROI scratch; optional Lines Color Mode Two Colors/Gradient shares existing palette. Bump geometry, FFT/level, transport/proxy and Filled blur blobs unchanged. 303411 standalone optimized and ASan/UBSan checks each; no Qt/Windows build or actual FPS measurement. Retest L5 and Gradient/halo, save/reopen and smoke-test other modes. Full OPT-2 open; OPT-3 not started. Accepted rollback d1e8163, partially accepted Lines geometry checkpoint e674dbb.
