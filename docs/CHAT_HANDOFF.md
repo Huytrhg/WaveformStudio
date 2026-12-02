@@ -7,7 +7,7 @@ Read this document and docs/OPTIMIZATION_ROADMAP.md before continuing. Fetch
 the current branch HEAD and verify the source; this note is not a substitute
 for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37a3520f05f6dde4edbb.
 Latest accepted runtime: 21fdc737949b5858b50c8af249cdece405c18217 (Timeline Selection & Ripple Delete; T1-T4 PASS by user, 2026-12-02; see TIMELINE_SELECTION_RIPPLE_DELETE.md). Workspace U1-U5 accepted at 85ef2c5; OPT-2 accepted at d43190b.
-Current test candidate: none. Next planned phase: OPT-3 GPU Export Acceleration, starting from accepted 21fdc73 when requested. OPT-3 implementation not started.
+Current test candidate: b59c3db0304312400e7db6594b683807705d1cd9 (OPT-3.1 Export Pipeline Profiling, authorized; Windows benchmark pending). Read OPT3_1_EXPORT_PIPELINE_PROFILING.md. OPT-3.2/3.3/3.4 not started.
 Earlier accepted OPT-2.3c: 47f8466bce01e963e3ed8b9729582a4067692ddb.
 Earlier accepted OPT-2.3b runtime: 9d7c58606682754b54093022f56306b9f300ee89.
 Acceptance: OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md.
@@ -1095,3 +1095,7 @@ User confirms U1-U5 PASS on 85ef2c5ab48565e03b54e99e765daa3fe5f0609f. Accepted w
 ## Timeline Selection & Ripple Delete acceptance (2026-12-02)
 
 User confirms T1-T4 PASS on 21fdc737949b5858b50c8af249cdece405c18217, with no additional issue in the report: synchronized Video/Audio selection outline without shrinking the waveform, gap Ripple Delete via context menu and Shift+Delete, linked clip Ripple Delete/Undo/Redo/locked-track protection, and Save/Open plus playback through the edited cut without observed A/V mismatch. Accept this runtime as the latest rollback and starting baseline for the next phase. Workspace U1-U5 remain accepted at 85ef2c5; OPT-2 remains accepted at d43190b. The scope remains same-track ripple plus linked partners, not all-sequence sync-lock ripple. This is user-reported Windows validation, not independent Qt execution, pixel measurement or a new export performance benchmark. No runtime changes or new build package for this acceptance. OPT-3 GPU Export Acceleration is the next planned phase, ready to begin when requested; implementation has not started.
+
+## OPT-3.1 Export Pipeline Profiling (2026-12-02)
+
+User authorizes starting OPT-3.1 from accepted 21fdc737949b5858b50c8af249cdece405c18217. Candidate b59c3db0304312400e7db6594b683807705d1cd9 adds nested worker-wall timings for Timeline Export, per-effect and audio sampling costs, decoder TCP/encoder stdin wait and copy calls, logical payload bytes, bounded source summaries, a diagnostic accounting check and Copy profile. Keep all rendering math, decoder/encoder commands, schedule, validation and safe saving unchanged. Source/legacy export and Preview unchanged. Five-file overlay https://github.com/Huytrhg/WaveformStudio/archive/7f05ed5765c354c1767ca44ce95175ce567afd4b.zip on 21fdc73; delivery-only tree never merge. Standalone C++17 optimized and ASan/UBSan tests each PASS 30011 assertions; Qt integration tests added but not executed (Qt SDK unavailable). Windows benchmark needed; no new actual export FPS or GPU execution measurements claimed. See OPT3_1_EXPORT_PIPELINE_PROFILING.md. OPT-3.1 active, not accepted; OPT-3.2/3.3/3.4 not started. Latest accepted rollback remains 21fdc73.
