@@ -29,7 +29,8 @@ namespace WfsExportIo {
 template<class Control, class Cancelled>
 class Process final {
 public:
-    static constexpr qint64 RawReadBufferBytes = 256 * 1024;
+    static constexpr qint64 RawReadBufferBytes = 2 * 1024 * 1024;
+    static constexpr int RawChildPollMs = 10;
     static constexpr int PollMs = 100;
 
     explicit Process(Control &control, int rawIdleTimeoutMs = 60000,
@@ -91,29 +92,52 @@ public:
         throw detail.isEmpty() ? message : message + "\n" + detail;
     }
 
-    // Empty means clean socket EOF AND a successful decoder exit. A short
-    // read, a socket timeout, and process exit are not interchangeable.
+    // Compatibility API for standalone transport callers.
     QByteArray readFrame(qint64 bytes)
+    {
+        QByteArray out;
+        if (!readFrameInto(bytes, out)) return {};
+        return out;
+    }
+
+    // True publishes exactly one complete frame. False means clean socket
+    // EOF AND a successful decoder exit. The caller must not consume out on
+    // false or exception; retain any last-good frame in a different buffer.
+    // Reuse only exclusive storage, never overwrite a shared QByteArray.
+    bool readFrameInto(qint64 bytes, QByteArray &out)
     {
         checkCancellation();
         if (bytes <= 0 || quint64(bytes) > quint64((std::numeric_limits<qsizetype>::max)()))
             fail(QStringLiteral("Invalid raw-video frame size."));
         if (!rawServer_)
             fail(QStringLiteral("Raw-video transport was not configured."));
-        if (rawEof_) return {};
-        if (!rawSocket_ && !acceptDecoder(bytes)) return {};
+        if (rawEof_) return false;
+        if (!rawSocket_ && !acceptDecoder(bytes)) return false;
 
-        QByteArray out(qsizetype(bytes), Qt::Uninitialized);
+        if (out.size() != qsizetype(bytes) || !out.isDetached())
+            out = QByteArray(qsizetype(bytes), Qt::Uninitialized);
+        char *const destination = out.data();
         qint64 received = 0;
-        QElapsedTimer idle;
+        QElapsedTimer idle, childPoll;
         idle.start();
+        childPoll.start();
+        // Service QProcess at least once per frame and periodically while
+        // assembling it, rather than once per tiny socket fragment.
+        const auto serviceChild = [&] {
+            pollChild();
+            childPoll.restart();
+            if (p_.state() == QProcess::NotRunning
+                && (p_.exitStatus() != QProcess::NormalExit || p_.exitCode() != 0))
+                failFrame(QStringLiteral("Video decoder failed."), received, bytes);
+        };
+        serviceChild();
         while (received < bytes) {
             checkCancellation();
-            drainError();
+            if (childPoll.elapsed() >= RawChildPollMs) serviceChild();
             const qint64 available = rawSocket_->bytesAvailable();
             if (available > 0) {
                 const qint64 n = WfsExportProfile::timed(profile_,WfsExportProfile::Stage::DecoderCopy,[&]{
-                    return rawSocket_->read(out.data() + received,qMin(bytes - received, available));
+                    return rawSocket_->read(destination + received,qMin(bytes - received, available));
                 });
                 if (n <= 0)
                     failFrame(QStringLiteral("Cannot read raw-video data."), received, bytes);
@@ -136,24 +160,21 @@ public:
                     failFrame(QStringLiteral("Video decoder returned a partial raw frame."),
                               received, bytes);
                 rawEof_ = true;
-                return {};
+                return false;
             }
 
             if (idle.elapsed() >= rawIdleTimeoutMs_)
                 failFrame(QStringLiteral("Video decoder timed out (no raw-video progress)."),
                           received, bytes);
-            WfsExportProfile::timed(profile_,WfsExportProfile::Stage::DecoderWait,[&]{
-                rawSocket_->waitForReadyRead(qMin(PollMs, rawIdleTimeoutMs_));
+            const bool ready = WfsExportProfile::timed(profile_,WfsExportProfile::Stage::DecoderWait,[&]{
+                return rawSocket_->waitForReadyRead(qMin(PollMs, rawIdleTimeoutMs_));
             });
-            pollChild();
-            if (p_.state() == QProcess::NotRunning
-                && (p_.exitStatus() != QProcess::NormalExit || p_.exitCode() != 0))
-                failFrame(QStringLiteral("Video decoder failed."), received, bytes);
+            if (!ready || childPoll.elapsed() >= RawChildPollMs) serviceChild();
             // A successful child exit is NOT EOF: drain the socket, including
             // data still in the OS receive buffer, until remote closure.
         }
         ++rawFrames_;
-        return out;
+        return true;
     }
 
     // Encoder input path intentionally unchanged from the branch's exporter.
@@ -280,7 +301,7 @@ private:
                 .arg(p_.exitCode()).arg(int(p_.exitStatus()));
         fail(QStringLiteral("%1\nRaw frame bytes: %2 / %3 | Complete frames: %4"
                             "\nTotal raw bytes: %5 | %6 | Qt %7"
-                            "\nTransport: bounded loopback TCP (256 KiB Qt read buffer)")
+                            "\nTransport: bounded loopback TCP (2 MiB Qt read buffer)")
              .arg(reason).arg(received).arg(expected).arg(rawFrames_)
              .arg(rawBytes_).arg(state).arg(QString::fromLatin1(qVersion())));
     }
