@@ -1,4 +1,5 @@
 #include "timelineexportframes.h"
+#include "spectrumlinesaudio.h" // reference algorithm fixtures
 #include <QtTest/QtTest>
 #include <QImage>
 #include <QColor>
@@ -229,6 +230,26 @@ private slots:
         QCOMPARE(SpectrumRenderer::renderOverlay(size,bands,s),first);
         s.opacity=0;QImage transparent(size,QImage::Format_ARGB32_Premultiplied);transparent.fill(Qt::transparent);
         QCOMPARE(SpectrumRenderer::renderOverlay(size,bands,s),transparent);
+    }
+    void linesSilenceAndLegacyHistoryBypass(){
+        const QSize size(320,180);const QVector<float> bands(64,0.8f);
+        SpectrumRenderSettings s;s.mode=1;s.positionY=50;s.opacity=100;
+        s.linesTime=0.1;s.linesLevel=0;
+        const auto flat=SpectrumRenderer::renderOverlay(size,bands,s);
+        QVERIFY(!flat.isNull());s.linesTime=0.5;
+        QCOMPARE(SpectrumRenderer::renderOverlay(size,bands,s),flat);
+        s.linesTime=0.1;s.linesLevel=1;
+        QVERIFY(SpectrumRenderer::renderOverlay(size,bands,s)!=flat);
+        auto doc=WfsProject::emptyDocument();doc.timeline.tracks[2].clips={spectrum(1,0,10000,1)};
+        const auto plan=WfsEffectPlan::build(doc.timeline);
+        QVERIFY(plan.items.size()==1);
+        const auto &item=plan.items.front();
+        const auto props=QJsonDocument::fromJson(QByteArray::fromStdString(item.properties)).object();
+        WfsTimelineSpectrum::Bank bank;int calls=0;
+        const auto layer=WfsTimelineSpectrum::layerAt(bank,item,props,9000,[&](WfsTimelineSpectrum::Time){
+            ++calls;return WfsTimelineSpectrum::fromVector(bands);
+        },true,[](qint64,qint64,int){return 0.0;});
+        QCOMPARE(calls,1);QCOMPARE(layer.settings.linesLevel,0.0);QVERIFY(!layer.bands.isEmpty());
     }
     void linesGradientAndScratchReuse(){
         const QSize size(640,360);const QVector<float> bands(64,0.8f);

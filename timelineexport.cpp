@@ -224,12 +224,14 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
             return pcm;
         };
         const auto readMixedSpectrum=[&](qint64 position){return spectrumFromPcm(readMixedPcm(position));};
-        WfsLines::LevelBank linesLevels;
-        const WfsTimelineSpectrum::LinesLevelAt readLinesLevel=[&](qint64 start,qint64 position,int points){
-            if(regions.empty())return WfsLines::noAudioLevel;
-            return linesLevels.levelAt(start,position,points,[&](WfsLines::Time at)->std::optional<WfsLines::Frequencies>{
+        WfsLines::ActivityBank linesLevels;
+        const WfsTimelineSpectrum::LinesLevelAt readLinesLevel=[&](qint64 start,qint64 position,int){
+            if(regions.empty())return 0.0;
+            constexpr int frames=WfsLines::activityFrames(SampleRate);
+            static_assert(FftSize>=frames,"PCM read must cover the Lines activity window");
+            return linesLevels.levelAt(start,position,[&](WfsLines::ActivityTime at)->std::optional<double>{
                 const auto pcm=readMixedPcm(qint64(at));
-                return WfsLines::fromStereo16(reinterpret_cast<const unsigned char*>(pcm.constData()),std::size_t(pcm.size()));
+                return WfsLines::activityFromStereo16(reinterpret_cast<const unsigned char*>(pcm.constData()),std::size_t(pcm.size()),frames);
             });
         };
         const qint64 mixMs=wall.elapsed()-probeMs-audioDecodeMs;

@@ -1,7 +1,7 @@
 #ifndef WFSTIMELINEAUDIO_H
 #define WFSTIMELINEAUDIO_H
 #include "timelineaudiorules.h"
-#include "spectrumlinesaudio.h"
+#include "spectrumlinesresponse.h"
 #include "timelineintervalindex.h"
 #include <QObject>
 #include <QProcess>
@@ -33,6 +33,7 @@ public:
     void sync(qint64 position,bool playing,float volume);
     QVector<float> spectrum(qint64 position);
     double linesLevel(qint64 start,qint64 position,int points);
+    WfsLines::ActivityProfile linesProfile() const{return linesLevels_.profile();}
     // Read-only sampled backend clock; does not drive transport.
     struct ClockSnapshot {
         bool hasRegions=false,hasSink=false,deviceFailed=false;
@@ -67,7 +68,7 @@ private:
     QByteArray mix(qint64 startFrame,int frames);
     bool startSink(qint64 position,float volume);
     void suspendWithReason(const char *reason);
-    WfsLines::LevelBank linesLevels_;
+    WfsLines::ActivityBank linesLevels_;
     QTemporaryDir directory_;
     std::map<QString,std::unique_ptr<Cache>> cache_;
     QStringList queue_;

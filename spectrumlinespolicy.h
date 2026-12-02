@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include "spectrumlinesresponse.h"
 
 namespace WfsLines {
 inline constexpr double pi=3.1415926535897932384626433832795;
@@ -55,10 +56,12 @@ struct Profile {
 };
 // Cache only the two per-frame bump parameters, never a random walk or
 // wall-clock animation state. The second color samples t+lag, not t-lag.
-inline Profile profile(double t,double level,Parameters s={})
+inline Profile profile(double t,double level,Parameters s={},bool audioReactive=false)
 {
     s=normalized(s);t=finiteClamp(t,0.0,1.0e12,0.0);
-    Profile p;p.count=s.bumps;p.audio=0.35+1.1*finiteClamp(level,0.0,1.0,noAudioLevel);
+    Profile p;p.count=s.bumps;
+    p.audio=audioReactive?activityGain(level):0.35+1.1*finiteClamp(level,0.0,1.0,noAudioLevel);
+    if(p.audio==0)return p;
     constexpr double amp[]={1.0,0.62};
     for(int k=0;k<p.count;++k){
         const double cp=t/((1.1+0.6*k)/s.moveSpeed),idx=std::floor(cp),phase=cp-idx;
@@ -77,7 +80,7 @@ struct Geometry {
     double lineWidth=0,glowBoost=1;
 };
 inline Geometry geometry(double left,double top,double width,double height,double xPercent,double yPercent,
-                         double widthPercent,double t,double level,Parameters s={},double referenceWidth=0)
+                         double widthPercent,double t,double level,Parameters s={},double referenceWidth=0,bool audioReactive=false)
 {
     Geometry g;
     if(!std::isfinite(width)||!std::isfinite(height)||width<=0||height<=0)return g;
@@ -87,7 +90,7 @@ inline Geometry geometry(double left,double top,double width,double height,doubl
     const double maxH=height*0.20*s.amplitude/100.0;
     const double unit=referenceWidth>0?width/referenceWidth:1.0;
     g.lineWidth=std::max(2.0*unit,totalW/s.points*0.16);
-    const auto a=profile(t,level,s),b=profile(t+s.lag,level,s);
+    const auto a=profile(t,level,s,audioReactive),b=profile(t+s.lag,level,s,audioReactive);
     g.glowBoost=1.0+a.energy()*1.6*s.glow;
     for(int i=0;i<g.count;++i){
         const double f=double(i)/(g.count-1),x=startX+f*totalW;

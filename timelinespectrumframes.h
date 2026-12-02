@@ -30,8 +30,14 @@ Layer layerAt(Bank &bank,const WfsEffectPlan::Item &item,const QJsonObject &base
     Layer layer;
     layer.settings=WfsTimelineVisual::spectrumClipSettings(propertiesAt(position),position-item.start);
     if(!ready)return layer;
-    if(layer.settings.mode==1 && linesLevelAt)
-        layer.settings.linesLevel=linesLevelAt(qint64(item.start),position,layer.settings.lines.points);
+    if(layer.settings.mode==1){
+        if(linesLevelAt)layer.settings.linesLevel=linesLevelAt(qint64(item.start),position,layer.settings.lines.points);
+        // Lines does not consume the old FFT envelope or Peak Hold. Keep
+        // real raw-band presence for the existing background/overlay routes.
+        layer.bands=toVector(bank.rawAt(sampleTime(sampleIndex(position)),sample));
+        layer.settings.peakHold=false;
+        return layer;
+    }
     const auto &state=bank.evaluate(item.id,item.start,position,sample,[&](Time at){
         const auto props=propertiesAt(at);
         return Response{props.value("VisualMode").toInt(),props.value("CurveReleaseSpeed").toInt(),

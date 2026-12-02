@@ -290,16 +290,17 @@ QVector<float> TimelineAudio::spectrum(qint64 position)
     const auto values=WfsTimelineFft::bands(reinterpret_cast<const unsigned char*>(pcm.constData()),std::size_t(pcm.size()));
     return QVector<float>(values.begin(),values.end());
 }
-double TimelineAudio::linesLevel(qint64 start,qint64 position,int points)
+double TimelineAudio::linesLevel(qint64 start,qint64 position,int)
 {
-    if(regions_.empty())return WfsLines::noAudioLevel;
-    return linesLevels_.levelAt(start,position,points,[this](WfsLines::Time at)->std::optional<WfsLines::Frequencies>{
+    if(regions_.empty())return 0;
+    constexpr int frames=WfsLines::activityFrames(SampleRate);
+    return linesLevels_.levelAt(start,position,[this](WfsLines::ActivityTime at)->std::optional<double>{
         const qint64 frame=qint64(at)*FramesPerMs;
-        for(const auto i:regionIndex_.overlap(frame,frame+WfsLines::fftSize)){
+        for(const auto i:regionIndex_.overlap(frame,frame+frames)){
             const auto it=cache_.find(pathText(regions_[i].path));
             if(it==cache_.end() || !it->second->ready)return std::nullopt;
         }
-        const auto pcm=mix(frame,WfsLines::fftSize);
-        return WfsLines::fromStereo16(reinterpret_cast<const unsigned char*>(pcm.constData()),std::size_t(pcm.size()));
+        const auto pcm=mix(frame,frames);
+        return WfsLines::activityFromStereo16(reinterpret_cast<const unsigned char*>(pcm.constData()),std::size_t(pcm.size()),frames);
     });
 }

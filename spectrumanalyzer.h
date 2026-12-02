@@ -6,7 +6,7 @@
 #include <QString>
 #include <QProcess>
 #include <QByteArray>
-#include "spectrumlinesaudio.h"
+#include "spectrumlinesresponse.h"
 
     class SpectrumAnalyzer : public QObject
 {
@@ -26,6 +26,7 @@ public:
 
     QVector<float> spectrumAt(int positionMs, int bandCount = 64);
     double linesLevel(qint64 positionMs,int points);
+    WfsLines::ActivityProfile linesProfile() const{return linesLevels_.profile();}
 
 signals:
     void analysisStarted();
@@ -36,7 +37,7 @@ signals:
 private:
     QProcess *process;
     QByteArray pcmData;
-    WfsLines::LevelBank linesLevels_;
+    WfsLines::ActivityBank linesLevels_;
 
     int audioSampleRate;
     int audioChannels;

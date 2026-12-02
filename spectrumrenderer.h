@@ -39,7 +39,7 @@ struct SpectrumRenderSettings {
     int curveReleaseSpeed = 80; // 0 slow release, 100 near-instant release
     qreal curvePhase = 0; // Legacy project fields retained; Lines uses its own time.
     WfsLines::Parameters lines;
-    double linesTime=0,linesLevel=WfsLines::noAudioLevel;
+    double linesTime=0,linesLevel=0; // normalized stereo PCM activity
     QColor linesColorA=QColor(0xffffff),linesColorB=QColor(0xffe600);
     bool linesGradient=false;
     QColor solidColor = QColor(0x35B8FF);
@@ -52,6 +52,8 @@ struct SpectrumRenderSettings {
 
 class SpectrumRenderer {
 public:
+    struct LinesPaintProfile {quint64 calls=0;double lastMs=0,meanMs=0,maxMs=0;};
+    static LinesPaintProfile &linesPaintProfile(){static thread_local LinesPaintProfile profile;return profile;}
     static qreal reflected(qreal phase) {
         qreal t = std::fmod(phase, 2.0);
         if (t < 0) t += 2.0;
@@ -138,9 +140,10 @@ public:
         // common Bars/Filled glow or FFT-band shape path.
         if(s.mode==1){
             if(s.opacity>0){
+                QElapsedTimer linesClock;linesClock.start();
                 const double ref=WfsSpectrumShapes::TimelineReferenceWidth;
                 const auto g=WfsLines::geometry(stage.left(),stage.top(),stage.width(),stage.height(),
-                    s.positionX,s.positionY,s.scale,s.linesTime,s.linesLevel,s.lines,ref);
+                    s.positionX,s.positionY,s.scale,s.linesTime,s.linesLevel,s.lines,ref,true);
                 // The opt-in Lines gradient reuses the exact existing
                 // Spectrum color interpolation/reflected phase, independently
                 // of the old common ColorMode saved for other shapes.
@@ -151,6 +154,10 @@ public:
                         colors[i]=colorAt(reflected(double(i)/(colors.size()-1)+s.gradientPhase),palette);
                     WfsLines::paint(p,stage,g,s.linesColorA,s.linesColorB,ref,&colors);
                 }else WfsLines::paint(p,stage,g,s.linesColorA,s.linesColorB,ref);
+                auto &profile=linesPaintProfile();++profile.calls;
+                profile.lastMs=linesClock.nsecsElapsed()/1000000.0;
+                profile.meanMs+=(profile.lastMs-profile.meanMs)/double(profile.calls);
+                profile.maxMs=std::max(profile.maxMs,profile.lastMs);
             }
             p.restore();return;
         }

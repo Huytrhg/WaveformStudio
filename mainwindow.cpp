@@ -2026,6 +2026,7 @@ private:
 
     void resetPhase6fRenderStats()
     {
+        SpectrumRenderer::linesPaintProfile()={};
         paintLastMs = paintAverageMs = paintMaxMs = 0.0;
         paintSamples = 0;
         scenePrepLastMs = scenePrepAverageMs = scenePrepMaxMs = 0.0;
@@ -2419,7 +2420,7 @@ private:
     WfsLines::Parameters linesParams;
     QColor linesColorA=QColor(0xffffff),linesColorB=QColor(0xffe600);
     bool linesGradient=false;
-    double sourceLinesTime=0,sourceLinesLevel=WfsLines::noAudioLevel;
+    double sourceLinesTime=0,sourceLinesLevel=0;
     int spectrumParticleSize = 35;
     QVector<QPair<qreal, QColor>> gradientStops;
 
@@ -3222,7 +3223,13 @@ MainWindow::MainWindow(QWidget *parent)
                                             int initial, const QString &suffix) {
         QHBoxLayout *row = new QHBoxLayout;
         QLabel *label = new QLabel(name);
-        QLabel *value = new QLabel(QString::number(initial) + suffix);
+        const auto format=[key,suffix](int v){
+            if(key=="LinesGlow" || key=="LinesMoveSpeed" || key=="LinesShapeSpeed")
+                return QString::number(v/10.0,'f',1)+"x";
+            if(key=="LinesLag")return QString::number(v/100.0,'f',2)+" s";
+            return QString::number(v)+suffix;
+        };
+        QLabel *value = new QLabel(format(initial));
         value->setMinimumWidth(50);
         value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         row->addWidget(label);
@@ -3235,8 +3242,8 @@ MainWindow::MainWindow(QWidget *parent)
         bindSlider(key,slider);
         propertiesLayout->addWidget(slider);
         QObject::connect(slider, &QSlider::valueChanged, slider,
-                         [value, suffix](int v) {
-                             value->setText(QString::number(v) + suffix);
+                         [value, format](int v) {
+                             value->setText(format(v));
                          });
         return slider;
     };
@@ -3271,10 +3278,10 @@ MainWindow::MainWindow(QWidget *parent)
     addWaveSlider("LinesPoints","Sample points",16,160,64,"");
     addWaveSlider("LinesBumpCount","Bump count",1,2,2,"");
     addWaveSlider("LinesAmplitude","Amplitude",10,250,100,"%");
-    addWaveSlider("LinesMoveSpeed","Move speed (10 = 1x)",1,100,10,"");
-    addWaveSlider("LinesShapeSpeed","Shape speed (10 = 1x)",1,100,10,"");
-    addWaveSlider("LinesLag","Phase lag",0,100,12," x 0.01s");
-    addWaveSlider("LinesGlow","Lines neon (10 = 1x)",0,100,10,"");
+    addWaveSlider("LinesMoveSpeed","Move speed",1,100,10,"");
+    addWaveSlider("LinesShapeSpeed","Shape speed",1,100,10,"");
+    addWaveSlider("LinesLag","Phase lag",0,100,12,"");
+    addWaveSlider("LinesGlow","Lines Neon",0,100,10,"");
     const auto addLinesColor=[this,effectBindings,&propertiesLayout](const QString &key,const QString &label,const QString &initial){
         auto *button=new QPushButton;
         const auto set=[button,label](const QString &value){
@@ -3312,7 +3319,20 @@ MainWindow::MainWindow(QWidget *parent)
     connect(diagnosticsButton, &QPushButton::clicked, this, [this, previewOverlay]() {
         // Capture one consistent text snapshot so the user can inspect it or
         // copy the complete CPU + D3D11 report without opening other panels.
-        const QString diagnostics = previewOverlay->diagnosticsText();
+        const auto activity=timelinePlayback && timelinePlayback->active()
+            ?timelineAudio->linesProfile():spectrumAnalyzer->linesProfile();
+        const auto paint=SpectrumRenderer::linesPaintProfile();
+        const QString diagnostics = previewOverlay->diagnosticsText()+QStringLiteral(
+            "\n\nLines PCM activity (since audio/region reset)\n"
+            "Calls: %1 | raw windows: %2 | last windows: %3 | level: %4\n"
+            "Last/avg/max: %5 / %6 / %7 ms\n"
+            "Lines paint (GUI thread; includes snapshot draws): %8 calls\n"
+            "Last/avg/max: %9 / %10 / %11 ms\n")
+            .arg(qulonglong(activity.calls)).arg(qulonglong(activity.reads)).arg(activity.lastReads)
+            .arg(activity.lastLevel,0,'f',4).arg(activity.lastMs,0,'f',3)
+            .arg(activity.meanMs,0,'f',3).arg(activity.maxMs,0,'f',3)
+            .arg(qulonglong(paint.calls)).arg(paint.lastMs,0,'f',3)
+            .arg(paint.meanMs,0,'f',3).arg(paint.maxMs,0,'f',3);
 
         QDialog dialog(this);
         dialog.setWindowTitle("WaveformStudio — Renderer Diagnostics");

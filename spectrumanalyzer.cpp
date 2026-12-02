@@ -476,21 +476,21 @@ QVector<float> SpectrumAnalyzer::computeSpectrum(
     return result;
 }
 
-double SpectrumAnalyzer::linesLevel(qint64 positionMs,int points)
+double SpectrumAnalyzer::linesLevel(qint64 positionMs,int)
 {
-    if(!ready || pcmData.isEmpty() || audioChannels!=2)return WfsLines::noAudioLevel;
-    return linesLevels_.levelAt(0,positionMs,points,[this](WfsLines::Time at)->std::optional<WfsLines::Frequencies>{
-        const qint64 samples=pcmData.size()/(2*int(sizeof(float)));
-        const qint64 start=qBound<qint64>(0,qint64(at)*audioSampleRate/1000-WfsLines::fftSize/2,
-            qMax<qint64>(0,samples-WfsLines::fftSize));
-        return WfsLines::frequencies([&](int i){
+    if(!ready || pcmData.isEmpty() || audioChannels!=2)return 0;
+    const int frames=WfsLines::activityFrames(audioSampleRate);
+    if(frames<=0)return 0;
+    return linesLevels_.levelAt(0,positionMs,[this,frames](WfsLines::ActivityTime at)->std::optional<double>{
+        const qint64 start=qint64(at)*audioSampleRate/1000;
+        return WfsLines::activityFromStereo(frames,[&](int i)->std::pair<double,double>{
             const qint64 offset=(start+i)*2*int(sizeof(float));
             float left=0,right=0;
             if(offset+2*int(sizeof(float))<=pcmData.size()){
                 std::memcpy(&left,pcmData.constData()+offset,sizeof(float));
                 std::memcpy(&right,pcmData.constData()+offset+sizeof(float),sizeof(float));
             }
-            return 0.5*(double(left)+double(right));
+            return {double(left),double(right)};
         });
     });
 }
