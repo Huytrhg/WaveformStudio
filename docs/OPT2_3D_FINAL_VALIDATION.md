@@ -1,7 +1,7 @@
 # OPT-2.3d — Final Validation
 
 Date: 2026-12-02 (Asia/Ho_Chi_Minh)
-Status: D1/D2/D4/D5/D6 PASS at 0dfcfb1; D3 gap-aware candidate d1e8163 pending targeted retest.
+Status: ACCEPTED 6/6 by user on 2026-12-02, see OPT2_3D_FINAL_VALIDATION_ACCEPTANCE_2026-12-02.md.
 Baseline and latest accepted rollback: 0dfcfb18f33de3f8c9486b19854c01c9a17a938f
 Previous accepted continuous-clock checkpoint: 47f8466bce01e963e3ed8b9729582a4067692ddb
 Acceptance: OPT2_3_AUTOMATIC_PROXY_PREPARATION_ACCEPTANCE_2026-12-02.md
@@ -114,3 +114,7 @@ gap closed and overlap, verify previous direct-cut behavior. Preserve
 all five reported PASS items; target affected regressions only.
 Latest accepted rollback remains 0dfcfb1; candidate not accepted.
 Final OPT-2.3d and full OPT-2 remain open.
+
+## Final Validation acceptance / remaining Lines scope (2026-12-02)
+
+OPT-2.3d and integrated OPT-2.3 accepted at d1e8163577b8be8acd895c2cd413196ba757cfe3 by user confirmation, including five successful gap/direct retests (5/5 promotions, no fallback, audio epochs17..21 each continuous). See OPT2_3D_FINAL_VALIDATION_ACCEPTANCE_2026-12-02.md. P1-P6 Preview/Export Consistency user reports PASS but explicitly reserves Waveform Lines design and requests root Waveform Lines Doc.md bump algorithm. All other accepted results preserved; final OPT-2 closure and OPT-3 pending this scoped Lines change. Latest accepted rollback d1e8163. No new encoder metrics claimed. Root specification preserved unchanged (blob bdb0ca97fd6137918d55ec37f75ece69cbf10de0). See OPT2_WAVEFORM_LINES_BUMP.md.

@@ -6,7 +6,7 @@ Authoritative development branch: feature/b4.3.3-gaussian-glow-filled
 Read this document and docs/OPTIMIZATION_ROADMAP.md before continuing. Fetch
 the current branch HEAD and verify the source; this note is not a substitute
 for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37a3520f05f6dde4edbb.
-Latest accepted runtime: 0dfcfb18f33de3f8c9486b19854c01c9a17a938f (Automatic Proxy Preparation & Status, 2026-12-02).
+Latest accepted runtime: d1e8163577b8be8acd895c2cd413196ba757cfe3 (OPT-2.3d Final Validation, 2026-12-02; Lines design reservation).
 Earlier accepted OPT-2.3c: 47f8466bce01e963e3ed8b9729582a4067692ddb.
 Earlier accepted OPT-2.3b runtime: 9d7c58606682754b54093022f56306b9f300ee89.
 Acceptance: OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md.
@@ -32,7 +32,7 @@ smooth video/audio transitions. Direct detour return not independently
 successful; fresh recovery succeeded. Read OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md,
 OPT2_3_STANDBY_FRAME_BOUNDARY_RECOVERY.md and OPT2_3_STANDBY_DECODER_RECOVERY.md.
 Automatic Proxy Preparation & Status ACCEPTED at 0dfcfb18f33de3f8c9486b19854c01c9a17a938f (8/8, 2026-12-02).
-Read OPT2_3_AUTOMATIC_PROXY_PREPARATION_ACCEPTANCE_2026-12-02.md and OPT2_3D_FINAL_VALIDATION.md. Current OPT-2.3d gap-aware candidate: d1e8163577b8be8acd895c2cd413196ba757cfe3; D1/D2/D4/D5/D6 PASS, D3 gap retest pending. Read OPT2_3D_GAP_AWARE_PROMOTION.md. Latest accepted rollback 0dfcfb1. Prior project-switch symptom not reproduced on retest.
+Read OPT2_3_AUTOMATIC_PROXY_PREPARATION_ACCEPTANCE_2026-12-02.md and OPT2_3D_FINAL_VALIDATION.md. OPT-2.3 accepted at d1e8163577b8be8acd895c2cd413196ba757cfe3; P1-P6 PASS except Waveform Lines design. Next: OPT2_WAVEFORM_LINES_BUMP.md; latest accepted rollback d1e8163. Prior project-switch symptom not reproduced on retest.
 Running Handoff Clock Recovery ACCEPTED by user on 2026-11-30 for all six
 final checklist items, including always-on Snap. See OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY_ACCEPTANCE_2026-11-30.md
 and OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY.md. Earlier accepted runtime: 0ff628ea3a7c865ef4063f949b25094d57429615.
@@ -364,18 +364,7 @@ no assistant-run Windows/HLSL test. See OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-
    Read OPT2_DUAL_DECODER_PROMOTION_ACCEPTANCE_2026-12-01.md; preserve this rollback.
    Do not rerun old acceptance checklists merely to record prior results.
    Preserve root Waveform Lines Doc.md; review if relevant to future scope.
-2. Automatic Proxy Preparation & Status accepted 8/8 at 0dfcfb1.
-   Read OPT2_3_AUTOMATIC_PROXY_PREPARATION_ACCEPTANCE_2026-12-02.md and
-   OPT2_3D_FINAL_VALIDATION.md; proceed with targeted D1-D6 on accepted runtime.
-   Preserve 0dfcfb1 rollback and earlier 47f8466/9d7c586 checkpoints.
-   Do not rerun old checklists solely to record accepted results. No code
-   change unless new evidence identifies a regression. Retain exact gates,
-   original media, renderer/NV12 and cache format. First project-switch
-   symptom not reproduced; monitor only if it recurs.
-   Then review remaining OPT-2 exit criteria: visual details as warranted,
-   CPU medium/veryfast and QSV, bounded transport, Cancel, validation,
-   A/V and safe saving. Reuse prior evidence; document residual deviations.
-   Full OPT-2 not accepted yet; OPT-3 remains planned.
+2. OPT-2.3d and OPT-2.3 accepted at d1e8163; P1-P6 accepted with Lines design reservation. Read OPT2_3D_FINAL_VALIDATION_ACCEPTANCE_2026-12-02.md and OPT2_WAVEFORM_LINES_BUMP.md. Implement only Lines bump algorithm using root Waveform Lines Doc.md; keep other Spectrum modes, transport and encoders unchanged. Full OPT-2 remains open until user accepts Lines; OPT-3 not started.
 3. Preserve accepted Edge Glow: shared EffectOverlayRenderer::prepareGlow,
    512x512 premultiplied Qt conical/radial-mask image, all stops, strength,
    wrapped rotation, fitted area and screen blend. Persistent BGRA shader
@@ -1077,3 +1066,7 @@ gap closed and overlap, verify previous direct-cut behavior. Preserve
 all five reported PASS items; target affected regressions only.
 Latest accepted rollback remains 0dfcfb1; candidate not accepted.
 Final OPT-2.3d and full OPT-2 remain open.
+
+## Final Validation acceptance / remaining Lines scope (2026-12-02)
+
+OPT-2.3d and integrated OPT-2.3 accepted at d1e8163577b8be8acd895c2cd413196ba757cfe3 by user confirmation, including five successful gap/direct retests (5/5 promotions, no fallback, audio epochs17..21 each continuous). See OPT2_3D_FINAL_VALIDATION_ACCEPTANCE_2026-12-02.md. P1-P6 Preview/Export Consistency user reports PASS but explicitly reserves Waveform Lines design and requests root Waveform Lines Doc.md bump algorithm. All other accepted results preserved; final OPT-2 closure and OPT-3 pending this scoped Lines change. Latest accepted rollback d1e8163. No new encoder metrics claimed. Root specification preserved unchanged (blob bdb0ca97fd6137918d55ec37f75ece69cbf10de0). See OPT2_WAVEFORM_LINES_BUMP.md.

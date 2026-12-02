@@ -37,7 +37,7 @@ validated. Do not conflate cache presentation with decoder readiness.
 | OPT-2.3b | Lookahead from visible VideoPlan; separate standby decoder/source and verified prepared frame(s); atomic promotion at adjoining/overlap boundaries | ACCEPTED at 9d7c586 on 2026-12-01; all three targeted retests passed, including large overlap |
 | OPT-2.3c | Continuous project/audio clock across prepared transitions, bounded buffering/recovery; avoid unnecessary audio reset; keep seek/animation state consistent | ACCEPTED at 47f8466 on 2026-12-01: 15/15 promotions, 18/18 interior cuts, zero fallback or boundary audio reset; five effective compensation pulses, user confirms smooth transitions. Outward detour verified, return timed out, fresh recovery succeeded. No independent-clock redesign. |
 | Follow-on | Automatic Proxy Preparation & Status: import/project lifecycle, bounded background preparation and visible readiness | ACCEPTED at 0dfcfb1 on 2026-12-02 (8/8); latest rollback; see OPT2_3_AUTOMATIC_PROXY_PREPARATION_ACCEPTANCE_2026-12-02.md |
-| OPT-2.3d | Cold/warm random Seek, rapid scrub, prepared and unprepared boundaries, A/V, RAM and rendering regressions; final OPT-2 exit criteria | Authorized/in progress; see OPT2_3D_FINAL_VALIDATION.md |
+| OPT-2.3d | Cold/warm random Seek, rapid scrub, prepared and unprepared boundaries, A/V, RAM and rendering regressions; final OPT-2 exit criteria | ACCEPTED at d1e8163; see OPT2_3D_FINAL_VALIDATION_ACCEPTANCE_2026-12-02.md |
 
 2.3a is deliberately passive caching of already committed Preview frames,
 not an independent FFmpeg decoder or active neighborhood prefetch. The
@@ -561,3 +561,7 @@ gap closed and overlap, verify previous direct-cut behavior. Preserve
 all five reported PASS items; target affected regressions only.
 Latest accepted rollback remains 0dfcfb1; candidate not accepted.
 Final OPT-2.3d and full OPT-2 remain open.
+
+## Final Validation acceptance / remaining Lines scope (2026-12-02)
+
+OPT-2.3d and integrated OPT-2.3 accepted at d1e8163577b8be8acd895c2cd413196ba757cfe3 by user confirmation, including five successful gap/direct retests (5/5 promotions, no fallback, audio epochs17..21 each continuous). See OPT2_3D_FINAL_VALIDATION_ACCEPTANCE_2026-12-02.md. P1-P6 Preview/Export Consistency user reports PASS but explicitly reserves Waveform Lines design and requests root Waveform Lines Doc.md bump algorithm. All other accepted results preserved; final OPT-2 closure and OPT-3 pending this scoped Lines change. Latest accepted rollback d1e8163. No new encoder metrics claimed. Root specification preserved unchanged (blob bdb0ca97fd6137918d55ec37f75ece69cbf10de0). See OPT2_WAVEFORM_LINES_BUMP.md.

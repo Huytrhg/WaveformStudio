@@ -6,7 +6,7 @@ Accepted rollback: 0dfcfb18f33de3f8c9486b19854c01c9a17a938f
 Base docs HEAD: 306e2c6e508d61678e17730b73790b9e24a072a5
 Candidate: d1e8163577b8be8acd895c2cd413196ba757cfe3
 Delivery: https://github.com/Huytrhg/WaveformStudio/archive/cd893b01c676e3ace166c6862d3a7000df23005a.zip
-Status: Windows targeted D3 retest pending.
+Status: ACCEPTED by user, all five targeted retests passed; see OPT2_3D_FINAL_VALIDATION_ACCEPTANCE_2026-12-02.md.
 
 ## Evidence and scope
 
@@ -137,3 +137,7 @@ Send WFS-PRELOAD, WFS-HANDOFF and WFS-AV around gap entry/exit
 and any post-edit issue. If fallback, include WFS-SEEK around it.
 D3 remains pending. Accepted rollback 0dfcfb1. Full OPT-2 remains
 open, OPT-3 not started.
+
+## Final Validation acceptance / remaining Lines scope (2026-12-02)
+
+OPT-2.3d and integrated OPT-2.3 accepted at d1e8163577b8be8acd895c2cd413196ba757cfe3 by user confirmation, including five successful gap/direct retests (5/5 promotions, no fallback, audio epochs17..21 each continuous). See OPT2_3D_FINAL_VALIDATION_ACCEPTANCE_2026-12-02.md. P1-P6 Preview/Export Consistency user reports PASS but explicitly reserves Waveform Lines design and requests root Waveform Lines Doc.md bump algorithm. All other accepted results preserved; final OPT-2 closure and OPT-3 pending this scoped Lines change. Latest accepted rollback d1e8163. No new encoder metrics claimed. Root specification preserved unchanged (blob bdb0ca97fd6137918d55ec37f75ece69cbf10de0). See OPT2_WAVEFORM_LINES_BUMP.md.
