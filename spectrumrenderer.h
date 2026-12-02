@@ -41,6 +41,7 @@ struct SpectrumRenderSettings {
     WfsLines::Parameters lines;
     double linesTime=0,linesLevel=WfsLines::noAudioLevel;
     QColor linesColorA=QColor(0xffffff),linesColorB=QColor(0xffe600);
+    bool linesGradient=false;
     QColor solidColor = QColor(0x35B8FF);
     QVector<QPair<qreal, QColor>> stops = {
         {0.0, QColor(0x00D5FF)},
@@ -140,7 +141,16 @@ public:
                 const double ref=WfsSpectrumShapes::TimelineReferenceWidth;
                 const auto g=WfsLines::geometry(stage.left(),stage.top(),stage.width(),stage.height(),
                     s.positionX,s.positionY,s.scale,s.linesTime,s.linesLevel,s.lines,ref);
-                WfsLines::paint(p,stage,g,s.linesColorA,s.linesColorB,ref);
+                // The opt-in Lines gradient reuses the exact existing
+                // Spectrum color interpolation/reflected phase, independently
+                // of the old common ColorMode saved for other shapes.
+                if(s.linesGradient && !s.stops.isEmpty()){
+                    SpectrumRenderSettings palette=s;palette.gradient=true;
+                    WfsLines::Gradient colors;
+                    for(std::size_t i=0;i<colors.size();++i)
+                        colors[i]=colorAt(reflected(double(i)/(colors.size()-1)+s.gradientPhase),palette);
+                    WfsLines::paint(p,stage,g,s.linesColorA,s.linesColorB,ref,&colors);
+                }else WfsLines::paint(p,stage,g,s.linesColorA,s.linesColorB,ref);
             }
             p.restore();return;
         }

@@ -230,11 +230,41 @@ private slots:
         s.opacity=0;QImage transparent(size,QImage::Format_ARGB32_Premultiplied);transparent.fill(Qt::transparent);
         QCOMPARE(SpectrumRenderer::renderOverlay(size,bands,s),transparent);
     }
+    void linesGradientAndScratchReuse(){
+        const QSize size(640,360);const QVector<float> bands(64,0.8f);
+        SpectrumRenderSettings s;s.mode=1;s.positionY=50;s.opacity=100;
+        s.linesTime=0.1;s.linesLevel=0.5;
+        const auto dual=SpectrumRenderer::renderOverlay(size,bands,s);
+        s.linesGradient=true;s.gradient=false; // independent of common ColorMode
+        s.stops={{0,Qt::red},{0.5,Qt::green},{1,Qt::blue}};
+        const auto gradient=SpectrumRenderer::renderOverlay(size,bands,s);
+        QVERIFY(!gradient.isNull());QVERIFY(gradient!=dual);
+        s.linesColorA=Qt::transparent;s.linesColorB=Qt::transparent;
+        QCOMPARE(SpectrumRenderer::renderOverlay(size,bands,s),gradient);
+        s.gradientPhase=0.5;QVERIFY(SpectrumRenderer::renderOverlay(size,bands,s)!=gradient);
+        s.gradientPhase=0;
+        // Vary size, phase, ROI and all-transparent gradient before replay.
+        s.lines.glow=10;s.linesTime=2.5;s.positionY=95;
+        QVERIFY(!SpectrumRenderer::renderOverlay(QSize(1920,1080),bands,s).isNull());
+        s.lines.glow=1;s.linesTime=0.1;s.positionY=50;
+        QCOMPARE(SpectrumRenderer::renderOverlay(size,bands,s),gradient);
+        s.stops={{0,Qt::transparent},{1,Qt::transparent}};
+        QImage clear(size,QImage::Format_ARGB32_Premultiplied);clear.fill(Qt::transparent);
+        QCOMPARE(SpectrumRenderer::renderOverlay(size,bands,s),clear);
+        s.linesGradient=false;s.linesColorA=QColor(0xffffff);s.linesColorB=QColor(0xffe600);
+        QCOMPARE(SpectrumRenderer::renderOverlay(size,bands,s),dual);
+    }
+    void linesTimelineTimeParity_data(){
+        QTest::addColumn<int>("colorMode");
+        QTest::newRow("Two colors")<<0;QTest::newRow("Gradient")<<1;
+    }
     void linesTimelineTimeParity(){
+        QFETCH(int,colorMode);
         auto doc=WfsProject::emptyDocument();const QSize size(160,90);
         auto clip=spectrum(1,17,3000,1);
         auto props=QJsonDocument::fromJson(QByteArray::fromStdString(clip.effectJson)).object();
         props["LinesPoints"]=64;props["LinesAmplitude"]=135;props["LinesColorB"]="#ff00ffaa";
+        props["LinesColorMode"]=colorMode;props["GradientSpeed"]=50;
         clip.effectJson=QJsonDocument(props).toJson(QJsonDocument::Compact).toStdString();
         doc.timeline.tracks[2].clips={clip};
         QImage source(size,QImage::Format_RGBA8888);source.fill(Qt::black);

@@ -102,7 +102,7 @@ public:
         // Phase is derived from output time, not the live preview timer.
         // The caller sets gradientPhase to its starting value.
         timed.gradientPhase = std::fmod(
-            m_settings.gradientPhase +
+            (timed.mode==1?0.0:m_settings.gradientPhase) +
                 (qreal(index) / m_fps) * m_gradientSpeed / 100.0 * 0.45, 2.0);
         timed.curvePhase = std::fmod(
             m_settings.curvePhase + (qreal(index) / m_fps) *

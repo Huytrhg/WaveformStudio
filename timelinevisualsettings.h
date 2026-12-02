@@ -33,6 +33,7 @@ inline SpectrumRenderSettings spectrumClipSettings(const QJsonObject &o,qint64 t
     s.lines.shapeSpeed=o.value("LinesShapeSpeed").toInt(10)/10.0;
     s.lines.lag=o.value("LinesLag").toInt(12)/100.0;
     s.lines.glow=o.value("LinesGlow").toInt(10)/10.0;
+    s.linesGradient=o.value("LinesColorMode").toInt(0)==1;
     s.linesColorA=QColor(o.value("LinesColorA").toString(QStringLiteral("#ffffffff")));
     s.linesColorB=QColor(o.value("LinesColorB").toString(QStringLiteral("#ffffe600")));
     s.linesTime=time/1000.0;

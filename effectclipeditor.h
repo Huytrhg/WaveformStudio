@@ -87,11 +87,12 @@ inline bool editClip(QWidget *parent,const QString &type,const QString &name,QJs
         if(groupForKey(key)!=type || key==enableKey(type))continue;
         QString label=key;
         label.replace(QRegularExpression("([a-z0-9])([A-Z])"),QStringLiteral("\\1 \\2"));
-        if(key=="VisualMode" || key=="ColorMode" || key=="Interpolation" ||
+        if(key=="VisualMode" || key=="ColorMode" || key=="LinesColorMode" || key=="Interpolation" ||
             key=="BokehShape" || key=="BokehDirection"){
             auto *combo=new QComboBox;
             if(key=="VisualMode")combo->addItems({"Vertical Bars","Waveform Lines","Circular","Filled Waveform","Dancing Particles"});
             else if(key=="ColorMode")combo->addItems({"Gradient","Single Color"});
+            else if(key=="LinesColorMode")combo->addItems({"Two Colors","Gradient"});
             else if(key=="Interpolation")combo->addItems({"Linear","Smooth","HSV"});
             else if(key=="BokehShape")combo->addItems({"Circle","Hexagon","Heart"});
             else combo->addItems({"0","1","2","3"});

@@ -780,8 +780,8 @@ public:
             if(layers.size()==1){
                 const auto &settings=layers.first().settings;
                 // Do not request extra paints for phases unused by this mode.
-                changed=changed || (settings.gradient && gradientPhase!=settings.gradientPhase) ||
-                    (settings.mode==1 && curvePhase!=settings.curvePhase);
+                changed=changed || ((settings.mode==1?settings.linesGradient:settings.gradient)
+                    && gradientPhase!=settings.gradientPhase);
                 gradientPhase=settings.gradientPhase;curvePhase=settings.curvePhase;
             }
         }
@@ -1229,7 +1229,8 @@ public:
     bool usesLines() const{return visualMode==1;}
     int linesPointCount() const{return linesParams.points;}
     void setLinesParameters(const SpectrumRenderSettings &settings){
-        linesParams=settings.lines;linesColorA=settings.linesColorA;linesColorB=settings.linesColorB;update();
+        linesParams=settings.lines;linesColorA=settings.linesColorA;linesColorB=settings.linesColorB;
+        linesGradient=settings.linesGradient;update();
     }
     void setSourceLinesSample(double time,double level){
         if(sourceLinesTime==time && sourceLinesLevel==level)return;
@@ -2078,7 +2079,7 @@ private:
            timelineSpectrumLayers.first().settings.mode==1)
             return timelineSpectrumLayers.first().settings;
         SpectrumRenderSettings s;
-        s.lines=linesParams;s.linesColorA=linesColorA;s.linesColorB=linesColorB;
+        s.lines=linesParams;s.linesColorA=linesColorA;s.linesColorB=linesColorB;s.linesGradient=linesGradient;
         s.linesTime=sourceLinesTime;s.linesLevel=sourceLinesLevel;
         s.mode = visualMode;
         s.shapeReferenceWidth=scheduledEffects?WfsSpectrumShapes::TimelineReferenceWidth:0.0;
@@ -2095,7 +2096,8 @@ private:
         s.peakHold = peakHoldEnabled;
         s.gradient = useGradient;
         s.interpolation = interpolation;
-        s.gradientPhase = gradientPhase;
+        s.gradientPhase = visualMode==1
+            ?std::fmod(sourceLinesTime*gradientSpeed/100.0*0.45,2.0):gradientPhase;
         s.curveTravelSpeed = curveTravelSpeed;
         s.curveReleaseSpeed = curveReleaseSpeed;
         s.curvePhase = curvePhase;
@@ -2416,6 +2418,7 @@ private:
     qreal curvePhase;
     WfsLines::Parameters linesParams;
     QColor linesColorA=QColor(0xffffff),linesColorB=QColor(0xffe600);
+    bool linesGradient=false;
     double sourceLinesTime=0,sourceLinesLevel=WfsLines::noAudioLevel;
     int spectrumParticleSize = 35;
     QVector<QPair<qreal, QColor>> gradientStops;
@@ -3120,6 +3123,10 @@ MainWindow::MainWindow(QWidget *parent)
     QComboBox *colorModeCombo = new QComboBox;
     colorModeCombo->addItems({"Gradient", "Single Color"});
     propertiesLayout->addWidget(colorModeCombo);
+    auto *linesColorModeCombo=new QComboBox;
+    linesColorModeCombo->addItems({"Two Colors","Gradient"});
+    linesColorModeCombo->setToolTip(tr("Lines only: keep independent A/B colors or reuse the Spectrum gradient below."));
+    propertiesLayout->addWidget(linesColorModeCombo);
 
     QPushButton *colorButton = new QPushButton("Choose Single Color…");
     propertiesLayout->addWidget(colorButton);
@@ -3259,7 +3266,7 @@ MainWindow::MainWindow(QWidget *parent)
     auto *linesTitle=new QLabel("Waveform Lines - Bump");
     linesTitle->setStyleSheet("font-weight:bold;");
     propertiesLayout->addWidget(linesTitle);
-    auto *linesHint=new QLabel("Lines uses the controls below plus Position, Scale and Opacity. Shared Bars, Gradient, Sensitivity and Glow controls are not used by the new curve.");
+    auto *linesHint=new QLabel("Lines uses these controls plus Position, Scale and Opacity. Select Gradient in Color Mode to use the shared gradient editor, interpolation and speed. Shared Bars, Sensitivity and Glow controls do not drive Lines.");
     linesHint->setWordWrap(true);propertiesLayout->addWidget(linesHint);
     addWaveSlider("LinesPoints","Sample points",16,160,64,"");
     addWaveSlider("LinesBumpCount","Bump count",1,2,2,"");
@@ -3281,9 +3288,10 @@ MainWindow::MainWindow(QWidget *parent)
                 tr("Select Lines color"),QColorDialog::ShowAlphaChannel);
             if(c.isValid()){set(c.name(QColor::HexArgb));emit effectPropertiesChanged();}
         });
+        return button;
     };
-    addLinesColor("LinesColorA","Color A","#ffffffff");
-    addLinesColor("LinesColorB","Color B","#ffffe600");
+    auto *linesColorAButton=addLinesColor("LinesColorA","Color A","#ffffffff");
+    auto *linesColorBButton=addLinesColor("LinesColorB","Color B","#ffffe600");
     propertiesLayout=sharedSpectrumLayout;
     linesPanel->setVisible(visualModeCombo->currentIndex()==1);
     connect(visualModeCombo,qOverload<int>(&QComboBox::currentIndexChanged),linesPanel,
@@ -3361,11 +3369,15 @@ MainWindow::MainWindow(QWidget *parent)
     };
     refreshGradientList();
 
-    auto updateColorControls = [colorModeCombo, colorButton, gradientTitle,
+    auto updateColorControls = [visualModeCombo,linesColorModeCombo,linesColorAButton,linesColorBButton,
+                                 colorModeCombo, colorButton, gradientTitle,
                                  gradientStopsList, gradientEditor, stopPosition, interpolationCombo, presetCombo, savePresetButton, addStopButton, removeStopButton,
                                  changeStopColorButton]() {
-        const bool gradient = (colorModeCombo->currentIndex() == 0);
-        colorButton->setVisible(!gradient);
+        const bool lines=visualModeCombo->currentIndex()==1;
+        const bool gradient=lines?linesColorModeCombo->currentIndex()==1:colorModeCombo->currentIndex()==0;
+        colorModeCombo->setVisible(!lines);linesColorModeCombo->setVisible(lines);
+        linesColorAButton->setVisible(lines&&!gradient);linesColorBButton->setVisible(lines&&!gradient);
+        colorButton->setVisible(!lines&&!gradient);
         gradientTitle->setVisible(gradient);
         gradientStopsList->setVisible(false);
         gradientEditor->setVisible(gradient);
@@ -3378,6 +3390,10 @@ MainWindow::MainWindow(QWidget *parent)
         changeStopColorButton->setVisible(gradient);
     };
     updateColorControls();
+    connect(visualModeCombo,qOverload<int>(&QComboBox::currentIndexChanged),this,
+        [updateColorControls](int){updateColorControls();});
+    connect(linesColorModeCombo,qOverload<int>(&QComboBox::currentIndexChanged),this,
+        [updateColorControls](int){updateColorControls();});
 
     // Live gradient editor: synchronize drag, selection and color edits.
     gradientEditor->changed = [this, overlay, gradientEditor, gradientStopsList, stopPosition]() {
@@ -3750,6 +3766,7 @@ MainWindow::MainWindow(QWidget *parent)
     bindSlider("OpacityPercent",opacitySlider);
     bindCombo("VisualMode",visualModeCombo);
     bindCombo("ColorMode",colorModeCombo);
+    bindCombo("LinesColorMode",linesColorModeCombo);
     bindCombo("Interpolation",interpolationCombo);
     bindCombo("BokehShape",bokehShapeBox);
     bindCombo("BokehDirection",bokehDirectionBox);
@@ -5405,7 +5422,7 @@ void applyEffectState(SpectrumDisplay *display,const QJsonObject &state,const QJ
         if(changed("CurveReleaseSpeed"))display->setCurveReleaseSpeed(state.value("CurveReleaseSpeed").toInt());
         if(changed("LinesPoints")||changed("LinesBumpCount")||changed("LinesAmplitude")||
            changed("LinesMoveSpeed")||changed("LinesShapeSpeed")||changed("LinesLag")||
-           changed("LinesGlow")||changed("LinesColorA")||changed("LinesColorB"))
+           changed("LinesGlow")||changed("LinesColorA")||changed("LinesColorB")||changed("LinesColorMode"))
             display->setLinesParameters(WfsTimelineVisual::spectrumClipSettings(state,0));
         if(changed("BokehCount"))display->setBokehCount(state.value("BokehCount").toInt());
         if(changed("BokehSize"))display->setBokehSize(state.value("BokehSize").toInt());

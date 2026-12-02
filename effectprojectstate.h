@@ -32,6 +32,7 @@ inline constexpr IntSpec integerSpecs[] = {
     {"LinesShapeSpeed", 1, 100, 10},
     {"LinesLag", 0, 100, 12},
     {"LinesGlow", 0, 100, 10},
+    {"LinesColorMode", 0, 1, 0}, // Two Colors / Gradient; optional for old projects.
     {"BokehCount", 4, 100, 28},
     {"BokehSize", 1, 100, 35},
     {"BokehSpeed", 0, 100, 35},
