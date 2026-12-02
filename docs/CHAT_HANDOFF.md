@@ -30,8 +30,8 @@ continuous audio epochs, five effective compensation pulses, user confirms
 smooth video/audio transitions. Direct detour return not independently
 successful; fresh recovery succeeded. Read OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md,
 OPT2_3_STANDBY_FRAME_BOUNDARY_RECOVERY.md and OPT2_3_STANDBY_DECODER_RECOVERY.md.
-Current Automatic Proxy Preparation & Status candidate: 78e79d385e373f0d84893e85b193c9da813189c0 (SAR compatibility follow-up to 95356a0).
-Read OPT2_3_PROXY_SAR_COMPATIBILITY.md and OPT2_3_AUTOMATIC_PROXY_PREPARATION_STATUS.md; targeted Windows retest pending. Latest rollback 47f8466.
+Current Automatic Proxy Preparation & Status candidate: 0dfcfb18f33de3f8c9486b19854c01c9a17a938f (budget diagnostics/adaptive quality follow-up to 78e79d3).
+Read OPT2_3_PROXY_BUDGET_ADAPTIVE_QUALITY.md, OPT2_3_PROXY_SAR_COMPATIBILITY.md and OPT2_3_AUTOMATIC_PROXY_PREPARATION_STATUS.md; targeted Windows retest pending. Latest rollback 47f8466.
 Running Handoff Clock Recovery ACCEPTED by user on 2026-11-30 for all six
 final checklist items, including always-on Snap. See OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY_ACCEPTANCE_2026-11-30.md
 and OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY.md. Earlier accepted runtime: 0ff628ea3a7c865ef4063f949b25094d57429615.
@@ -363,7 +363,7 @@ no assistant-run Windows/HLSL test. See OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-
    Read OPT2_DUAL_DECODER_PROMOTION_ACCEPTANCE_2026-12-01.md; preserve this rollback.
    Do not rerun old acceptance checklists merely to record prior results.
    Preserve root Waveform Lines Doc.md; review if relevant to future scope.
-2. Retest Proxy SAR Compatibility 78e79d3 on the user's three MP4s, then complete Automatic Proxy Preparation & Status validation.
+2. Retest Proxy Budget Diagnostics & Adaptive Quality 0dfcfb1 on the remaining failing source, then complete Automatic Proxy Preparation & Status validation.
    Read OPT2_3_AUTOMATIC_PROXY_PREPARATION_STATUS.md; preserve 47f8466 accepted rollback.
    Read OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md; OPT-2.3c is accepted. Do not repeat
    decoder tuning or old recovery tests merely to get frameDetour=true.
@@ -974,3 +974,30 @@ other existing eligibility checks. Delivery dd69feee331e7d4ebbef338821e38b60b079
 three-file tree/blobs, not binary ZIP. Retest actual three videos and
 remaining auto-preparation checklist before acceptance. Accepted
 rollback remains 47f8466bce01e963e3ed8b9729582a4067692ddb; final OPT-2.3d / OPT-2 still open.
+
+## Proxy Budget Diagnostics & Adaptive Quality candidate (2026-12-02)
+
+User confirmed two of three previously rejected missing-SAR MP4s now
+create proxies at 78e79d3. Remaining source 21400e0b reports
+sar-unspecified then encode-failed-or-unsupported-pts at age23766ms.
+Context suggests 2.mp4 (1920x1080,60fps,16038 frames,267.3s); actual
+cause not established by that generic message. User also confirms same
+message in UI and approved scoped diagnostics/adaptive-quality fix.
+See OPT2_3_PROXY_BUDGET_ADAPTIVE_QUALITY.md. Runtime 0dfcfb18f33de3f8c9486b19854c01c9a17a938f, overlay three files on 78e79d3,
+delivery 420bdb9b4db39e883f6b0836f2e4af6059f6b985. Existing valid proxies remain reusable.
+Measure pack bytes and distinguish process/timeout/parser/size failure.
+Only verified size stop or clean over-cap exit permits q5->q9->q15,
+one staged pack, same source identity, shared 600000ms encode budget.
+No retries on rejected PTS/SAR evidence, cancellation, timeout or
+unrelated process error. No FPS/geometry/index/cache format changes.
+Retain 512MiB published pack, 2GiB disk cap and existing foreground
+cancellation; staging may briefly overshoot before polling/FFmpeg stop.
+FFmpeg7.1.5 synthetic one-second 60fps fixture: artificial650000-byte
+cap produced q5 789644B/56 JPEG packets despite60 output stamps and
+exit0, q9 612996B/60 packets valid; artificial500000-byte cap q5
+524443B/37 packets, q9 533372B/52 packets, q15 470087B/60 valid.
+q9/q15 successful output stamps equal original q5 fixture; real JPEG
+markers/exact index verified. Pure C++17 helper PASS100152 optimized
+and ASan/UBSan; exact tested hashes verified. Not original long video,
+no Qt/Windows build. Candidate pending user retest; accepted rollback
+47f8466. Automatic preparation and final OPT-2.3d/OPT-2 remain open.

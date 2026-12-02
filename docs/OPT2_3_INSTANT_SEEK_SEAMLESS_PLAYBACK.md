@@ -36,7 +36,7 @@ validated. Do not conflate cache presentation with decoder readiness.
 | OPT-2.3a | Immediate click/release dispatch; bounded exact source image cache; newest drag request wins; measure latency | 2acfefe indexed Proxy Seek/scrub very smooth after ready, confirmed by user; prior c8c42dd and 032ada6 insufficient |
 | OPT-2.3b | Lookahead from visible VideoPlan; separate standby decoder/source and verified prepared frame(s); atomic promotion at adjoining/overlap boundaries | ACCEPTED at 9d7c586 on 2026-12-01; all three targeted retests passed, including large overlap |
 | OPT-2.3c | Continuous project/audio clock across prepared transitions, bounded buffering/recovery; avoid unnecessary audio reset; keep seek/animation state consistent | ACCEPTED at 47f8466 on 2026-12-01: 15/15 promotions, 18/18 interior cuts, zero fallback or boundary audio reset; five effective compensation pulses, user confirms smooth transitions. Outward detour verified, return timed out, fresh recovery succeeded. No independent-clock redesign. |
-| Follow-on | Automatic Proxy Preparation & Status: import/project lifecycle, bounded background preparation and visible readiness | 78e79d3 SAR compatibility candidate; Windows retest pending; preserve 47f8466 accepted runtime |
+| Follow-on | Automatic Proxy Preparation & Status: import/project lifecycle, bounded background preparation and visible readiness | 0dfcfb1 budget diagnostics/adaptive quality candidate; Windows retest pending; preserve 47f8466 accepted runtime |
 | OPT-2.3d | Cold/warm random Seek, rapid scrub, prepared and unprepared boundaries, A/V, RAM and rendering regressions; final OPT-2 exit criteria | Planned |
 
 2.3a is deliberately passive caching of already committed Preview frames,
@@ -469,3 +469,30 @@ other existing eligibility checks. Delivery dd69feee331e7d4ebbef338821e38b60b079
 three-file tree/blobs, not binary ZIP. Retest actual three videos and
 remaining auto-preparation checklist before acceptance. Accepted
 rollback remains 47f8466bce01e963e3ed8b9729582a4067692ddb; final OPT-2.3d / OPT-2 still open.
+
+## Proxy Budget Diagnostics & Adaptive Quality candidate (2026-12-02)
+
+User confirmed two of three previously rejected missing-SAR MP4s now
+create proxies at 78e79d3. Remaining source 21400e0b reports
+sar-unspecified then encode-failed-or-unsupported-pts at age23766ms.
+Context suggests 2.mp4 (1920x1080,60fps,16038 frames,267.3s); actual
+cause not established by that generic message. User also confirms same
+message in UI and approved scoped diagnostics/adaptive-quality fix.
+See OPT2_3_PROXY_BUDGET_ADAPTIVE_QUALITY.md. Runtime 0dfcfb18f33de3f8c9486b19854c01c9a17a938f, overlay three files on 78e79d3,
+delivery 420bdb9b4db39e883f6b0836f2e4af6059f6b985. Existing valid proxies remain reusable.
+Measure pack bytes and distinguish process/timeout/parser/size failure.
+Only verified size stop or clean over-cap exit permits q5->q9->q15,
+one staged pack, same source identity, shared 600000ms encode budget.
+No retries on rejected PTS/SAR evidence, cancellation, timeout or
+unrelated process error. No FPS/geometry/index/cache format changes.
+Retain 512MiB published pack, 2GiB disk cap and existing foreground
+cancellation; staging may briefly overshoot before polling/FFmpeg stop.
+FFmpeg7.1.5 synthetic one-second 60fps fixture: artificial650000-byte
+cap produced q5 789644B/56 JPEG packets despite60 output stamps and
+exit0, q9 612996B/60 packets valid; artificial500000-byte cap q5
+524443B/37 packets, q9 533372B/52 packets, q15 470087B/60 valid.
+q9/q15 successful output stamps equal original q5 fixture; real JPEG
+markers/exact index verified. Pure C++17 helper PASS100152 optimized
+and ASan/UBSan; exact tested hashes verified. Not original long video,
+no Qt/Windows build. Candidate pending user retest; accepted rollback
+47f8466. Automatic preparation and final OPT-2.3d/OPT-2 remain open.

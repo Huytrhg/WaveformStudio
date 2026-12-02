@@ -138,3 +138,30 @@ play correctly, valid cache reused on project reopen, no regression
 in already supported media, and remaining automatic-preparation
 checklist. Accept only after user validation; 47f8466 remains rollback.
 Final OPT-2.3d and OPT-2 remain open.
+
+## Proxy Budget Diagnostics & Adaptive Quality candidate (2026-12-02)
+
+User confirmed two of three previously rejected missing-SAR MP4s now
+create proxies at 78e79d3. Remaining source 21400e0b reports
+sar-unspecified then encode-failed-or-unsupported-pts at age23766ms.
+Context suggests 2.mp4 (1920x1080,60fps,16038 frames,267.3s); actual
+cause not established by that generic message. User also confirms same
+message in UI and approved scoped diagnostics/adaptive-quality fix.
+See OPT2_3_PROXY_BUDGET_ADAPTIVE_QUALITY.md. Runtime 0dfcfb18f33de3f8c9486b19854c01c9a17a938f, overlay three files on 78e79d3,
+delivery 420bdb9b4db39e883f6b0836f2e4af6059f6b985. Existing valid proxies remain reusable.
+Measure pack bytes and distinguish process/timeout/parser/size failure.
+Only verified size stop or clean over-cap exit permits q5->q9->q15,
+one staged pack, same source identity, shared 600000ms encode budget.
+No retries on rejected PTS/SAR evidence, cancellation, timeout or
+unrelated process error. No FPS/geometry/index/cache format changes.
+Retain 512MiB published pack, 2GiB disk cap and existing foreground
+cancellation; staging may briefly overshoot before polling/FFmpeg stop.
+FFmpeg7.1.5 synthetic one-second 60fps fixture: artificial650000-byte
+cap produced q5 789644B/56 JPEG packets despite60 output stamps and
+exit0, q9 612996B/60 packets valid; artificial500000-byte cap q5
+524443B/37 packets, q9 533372B/52 packets, q15 470087B/60 valid.
+q9/q15 successful output stamps equal original q5 fixture; real JPEG
+markers/exact index verified. Pure C++17 helper PASS100152 optimized
+and ASan/UBSan; exact tested hashes verified. Not original long video,
+no Qt/Windows build. Candidate pending user retest; accepted rollback
+47f8466. Automatic preparation and final OPT-2.3d/OPT-2 remain open.
