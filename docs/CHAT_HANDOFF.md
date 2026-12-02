@@ -6,7 +6,8 @@ Authoritative development branch: feature/b4.3.3-gaussian-glow-filled
 Read this document and docs/OPTIMIZATION_ROADMAP.md before continuing. Fetch
 the current branch HEAD and verify the source; this note is not a substitute
 for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37a3520f05f6dde4edbb.
-Latest accepted runtime: 47f8466bce01e963e3ed8b9729582a4067692ddb (OPT-2.3c, 2026-12-01).
+Latest accepted runtime: 0dfcfb18f33de3f8c9486b19854c01c9a17a938f (Automatic Proxy Preparation & Status, 2026-12-02).
+Earlier accepted OPT-2.3c: 47f8466bce01e963e3ed8b9729582a4067692ddb.
 Earlier accepted OPT-2.3b runtime: 9d7c58606682754b54093022f56306b9f300ee89.
 Acceptance: OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md.
 Earlier accepted transport checkpoint: fc7ebe863180fb0f2db87015a3598084a8870456.
@@ -30,8 +31,8 @@ continuous audio epochs, five effective compensation pulses, user confirms
 smooth video/audio transitions. Direct detour return not independently
 successful; fresh recovery succeeded. Read OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md,
 OPT2_3_STANDBY_FRAME_BOUNDARY_RECOVERY.md and OPT2_3_STANDBY_DECODER_RECOVERY.md.
-Current Automatic Proxy Preparation & Status candidate: 0dfcfb18f33de3f8c9486b19854c01c9a17a938f (budget diagnostics/adaptive quality follow-up to 78e79d3).
-Read OPT2_3_PROXY_BUDGET_ADAPTIVE_QUALITY.md, OPT2_3_PROXY_SAR_COMPATIBILITY.md and OPT2_3_AUTOMATIC_PROXY_PREPARATION_STATUS.md; user confirms 2.mp4 proxy creation at 0dfcfb1; remaining targeted validation pending. Latest rollback 47f8466.
+Automatic Proxy Preparation & Status ACCEPTED at 0dfcfb18f33de3f8c9486b19854c01c9a17a938f (8/8, 2026-12-02).
+Read OPT2_3_AUTOMATIC_PROXY_PREPARATION_ACCEPTANCE_2026-12-02.md and OPT2_3D_FINAL_VALIDATION.md. Next scoped item: OPT-2.3d Final Validation, authorized; latest accepted rollback 0dfcfb1. Prior project-switch symptom not reproduced on retest.
 Running Handoff Clock Recovery ACCEPTED by user on 2026-11-30 for all six
 final checklist items, including always-on Snap. See OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY_ACCEPTANCE_2026-11-30.md
 and OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY.md. Earlier accepted runtime: 0ff628ea3a7c865ef4063f949b25094d57429615.
@@ -353,8 +354,8 @@ no assistant-run Windows/HLSL test. See OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-
    borders and Running Handoff Clock Recovery (including Snap) accepted
    for reported scenarios. Earlier accepted runtime fc7ebe8; no persistent
    Loading in that checklist, not a gapless guarantee. Latest accepted
-   runtime 47f8466 includes accepted OPT-2.3b stabilization and OPT-2.3c
-   continuous playback/clock compensation/recovery.
+   runtime 0dfcfb1 includes Automatic Proxy Preparation & Status and prior
+   OPT-2.3b/2.3c stabilization, continuous playback/clock compensation/recovery.
    Keyframes/Animation/A/V also confirmed OK; read OPT2_KEYFRAMES_AV_ACCEPTANCE_2026-11-30.md.
    OPT-2.3 approved; read OPT2_3_INSTANT_SEEK_SEAMLESS_PLAYBACK.md and OPT2_3A_FRAME_CACHE.md.
    Read OPT2_3_ACTIVE_PRELOAD.md and OPT2_3_INDEXED_PREVIEW_PROXY.md.
@@ -363,28 +364,18 @@ no assistant-run Windows/HLSL test. See OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-
    Read OPT2_DUAL_DECODER_PROMOTION_ACCEPTANCE_2026-12-01.md; preserve this rollback.
    Do not rerun old acceptance checklists merely to record prior results.
    Preserve root Waveform Lines Doc.md; review if relevant to future scope.
-2. 2.mp4 proxy creation confirmed at 0dfcfb1. Review successful trace if retained, then complete Automatic Proxy Preparation & Status validation.
-   Read OPT2_3_AUTOMATIC_PROXY_PREPARATION_STATUS.md; preserve 47f8466 accepted rollback.
-   Read OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md; OPT-2.3c is accepted. Do not repeat
-   decoder tuning or old recovery tests merely to get frameDetour=true.
-   Audit current media import/project open lifecycle, Proxy store queue,
-   cancellation/resource bounds and visible status. Scope the next runtime
-   update to automatic preparation and status, not a new Proxy format or
-   independent clock. Preserve accepted 47f8466 rollback and strict gates.
-   Final OPT-2.3d and remaining OPT-2 exit checks stay open.
-   Review remaining OPT-2 exit criteria against accepted evidence and
-   exact current source. Audit Lines,
-   Circular and Filled Spectrum fixed-pixel details, normalized geometry
-   and other remaining visual differences as warranted. These modes
-   already share the Qt renderer; do not assume all need a rewrite.
-   Preserve user-confirmed keyframes/A/V and test affected regressions.
-   Confirm outstanding CPU H.264 medium/veryfast and QSV, bounded transport,
-   Cancel, output validation and safe saving criteria.
-   Reuse prior accepted evidence (including OPT-1 benchmarks and recent
-   QSV checks); target gaps only. Record residual raster/codec deviations
-   explicitly, do not claim bit-exact parity. Propose scoped changes only
-   for evidenced issues; otherwise prepare final OPT-2 acceptance matrix.
-   Full OPT-2 not yet accepted; OPT-3 GPU Export Acceleration remains later.
+2. Automatic Proxy Preparation & Status accepted 8/8 at 0dfcfb1.
+   Read OPT2_3_AUTOMATIC_PROXY_PREPARATION_ACCEPTANCE_2026-12-02.md and
+   OPT2_3D_FINAL_VALIDATION.md; proceed with targeted D1-D6 on accepted runtime.
+   Preserve 0dfcfb1 rollback and earlier 47f8466/9d7c586 checkpoints.
+   Do not rerun old checklists solely to record accepted results. No code
+   change unless new evidence identifies a regression. Retain exact gates,
+   original media, renderer/NV12 and cache format. First project-switch
+   symptom not reproduced; monitor only if it recurs.
+   Then review remaining OPT-2 exit criteria: visual details as warranted,
+   CPU medium/veryfast and QSV, bounded transport, Cancel, validation,
+   A/V and safe saving. Reuse prior evidence; document residual deviations.
+   Full OPT-2 not accepted yet; OPT-3 remains planned.
 3. Preserve accepted Edge Glow: shared EffectOverlayRenderer::prepareGlow,
    512x512 premultiplied Qt conical/radial-mask image, all stops, strength,
    wrapped rotation, fitted area and screen blend. Persistent BGRA shader
@@ -1021,3 +1012,34 @@ valid cache solely to obtain it. Complete targeted seek/scrub, cache reuse,
 foreground cancellation/requeue and project lifecycle checks before
 Automatic Proxy Preparation & Status acceptance. Keep accepted rollback
 47f8466 and final OPT-2.3d/OPT-2 open.
+
+## Automatic Proxy Preparation & Status ACCEPTANCE (2026-12-02)
+
+User explicitly confirms: "tôi đồng ý nghiệm thu và chuyển sang OPT-2.3d — Final Validation."
+Accept the eight-item Automatic Proxy Preparation & Status checklist at
+0dfcfb18f33de3f8c9486b19854c01c9a17a938f for the reported Windows cases.
+Latest accepted rollback is now 0dfcfb1; retain 47f8466bce01e963e3ed8b9729582a4067692ddb as
+the earlier accepted continuous playback/clock checkpoint. Read
+OPT2_3_AUTOMATIC_PROXY_PREPARATION_ACCEPTANCE_2026-12-02.md for detailed evidence and OPT2_3D_FINAL_VALIDATION.md for the next test scope.
+The supplied 2.mp4 creation trace confirms q5 and q9 both stopped for
+source-budget at 537133056 bytes vs 536870912 cap; q15 completed all
+16038 source/output frames, end and source duration both 267300000us,
+exitCode/status 0, validated 444307195-byte pack and ready reused=false,
+buildMs=96027. One proxy hit at target0/PTS0, readMs38, requestAgeMs41.
+This is measured size-triggered recovery, not proof of the precise
+unlogged termination cause in the older 78e79d3 attempt.
+First project-switch test appeared not to resume preparation after
+Save/Open/return. User retested, including closing/reopening the app,
+and reports preparation resumes. Latest trace: reused=true for 313
+frames/9537232B/16ms, 9873/303379018B/29ms, 8507/184127785B/26ms;
+new 8768-frame q5 pack 253026174B, exit0, lastEndUs292558934 vs
+duration292558933, ready reused=false buildMs28166. No direct switch
+or cancel chronology in that excerpt; lifecycle retest accepted by
+user report plus reuse/new-build evidence. First intermittent symptom
+not reproduced or root-caused; no code fix claimed. Rebuild from start,
+not resume partial encoding. Seek/scrub and foreground requeue passed
+by user report. Preserve prior evidence and scope; no universal media,
+gapless, resource or visual parity guarantee. No new assistant-run
+Qt/Windows test. Documentation only; no runtime/test code changes,
+new ZIP, rebuild or proxy deletion. OPT-2.3d Final Validation begins
+on accepted 0dfcfb1. Full OPT-2 exit criteria remain open; OPT-3 not started.

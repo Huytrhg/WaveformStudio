@@ -36,8 +36,8 @@ validated. Do not conflate cache presentation with decoder readiness.
 | OPT-2.3a | Immediate click/release dispatch; bounded exact source image cache; newest drag request wins; measure latency | 2acfefe indexed Proxy Seek/scrub very smooth after ready, confirmed by user; prior c8c42dd and 032ada6 insufficient |
 | OPT-2.3b | Lookahead from visible VideoPlan; separate standby decoder/source and verified prepared frame(s); atomic promotion at adjoining/overlap boundaries | ACCEPTED at 9d7c586 on 2026-12-01; all three targeted retests passed, including large overlap |
 | OPT-2.3c | Continuous project/audio clock across prepared transitions, bounded buffering/recovery; avoid unnecessary audio reset; keep seek/animation state consistent | ACCEPTED at 47f8466 on 2026-12-01: 15/15 promotions, 18/18 interior cuts, zero fallback or boundary audio reset; five effective compensation pulses, user confirms smooth transitions. Outward detour verified, return timed out, fresh recovery succeeded. No independent-clock redesign. |
-| Follow-on | Automatic Proxy Preparation & Status: import/project lifecycle, bounded background preparation and visible readiness | 0dfcfb1 budget diagnostics/adaptive quality candidate; Windows retest pending; preserve 47f8466 accepted runtime |
-| OPT-2.3d | Cold/warm random Seek, rapid scrub, prepared and unprepared boundaries, A/V, RAM and rendering regressions; final OPT-2 exit criteria | Planned |
+| Follow-on | Automatic Proxy Preparation & Status: import/project lifecycle, bounded background preparation and visible readiness | ACCEPTED at 0dfcfb1 on 2026-12-02 (8/8); latest rollback; see OPT2_3_AUTOMATIC_PROXY_PREPARATION_ACCEPTANCE_2026-12-02.md |
+| OPT-2.3d | Cold/warm random Seek, rapid scrub, prepared and unprepared boundaries, A/V, RAM and rendering regressions; final OPT-2 exit criteria | Authorized/in progress; see OPT2_3D_FINAL_VALIDATION.md |
 
 2.3a is deliberately passive caching of already committed Preview frames,
 not an independent FFmpeg decoder or active neighborhood prefetch. The
@@ -496,3 +496,34 @@ markers/exact index verified. Pure C++17 helper PASS100152 optimized
 and ASan/UBSan; exact tested hashes verified. Not original long video,
 no Qt/Windows build. Candidate pending user retest; accepted rollback
 47f8466. Automatic preparation and final OPT-2.3d/OPT-2 remain open.
+
+## Automatic Proxy Preparation & Status ACCEPTANCE (2026-12-02)
+
+User explicitly confirms: "tôi đồng ý nghiệm thu và chuyển sang OPT-2.3d — Final Validation."
+Accept the eight-item Automatic Proxy Preparation & Status checklist at
+0dfcfb18f33de3f8c9486b19854c01c9a17a938f for the reported Windows cases.
+Latest accepted rollback is now 0dfcfb1; retain 47f8466bce01e963e3ed8b9729582a4067692ddb as
+the earlier accepted continuous playback/clock checkpoint. Read
+OPT2_3_AUTOMATIC_PROXY_PREPARATION_ACCEPTANCE_2026-12-02.md for detailed evidence and OPT2_3D_FINAL_VALIDATION.md for the next test scope.
+The supplied 2.mp4 creation trace confirms q5 and q9 both stopped for
+source-budget at 537133056 bytes vs 536870912 cap; q15 completed all
+16038 source/output frames, end and source duration both 267300000us,
+exitCode/status 0, validated 444307195-byte pack and ready reused=false,
+buildMs=96027. One proxy hit at target0/PTS0, readMs38, requestAgeMs41.
+This is measured size-triggered recovery, not proof of the precise
+unlogged termination cause in the older 78e79d3 attempt.
+First project-switch test appeared not to resume preparation after
+Save/Open/return. User retested, including closing/reopening the app,
+and reports preparation resumes. Latest trace: reused=true for 313
+frames/9537232B/16ms, 9873/303379018B/29ms, 8507/184127785B/26ms;
+new 8768-frame q5 pack 253026174B, exit0, lastEndUs292558934 vs
+duration292558933, ready reused=false buildMs28166. No direct switch
+or cancel chronology in that excerpt; lifecycle retest accepted by
+user report plus reuse/new-build evidence. First intermittent symptom
+not reproduced or root-caused; no code fix claimed. Rebuild from start,
+not resume partial encoding. Seek/scrub and foreground requeue passed
+by user report. Preserve prior evidence and scope; no universal media,
+gapless, resource or visual parity guarantee. No new assistant-run
+Qt/Windows test. Documentation only; no runtime/test code changes,
+new ZIP, rebuild or proxy deletion. OPT-2.3d Final Validation begins
+on accepted 0dfcfb1. Full OPT-2 exit criteria remain open; OPT-3 not started.

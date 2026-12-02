@@ -1,0 +1,82 @@
+# OPT-2.3d — Final Validation
+
+Date: 2026-12-02 (Asia/Ho_Chi_Minh)
+Status: authorized and started; Windows integration retest pending.
+Baseline and latest accepted rollback: 0dfcfb18f33de3f8c9486b19854c01c9a17a938f
+Previous accepted continuous-clock checkpoint: 47f8466bce01e963e3ed8b9729582a4067692ddb
+Acceptance: OPT2_3_AUTOMATIC_PROXY_PREPARATION_ACCEPTANCE_2026-12-02.md
+
+## Purpose and constraints
+
+Close OPT-2.3 on the integrated accepted runtime, not by adding another
+optimization without evidence. Retain the prior accepted indexed Proxy,
+dual-decoder and continuous-clock results. Reuse all earlier user
+confirmations and detailed logs. See OPT2_3_INSTANT_SEEK_SEAMLESS_PLAYBACK.md
+for the staged goals and OPT2_PREVIEW_EXPORT_CONSISTENCY.md for the
+remaining full OPT-2 exit criteria. No cache clearing, code change or
+repeat build is required solely for this docs-only checkpoint.
+
+Targeted Windows Release integration test using one existing mixed
+project (prefer the previously tested ~88s project if available);
+include visible upper/lower overlap, adjoining different-source and
+trimmed contiguous same-source cuts, a gap/project end, and existing
+audio/effects/keyframes. If a scenario is absent, use a small copy of
+the project, not a destructive edit of original media/project. Existing
+valid proxies remain; cold decoder state is distinct from an absent
+disk proxy. Use an already unavailable or still-preparing source only
+if convenient for a real fallback case; do not deliberately corrupt
+or delete valid cache. One or two representative playback runs plus
+targeted interaction checks; no repeat of all historical tuning runs.
+
+## OPT-2.3d Windows integration checklist
+
+| ID | Exercise | Pass condition / report |
+|---|---|---|
+| D1 | Reopen project, random Seek at start/middle/end, before/at/after a cut, including a trimmed offset. Test first access and repeated access. | Correct visible clip/source time and final frame; no stale scene or persistent Loading; ready proxy used as applicable. |
+| D2 | Rapid forward/back scrub across multiple sources and overlap, release at a chosen point; Pause/Seek/Resume, then seek to zero. | Latest request wins, no stale frame or effect state, paused image stable; resume from requested timeline position. |
+| D3 | Play one complete mixed sequence with prepared cuts, same-source contiguous cuts, lower-track reveal, and gap/end if present. | Correct clip order and timing; smooth reported video/audio, no persistent Loading; verified promotion or truthful bounded fallback. Do not require every arbitrary unprepared cut to promote or a zero-latency guarantee. |
+| D4 | Observe A/V and animated/effect state across Play/Pause, cut, gap and replay; exercise CPU fallback and normal Hybrid/GPU mode where available on a representative clip. | No obvious accumulating A/V drift, audio reset at a successful promotion, unexpected stale overlay or visual regression. Intentional Pause/gap/end behavior is not a failure. Inspect clock traces if anomalous; software clock measurements are not acoustic/display latency. |
+| D5 | While a fresh proxy is preparing (if available), interact, Play/Pause, change project; reopen and recheck Ready. Observe Windows Task Manager on repeated Seek/Play and project switches. | Existing accepted foreground cancellation/requeue and reuse preserved; no stale old-job result, unbounded RAM growth, runaway worker or persistent UI freeze. Not full OPT-4 long-project stress qualification. Record approximate working set trend, not a hard process-memory cap. |
+| D6 | If a source is not Ready, try normal Seek/Play and then after it becomes ready if applicable. | Original-source fallback works; no incorrect cached frame or deadlock; meaningful error for genuinely unavailable original media. May reuse actual earlier evidence if no convenient source; record N/A or prior evidence explicitly, do not manufacture a failure. |
+
+For normal cached cases, aim for responsiveness near one preview/display
+cycle (16-33ms under suitable load) as originally proposed; measure
+WFS-PROXY hit readMs and requestAgeMs and WFS-SEEK/WFS-PREVIEW timings
+only where available. Do not treat one slow read or an exact fallback
+as automatic failure without UX/context; no fabricated numerical
+thresholds or actual display-latency claim. Earlier accepted 15/15
+noncontiguous promotions, 18/18 interior cuts, five compensation pulses
+at 47f8466 remain prior evidence, not rerun on 0dfcfb1.
+
+## Evidence to send
+
+Report D1-D6 as OK/problem/N/A with concise description and timestamp
+for anomalies. Send relevant WFS-PROXY, WFS-SEEK, WFS-PRELOAD,
+WFS-HANDOFF, WFS-AV lines for one representative full Play and any
+failed case; only the relevant lines are needed for other checks.
+No need for screen recording during playback. If RAM growth suspected,
+report Task Manager working set before/after repeated operations and
+whether it settles after closing/reopening project. Existing caps are
+for specific cache resources, not a process RSS bound. If first
+project-switch issue recurs, capture displayed state and logs around
+Save/Open/return. Record pass/fail with scope, do not tune an accepted
+subsystem without new evidence. No new Windows results claimed here.
+
+## Separate full OPT-2 exit criteria
+
+After D1-D6 and user acceptance, review open visual/temporal and
+end-to-end export criteria in OPT2_PREVIEW_EXPORT_CONSISTENCY.md.
+Earlier OPT-1 record confirms CPU libx264 medium/veryfast and QSV
+855-frame baseline after hotfix, and prior OPT-2 scoped QSV/visual and
+keyframe/A/V acceptance records remain valid. They are not a fresh
+0dfcfb1 export retest. Use one short representative existing project:
+verify CPU medium/veryfast and QSV outputs are playable, expected
+duration/frame counts/A/V, visual consistency at same timeline time,
+bounded transport, Cancel and safe saving (never risk original media;
+cancel a separate test output and ensure an existing destination is
+not damaged). Reuse prior evidence, target gaps rather than repeat
+all encoder benchmark matrices; compare Lines/Circular/Filled fixed
+pixel details only if material; document residual raster/codec
+differences, no bit-identical claim. Complete full OPT-2 only after
+remaining exit evidence and explicit user acceptance. OPT-3 remains
+planned; no performance-acceleration patch in this validation stage.

@@ -723,3 +723,34 @@ optimized and ASan/UBSan, exact blobs verified. No Qt/Windows build or
 runtime test here. Nine-file delivery-only ea066472a08e31510c000e295bd7e776464fe46f overlays 47f8466;
 never merge. Git tree verified, not binary ZIP inspected. Candidate pending
 Windows validation. Keep final OPT-2.3d/OPT-2 open.
+
+## Automatic Proxy Preparation & Status ACCEPTANCE (2026-12-02)
+
+User explicitly confirms: "tôi đồng ý nghiệm thu và chuyển sang OPT-2.3d — Final Validation."
+Accept the eight-item Automatic Proxy Preparation & Status checklist at
+0dfcfb18f33de3f8c9486b19854c01c9a17a938f for the reported Windows cases.
+Latest accepted rollback is now 0dfcfb1; retain 47f8466bce01e963e3ed8b9729582a4067692ddb as
+the earlier accepted continuous playback/clock checkpoint. Read
+OPT2_3_AUTOMATIC_PROXY_PREPARATION_ACCEPTANCE_2026-12-02.md for detailed evidence and OPT2_3D_FINAL_VALIDATION.md for the next test scope.
+The supplied 2.mp4 creation trace confirms q5 and q9 both stopped for
+source-budget at 537133056 bytes vs 536870912 cap; q15 completed all
+16038 source/output frames, end and source duration both 267300000us,
+exitCode/status 0, validated 444307195-byte pack and ready reused=false,
+buildMs=96027. One proxy hit at target0/PTS0, readMs38, requestAgeMs41.
+This is measured size-triggered recovery, not proof of the precise
+unlogged termination cause in the older 78e79d3 attempt.
+First project-switch test appeared not to resume preparation after
+Save/Open/return. User retested, including closing/reopening the app,
+and reports preparation resumes. Latest trace: reused=true for 313
+frames/9537232B/16ms, 9873/303379018B/29ms, 8507/184127785B/26ms;
+new 8768-frame q5 pack 253026174B, exit0, lastEndUs292558934 vs
+duration292558933, ready reused=false buildMs28166. No direct switch
+or cancel chronology in that excerpt; lifecycle retest accepted by
+user report plus reuse/new-build evidence. First intermittent symptom
+not reproduced or root-caused; no code fix claimed. Rebuild from start,
+not resume partial encoding. Seek/scrub and foreground requeue passed
+by user report. Preserve prior evidence and scope; no universal media,
+gapless, resource or visual parity guarantee. No new assistant-run
+Qt/Windows test. Documentation only; no runtime/test code changes,
+new ZIP, rebuild or proxy deletion. OPT-2.3d Final Validation begins
+on accepted 0dfcfb1. Full OPT-2 exit criteria remain open; OPT-3 not started.
