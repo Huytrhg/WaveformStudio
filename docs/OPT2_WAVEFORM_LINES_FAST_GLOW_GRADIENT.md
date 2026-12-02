@@ -5,7 +5,7 @@ Base Lines runtime: e674dbb1a02bb0bc74d24ddcab5af2ec17420b95
 Last fully accepted non-Lines rollback: d1e8163577b8be8acd895c2cd413196ba757cfe3
 Candidate runtime: d9a6b38c71df84d5622f7ecbdade83a992bc4e84
 Delivery commit: d2050ef62879d19642b6dd4f5c47f27edc1f6246
-Status: implemented, Windows Release retest pending. OPT-2.3 accepted; full OPT-2 and OPT-3 remain open/not started.
+Status: user L5c/d/e PASS; L5a/b remain stuttering. Superseded by d43190b8389e768dd99eed1d5662ede487f7cfb0; see OPT2_WAVEFORM_LINES_AUDIO_REACTIVE.md. OPT-2.3 accepted; full OPT-2 open, OPT-3 not started.
 
 ## User report and scope
 
@@ -56,3 +56,7 @@ Dev-only four files tests/project/CMakeLists.txt, test_lines_blur.cpp, tst_proje
 2. Select Lines > Color Mode > Gradient, choose Ocean Blue or Rainbow, edit stops, Linear/Smooth/HSV, Gradient Speed 0/positive. Confirm gradient follows strokes/halo, lag/motion unchanged; switch back and verify A/B. Save/reopen test copy.
 3. One short QSV export with Lines, compare same timestamps with Preview; capture screenshot or profile if different/slow. Smoke-test Filled with Glow and Bars, no full rerun of previously accepted checklist.
 User reports L5 and new Gradient/halo appearance before closing Lines. Preserve earlier five PASS items unless a regression is observed. No claim of cured stutter or full OPT-2 acceptance yet.
+
+## Lines audio-reactive and lightweight sampling candidate (2026-12-02)
+
+User reports d9a6b38 L5c/d/e PASS, L5a/b still stutter despite improvement, and bumps during near silence. Reference formula retains 0.35 floor at L=0. Candidate d43190b8389e768dd99eed1d5662ede487f7cfb0 deliberately replaces runtime Lines-only FFT level/history with 20ms stereo RMS activity, smooth -50..-12dBFS knee, finite interpolated release, zero-floor gain. Keep reference helpers and document unchanged, same bump shape/phase, Fast Glow/Gradient, transport and other modes. Skip unused legacy Lines envelope; keep shared raw bands. Lines Neon/speed displayed in x units and Preview-header Diagnostics adds audio/paint timings. 577843 pure C++ checks PASS each optimized and ASan/UBSan; Qt/Windows and real FPS pending. Overlay eleven-file delivery https://github.com/Huytrhg/WaveformStudio/archive/12ab967eb6258bb06a5f0a9274c1082c1206122b.zip on d9a6b38; never merge delivery-only tree. See OPT2_WAVEFORM_LINES_AUDIO_REACTIVE.md. Retest silence/music response, 1x/3x/5x neon, matching short export and diagnostics if stutter. OPT-2 remains open; accepted rollback d1e8163.
