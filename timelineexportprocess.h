@@ -1,6 +1,7 @@
 #ifndef WFS_TIMELINE_EXPORT_PROCESS_H
 #define WFS_TIMELINE_EXPORT_PROCESS_H
 
+#include "timelineexportprofile.h"
 #include <QByteArray>
 #include <QElapsedTimer>
 #include <QFileInfo>
@@ -31,8 +32,9 @@ public:
     static constexpr qint64 RawReadBufferBytes = 256 * 1024;
     static constexpr int PollMs = 100;
 
-    explicit Process(Control &control, int rawIdleTimeoutMs = 60000)
-        : control_(control), rawIdleTimeoutMs_(qMax(1, rawIdleTimeoutMs))
+    explicit Process(Control &control, int rawIdleTimeoutMs = 60000,
+                     WfsExportProfile::Recorder *profile=nullptr)
+        : control_(control), rawIdleTimeoutMs_(qMax(1, rawIdleTimeoutMs)),profile_(profile)
     {
         p_.setProcessChannelMode(QProcess::SeparateChannels);
         p_.setReadChannel(QProcess::StandardOutput);
@@ -110,8 +112,9 @@ public:
             drainError();
             const qint64 available = rawSocket_->bytesAvailable();
             if (available > 0) {
-                const qint64 n = rawSocket_->read(out.data() + received,
-                                                qMin(bytes - received, available));
+                const qint64 n = WfsExportProfile::timed(profile_,WfsExportProfile::Stage::DecoderCopy,[&]{
+                    return rawSocket_->read(out.data() + received,qMin(bytes - received, available));
+                });
                 if (n <= 0)
                     failFrame(QStringLiteral("Cannot read raw-video data."), received, bytes);
                 received += n;
@@ -139,7 +142,9 @@ public:
             if (idle.elapsed() >= rawIdleTimeoutMs_)
                 failFrame(QStringLiteral("Video decoder timed out (no raw-video progress)."),
                           received, bytes);
-            rawSocket_->waitForReadyRead(qMin(PollMs, rawIdleTimeoutMs_));
+            WfsExportProfile::timed(profile_,WfsExportProfile::Stage::DecoderWait,[&]{
+                rawSocket_->waitForReadyRead(qMin(PollMs, rawIdleTimeoutMs_));
+            });
             pollChild();
             if (p_.state() == QProcess::NotRunning
                 && (p_.exitStatus() != QProcess::NormalExit || p_.exitCode() != 0))
@@ -162,7 +167,9 @@ public:
             drainError();
             if (p_.state() != QProcess::Running)
                 fail(QStringLiteral("Video encoder stopped early."));
-            const auto n = p_.write(reinterpret_cast<const char *>(data) + offset, bytes - offset);
+            const auto n = WfsExportProfile::timed(profile_,WfsExportProfile::Stage::EncoderWrite,[&]{
+                return p_.write(reinterpret_cast<const char *>(data) + offset, bytes - offset);
+            });
             if (n <= 0) fail(QStringLiteral("Cannot send frame to encoder."));
             offset += n;
             while (p_.bytesToWrite() > 0) {
@@ -170,7 +177,9 @@ public:
                 drainError();
                 if (p_.state() != QProcess::Running)
                     fail(QStringLiteral("Video encoder stopped early."));
-                if (p_.waitForBytesWritten(PollMs)) idle.restart();
+                if (WfsExportProfile::timed(profile_,WfsExportProfile::Stage::EncoderWait,[&]{
+                    return p_.waitForBytesWritten(PollMs);
+                })) idle.restart();
                 else if (idle.elapsed() > 60000)
                     fail(QStringLiteral("Video encoder timed out."));
             }
@@ -240,7 +249,9 @@ private:
                 return true;
             }
             // No event loop is required in the QtConcurrent export worker.
-            rawServer_->waitForNewConnection(qMin(PollMs, rawIdleTimeoutMs_));
+            WfsExportProfile::timed(profile_,WfsExportProfile::Stage::DecoderConnect,[&]{
+                rawServer_->waitForNewConnection(qMin(PollMs, rawIdleTimeoutMs_));
+            });
             pollChild();
             if (rawServer_->hasPendingConnections()) continue;
             if (p_.state() == QProcess::NotRunning) {
@@ -280,6 +291,7 @@ private:
     std::unique_ptr<QTcpServer> rawServer_;
     std::unique_ptr<QTcpSocket> rawSocket_;
     const int rawIdleTimeoutMs_;
+    WfsExportProfile::Recorder *profile_=nullptr;
     qint64 rawBytes_ = 0;
     qint64 rawFrames_ = 0;
     bool rawEof_ = false;

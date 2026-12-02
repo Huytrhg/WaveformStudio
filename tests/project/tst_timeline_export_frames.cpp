@@ -17,6 +17,38 @@ private:
     }
     static bool differs(const QImage &a,const QImage &b){return a!=b;}
 private slots:
+    void profileDoesNotChangeFrames(){
+        using namespace WfsExportProfile;
+        const QSize size(320,180);
+        QImage source(size,QImage::Format_RGBA8888);source.fill(Qt::red);
+        const QVector<float> bands(64,0.65f);
+        for(int mode=0;mode<5;++mode){
+            auto doc=WfsProject::emptyDocument();
+            doc.timeline.tracks[2].clips={spectrum(1,17,3000,mode)};
+            Recorder recorder;
+            FrameComposer normal(size,30,doc.timeline),measured(size,30,doc.timeline,&recorder);
+            const FrameComposer::SampleAt sample=[&](qint64 at){
+                QVector<float> values(64);for(int i=0;i<64;++i)values[i]=float((at/37+i*13)%101)/100;
+                return values;
+            };
+            const WfsTimelineSpectrum::LinesLevelAt activity=[](qint64,qint64,int){return 0.5;};
+            for(qint64 at:{100,500,1200,2000}){
+                QCOMPARE(measured.compose(source,0,at,bands,true,sample,activity),
+                         normal.compose(source,0,at,bands,true,sample,activity));
+            }
+            QCOMPARE(recorder.at(Stage::Compose).calls,Ns(4));
+            QCOMPARE(recorder.at(spectrumStage(mode)).calls,Ns(4));
+            QCOMPARE(recorder.selfTotal(),recorder.at(Stage::Compose).total);
+        }
+        auto doc=WfsProject::emptyDocument();Recorder recorder;
+        FrameComposer measured(size,30,doc.timeline,&recorder);
+        const auto direct=measured.compose(source,0,0,{},true);
+        QVERIFY(direct.constBits()==source.constBits());
+        QCOMPARE(recorder.at(Stage::Canvas).calls,Ns(0));
+        const auto gap=measured.compose(QImage(),0,0,{});
+        QCOMPARE(gap.pixelColor(10,10),QColor(Qt::black));
+        QCOMPARE(recorder.at(Stage::Canvas).calls,Ns(1));
+    }
     void defaultNoSpectrum(){
         auto doc=WfsProject::emptyDocument();const QSize size(160,90);
         FrameComposer composer(size,30,doc.timeline);QImage source(size,QImage::Format_RGBA8888);source.fill(Qt::red);

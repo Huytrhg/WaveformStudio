@@ -2,8 +2,11 @@
 #include "timelineexportframes.h"
 #include "timelineexportrules.h"
 #include "timelineexportprocess.h"
+#include "timelineexportprofile.h"
 #include <QApplication>
 #include <QComboBox>
+#include <QClipboard>
+#include <QSysInfo>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -34,6 +37,9 @@
 namespace WfsTimelineExport {
 namespace {
 using namespace WfsAudioRules;
+using WfsExportProfile::Stage;
+using WfsExportProfile::Scope;
+using WfsExportProfile::timed;
 using WfsProject::Timeline;
 using WfsExportRules::frameCount;
 using WfsExportRules::frameTime;
@@ -71,7 +77,89 @@ void writeAll(QIODevice &device,const QByteArray &data){
 }
 using Process = WfsExportIo::Process<Control, Cancelled>;
 
-struct Source {int video=-1,audio=-1;QSize fit;QString pcmPath;std::unique_ptr<QFile> pcm;qint64 audioEnd=0,videoEnd=-1;bool explicitAudio=false,opaque=false;};
+struct Source {
+    int video=-1,audio=-1;QSize fit;QString pcmPath;std::unique_ptr<QFile> pcm;
+    qint64 audioEnd=0,videoEnd=-1;bool explicitAudio=false,opaque=false;
+    // Diagnostic metadata only; no source paths in the profile.
+    QString codec,pixelFormat,rate;QSize originalSize;int profileId=0;
+    quint64 outputFrames=0,rawFrames=0,rawBytes=0;
+    WfsExportProfile::Ns inputNs=0,composeNs=0,sendNs=0;
+};
+struct Payload {
+    quint64 videoFrames=0,decodedFrames=0,decoderBytes=0,encoderBytes=0,pcmBytes=0,pcmReads=0;
+    quint64 segments=0,gapSegments=0,decoderStarts=0,recoveryStarts=0;
+};
+QString detailedProfile(const WfsExportProfile::Recorder &profile,const Payload &bytes,
+                        const std::map<QString,Source> &sources,const Options &o,
+                        qint64 frames,qint64 outputBytes)
+{
+    const auto ms=[](WfsExportProfile::Ns ns){return QString::number(double(ns)/WfsExportProfile::NsPerMs,'f',3);};
+    const auto avg=[&](WfsExportProfile::Ns ns,quint64 n){return n?QString::number(double(ns)/n/WfsExportProfile::NsPerMs,'f',3):QStringLiteral("-");};
+    QString out=QStringLiteral(
+        "\n\nOPT-3.1 detailed profile v1 | baseline 21fdc73\n"
+        "Compositor: CPU QPainter | Decoder: FFmpeg software RGBA\n"
+        "Encoder input: RGBA | output pixel format requested: %1 | quality: %2\n"
+        "System: %3 | architecture: %4\n"
+        "Scheduled frames: %5 | video frames: %6 | gap frames: %7\n"
+        "Frame-bearing segments: %8 | gap segments: %9 | regular decoder starts: %10 | recovery starts: %11\n"
+        "Complete raw frames read (incl. recovery): %12 | decoder RGBA bytes: %13\n"
+        "Encoder RGBA bytes submitted: %14 | mixed PCM read calls: %15 | PCM file bytes read: %16\n"
+        "Output MP4 bytes: %17\n")
+        .arg(o.qsv?QStringLiteral("nv12"):QStringLiteral("yuv420p")).arg(o.crf)
+        .arg(QSysInfo::prettyProductName(),QSysInfo::currentCpuArchitecture())
+        .arg(frames).arg(bytes.videoFrames).arg(quint64(frames)-bytes.videoFrames)
+        .arg(bytes.segments).arg(bytes.gapSegments).arg(bytes.decoderStarts).arg(bytes.recoveryStarts)
+        .arg(bytes.decodedFrames).arg(bytes.decoderBytes).arg(bytes.encoderBytes)
+        .arg(bytes.pcmReads).arg(bytes.pcmBytes).arg(outputBytes);
+    out+=QStringLiteral(
+        "\nWall time on export worker, not subprocess CPU/GPU execution time.\n"
+        "Total includes nested calls; self excludes them. Do not sum Total rows.\n"
+        "Mean/P95/max are per invocation (frame row = per output frame).\n"
+        "P95 uses 1 ms buckets; >=128 ms is the overflow bucket.\n"
+        "Frame excludes regular decoder/encoder start and segment-end finish.\n"
+        "Wait rows include producer/consumer stalls, not pure codec time.\n"
+        "Byte counts are logical host/process payload, not GPU transfers or RAM.\n"
+        "Stage | calls | total ms | self ms | mean ms | P95 upper ms | max ms\n");
+    for(std::size_t i=0;i<WfsExportProfile::Names.size();++i){
+        const auto &s=profile.at(static_cast<Stage>(i));
+        if(!s.calls)continue;
+        const int p95=s.p95UpperMs();
+        out+=QStringLiteral("%1 | %2 | %3 | %4 | %5 | %6 | %7\n")
+            .arg(QString::fromLatin1(WfsExportProfile::Names[i])).arg(qulonglong(s.calls))
+            .arg(ms(s.total),ms(s.self),avg(s.total,s.calls),
+                 p95>int(WfsExportProfile::HistogramLimit)?QStringLiteral(">=128"):QString::number(p95),ms(s.max));
+    }
+    // Diagnostic accounting check, not a new output-validation rule.
+    quint64 sourceFrames=0,rawFrames=0,rawBytes=0;
+    for(const auto &entry:sources){
+        sourceFrames+=entry.second.outputFrames;
+        rawFrames+=entry.second.rawFrames;rawBytes+=entry.second.rawBytes;
+    }
+    const auto count=quint64(frames);
+    const bool consistent=profile.at(Stage::Frame).calls==count &&
+        profile.at(Stage::Compose).calls==count && profile.at(Stage::EncoderSend).calls==count &&
+        profile.at(Stage::PcmRead).calls==bytes.pcmReads &&
+        sourceFrames==bytes.videoFrames && rawFrames==bytes.decodedFrames && rawBytes==bytes.decoderBytes &&
+        bytes.encoderBytes==count*quint64(o.size.width())*quint64(o.size.height())*4 &&
+        profile.selfTotal()==profile.at(Stage::Render).total+profile.at(Stage::EncoderDrain).total+profile.at(Stage::Verify).total;
+    out+=QStringLiteral("\nProfile accounting: %1 (frame counts, logical bytes, nested wall-time conservation)\n")
+        .arg(consistent?QStringLiteral("PASS"):QStringLiteral("CHECK COUNTERS"));
+    // Largest contributors first, bounded display; IDs refer only to this run.
+    std::vector<const Source*> ranked;
+    for(const auto &entry:sources)if(entry.second.outputFrames)ranked.push_back(&entry.second);
+    std::sort(ranked.begin(),ranked.end(),[](const Source *a,const Source *b){
+        return a->inputNs!=b->inputNs?a->inputNs>b->inputNs:a->profileId<b->profileId;
+    });
+    out+=QStringLiteral("\nVideo sources (top 12 by accumulated frame-input time; %1 used):\n").arg(qulonglong(ranked.size()));
+    for(std::size_t i=0;i<std::min<std::size_t>(12,ranked.size());++i){
+        const auto &s=*ranked[i];
+        out+=QStringLiteral("source %1 | %2 %3x%4 %5 @ %6 | fit %7x%8 | frames %9 | raw frames %10 | raw bytes %11 | mean input/compose/send ms %12/%13/%14\n")
+            .arg(s.profileId).arg(s.codec).arg(s.originalSize.width()).arg(s.originalSize.height())
+            .arg(s.pixelFormat,s.rate).arg(s.fit.width()).arg(s.fit.height()).arg(s.outputFrames)
+            .arg(s.rawFrames).arg(s.rawBytes).arg(avg(s.inputNs,s.outputFrames),avg(s.composeNs,s.outputFrames),avg(s.sendNs,s.outputFrames));
+    }
+    return out;
+}
 Source probe(const Options &o,const QString &path,Control &c){
     if(!QFileInfo(path).isFile())throw QStringLiteral("Missing source: ")+path;
     Process process(c);process.start(o.ffprobe,{"-v","error","-show_streams","-show_format","-of","json",path});
@@ -96,6 +184,10 @@ Source probe(const Options &o,const QString &path,Control &c){
         const auto fit=WfsExportRules::fit(o.size.width(),o.size.height(),ratio);
         if(fit.w>0 && fit.h>0){
             source.video=index;source.fit=QSize(fit.w,fit.h);
+            source.originalSize=QSize(width,height);
+            source.codec=s.value("codec_name").toString().left(48);
+            source.pixelFormat=s.value("pix_fmt").toString().left(48);
+            source.rate=s.value("avg_frame_rate").toString().left(32);
             // Only known non-alpha formats may bypass compositing over black.
             const auto fmt=s.value("pix_fmt").toString();
             source.opaque=fmt.startsWith("yuv420p") || fmt.startsWith("yuv422p") || fmt.startsWith("yuv444p") ||
@@ -142,6 +234,8 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
     try{
         QElapsedTimer wall,step;wall.start();
         qint64 decodeNs=0,fftNs=0,composeNs=0,sendNs=0;
+        WfsExportProfile::Recorder detail;
+        Payload payload;
         check(control);guardDestination(o.output,protectedPaths,o.overwrite);
         const auto plan=WfsVideoPlan::build(timeline);
         const auto regions=WfsAudioRules::build(timeline,plan);
@@ -149,7 +243,7 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         const qint64 count=frameCount(plan.end,o.fps),samples=sampleCount(count,o.fps);
         if(count<=0)throw QStringLiteral("The Timeline is empty.");
         control.totalFrames.store(count);
-        FrameComposer composer(o.size,o.fps,timeline);
+        FrameComposer composer(o.size,o.fps,timeline,&detail);
         QTemporaryDir tmp(QDir(QFileInfo(o.output).absolutePath()).filePath(".wfs-export-XXXXXX"));
         if(!tmp.isValid())throw QStringLiteral("Cannot create an export workspace in the destination folder.");
         std::map<QString,Source> sources;
@@ -165,6 +259,7 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         int scanned=0;
         for(auto &entry:sources){
             check(control);entry.second=probe(o,entry.first,control);
+            entry.second.profileId=scanned+1;
             entry.second.explicitAudio=explicitAudio.count(entry.first)>0;
             progress(control,0,int(++scanned*40/std::max<std::size_t>(1,sources.size())));
         }
@@ -214,18 +309,24 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         for(auto &entry:sources){entry.second.pcm.reset();if(!entry.second.pcmPath.isEmpty())QFile::remove(entry.second.pcmPath);}
         if(!mixed.open(QIODevice::ReadOnly))throw QStringLiteral("Cannot reopen mixed audio cache.");
         const auto readMixedPcm=[&](qint64 position){
+            Scope timing(&detail,Stage::PcmRead);
             check(control);
             const qint64 offset=position*FramesPerMs*BytesPerFrame;
             if(!mixed.seek(offset))throw QStringLiteral("Cannot seek mixed audio cache.");
             QByteArray pcm=mixed.read(FftSize*BytesPerFrame);
             const qint64 expected=std::min<qint64>(FftSize*BytesPerFrame,mixed.size()-offset);
             if(pcm.size()!=expected || expected<0)throw QStringLiteral("Cannot read mixed audio cache.");
+            ++payload.pcmReads;payload.pcmBytes+=quint64(pcm.size());
             pcm.append(QByteArray(FftSize*BytesPerFrame-pcm.size(),'\0'));
             return pcm;
         };
-        const auto readMixedSpectrum=[&](qint64 position){return spectrumFromPcm(readMixedPcm(position));};
+        const auto readMixedSpectrum=[&](qint64 position){
+            const auto pcm=readMixedPcm(position);
+            return timed(&detail,Stage::Fft,[&]{return spectrumFromPcm(pcm);});
+        };
         WfsLines::ActivityBank linesLevels;
         const WfsTimelineSpectrum::LinesLevelAt readLinesLevel=[&](qint64 start,qint64 position,int){
+            Scope timing(&detail,Stage::LinesActivity);
             if(regions.empty())return 0.0;
             constexpr int frames=WfsLines::activityFrames(SampleRate);
             static_assert(FftSize>=frames,"PCM read must cover the Lines activity window");
@@ -236,15 +337,16 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         };
         const qint64 mixMs=wall.elapsed()-probeMs-audioDecodeMs;
         const qint64 renderStartMs=wall.elapsed();
+        Scope renderTiming(&detail,Stage::Render);
         const QString staged=tmp.filePath("result.mp4");
-        Process encoder(control);
+        Process encoder(control,60000,&detail);
         QStringList args={"-hide_banner","-loglevel","error","-nostdin","-y","-f","rawvideo","-pixel_format","rgba",
             "-video_size",QString("%1x%2").arg(o.size.width()).arg(o.size.height()),"-framerate",QString::number(o.fps),"-i","pipe:0",
             "-f","s16le","-ar","48000","-ac","2","-i",mixedPath,"-map","0:v:0","-map","1:a:0"};
         if(o.qsv)args<< "-c:v" << "h264_qsv" << "-global_quality" << QString::number(o.crf) << "-pix_fmt" << "nv12";
         else args<< "-c:v" << "libx264" << "-preset" << o.preset << "-crf" << QString::number(o.crf) << "-pix_fmt" << "yuv420p";
         args<< "-c:a" << "aac" << "-b:a" << "192k" << "-movflags" << "+faststart" << "-f" << "mp4" << staged;
-        encoder.start(o.ffmpeg,args,true);
+        timed(&detail,Stage::EncoderStart,[&]{encoder.start(o.ffmpeg,args,true);});
         qint64 index=0,heldFrames=0;
         for(const auto &segment:plan.segments){
             check(control);
@@ -255,12 +357,27 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
             QSize fitted;
             QByteArray lastGoodFrame;
             const QString sourcePath=pathText(segment.path);
-            const Source *source=sourcePath.isEmpty()?nullptr:&sources.at(sourcePath);
+            Source *source=sourcePath.isEmpty()?nullptr:&sources.at(sourcePath);
+            ++payload.segments;if(!source)++payload.gapSegments;
+            const auto inputBefore=detail.at(Stage::Input).total,composeBefore=detail.at(Stage::Compose).total,
+                sendBefore=detail.at(Stage::EncoderSend).total;
+            const auto read=[&](Process &p,qint64 bytes){
+                auto raw=timed(&detail,Stage::DecoderRead,[&]{return p.readFrame(bytes);});
+                if(!raw.isEmpty()){
+                    ++payload.decodedFrames;payload.decoderBytes+=quint64(raw.size());
+                    ++source->rawFrames;source->rawBytes+=quint64(raw.size());
+                }
+                return raw;
+            };
+            const auto finishDecoder=[&](Process &p){
+                timed(&detail,Stage::DecoderFinish,[&]{p.finish(60000);});
+            };
             const qint64 sourceStart=segment.sourceAt(frameTime(first,o.fps));
             const qint64 sourceEnd=segment.sourceAt(segment.end);
             bool hold=false;
             const auto launch=[&](qint64 seek,qint64 frames,bool resample){
-                auto process=std::make_unique<Process>(control);
+                Scope timing(&detail,Stage::DecoderStart);
+                auto process=std::make_unique<Process>(control,60000,&detail);
                 QString filter=QString("scale=%1:%2:flags=bicubic,setsar=1").arg(fitted.width()).arg(fitted.height());
                 if(resample)filter=QString("fps=%1:start_time=0:round=near:eof_action=pass,").arg(o.fps)+filter;
                 QStringList args={"-hide_banner","-loglevel","error","-nostdin","-xerror","-threads","1",
@@ -273,37 +390,39 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
             };
             try{
             if(source){
-                fitted=source->fit;decoder=launch(sourceStart,last-first,true);
+                ++payload.decoderStarts;fitted=source->fit;decoder=launch(sourceStart,last-first,true);
             }
             while(index<last){
+                Scope frameTiming(&detail,Stage::Frame);
                 check(control);const qint64 position=frameTime(index,o.fps);
                 step.start();
+                Scope inputTiming(&detail,Stage::Input);
                 QByteArray raw;QImage input;
                 if(source){
                     const qint64 bytes=qint64(fitted.width())*fitted.height()*4;
                     if(!hold){
-                        raw=decoder->readFrame(bytes);
+                        raw=read(*decoder,bytes);
                         if(!raw.isEmpty())lastGoodFrame=raw;
                         else{
-                            decoder->finish(60000);decoder.reset();
+                            finishDecoder(*decoder);decoder.reset();
                             if(!WfsExportRules::canHoldTail(last-index,o.fps,sourceEnd,source->videoEnd))
                                 throw QStringLiteral("Video ended substantially before the scheduled clip end.");
                             if(lastGoodFrame.isEmpty()){
                                 // A trim may begin in the final partial frame or audio-only tail.
                                 // First try the native frame at the exact seek, without FPS rounding.
-                                auto native=launch(sourceStart,1,false);
-                                lastGoodFrame=native->readFrame(bytes);native->finish(60000);
+                                ++payload.recoveryStarts;auto native=launch(sourceStart,1,false);
+                                lastGoodFrame=read(*native,bytes);finishDecoder(*native);
                                 if(lastGoodFrame.isEmpty()){
                                     // Recover the last available frame from a bounded preceding window.
                                     // Reuse CFR decoding to limit memory and decode work.
                                     const qint64 earlier=WfsExportRules::recoverySeek(sourceStart,source->videoEnd);
-                                    auto tail=launch(earlier,o.fps+2,true);
+                                    ++payload.recoveryStarts;auto tail=launch(earlier,o.fps+2,true);
                                     for(int i=0;i<o.fps+2;++i){
-                                        auto frame=tail->readFrame(bytes);
+                                        auto frame=read(*tail,bytes);
                                         if(frame.isEmpty())break;
                                         lastGoodFrame=std::move(frame);
                                     }
-                                    tail->finish(60000);
+                                    finishDecoder(*tail);
                                 }
                                 if(lastGoodFrame.isEmpty())throw QStringLiteral("No decodable video frame near the scheduled trim.");
                             }
@@ -313,19 +432,33 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
                     if(hold)++heldFrames;
                     input=QImage(reinterpret_cast<const uchar*>(raw.constData()),fitted.width(),fitted.height(),fitted.width()*4,QImage::Format_RGBA8888);
                 }
+                inputTiming.finish();
                 decodeNs+=step.nsecsElapsed();step.restart();
+                Scope bandsTiming(&detail,Stage::Bands);
                 QVector<float> bands;
                 if(composer.needsBands(position))bands=readMixedSpectrum(position);
+                bandsTiming.finish();
                 fftNs+=step.nsecsElapsed();step.restart();
                 const auto output=composer.compose(input,segment.clipId,position,bands,
                     source && source->opaque,readMixedSpectrum,readLinesLevel);
                 composeNs+=step.nsecsElapsed();step.restart();
-                if(output.bytesPerLine()!=o.size.width()*4)throw QStringLiteral("Invalid output frame stride.");
-                encoder.send(output.constBits(),output.sizeInBytes());
+                {
+                    Scope timing(&detail,Stage::EncoderSend);
+                    if(output.bytesPerLine()!=o.size.width()*4)throw QStringLiteral("Invalid output frame stride.");
+                    encoder.send(output.constBits(),output.sizeInBytes());
+                    payload.encoderBytes+=quint64(output.sizeInBytes());
+                    if(source)++payload.videoFrames;
+                }
                 sendNs+=step.nsecsElapsed();
                 ++index;control.frames.store(index);progress(control,3,250+int(index*700/count));
             }
-            if(decoder)decoder->finish(60000);
+            if(decoder)finishDecoder(*decoder);
+            if(source){
+                source->outputFrames+=quint64(last-first);
+                source->inputNs+=detail.at(Stage::Input).total-inputBefore;
+                source->composeNs+=detail.at(Stage::Compose).total-composeBefore;
+                source->sendNs+=detail.at(Stage::EncoderSend).total-sendBefore;
+            }
             }catch(const QString &reason){
                 throw QStringLiteral("%1\nSource: %2\nTimeline: %3 ms | Source: %4 ms | Frame: %5/%6")
                     .arg(reason,sourcePath.isEmpty()?QStringLiteral("(black gap)"):sourcePath)
@@ -334,14 +467,19 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
             }
         }
         if(index!=count)throw QStringLiteral("Incorrect export frame count.");
+        renderTiming.finish();
         const qint64 renderMs=wall.elapsed()-renderStartMs;
         const qint64 finalizeStartMs=wall.elapsed();
-        encoder.closeInput();progress(control,4,950);encoder.finish(1200000);
+        {
+            Scope timing(&detail,Stage::EncoderDrain);
+            encoder.closeInput();progress(control,4,950);encoder.finish(1200000);
+        }
         mixed.close();
         check(control);
         QFile result(staged);
         if(!result.open(QIODevice::ReadOnly) || result.size()<=0)throw QStringLiteral("Encoder produced no output.");
         // Validate container and expected streams before exposing the final destination.
+        Scope verifyTiming(&detail,Stage::Verify);
         Process verifier(control);verifier.start(o.ffprobe,{"-v","error","-count_packets","-show_entries",
             "stream=codec_type,codec_name,width,height,nb_read_packets,duration,sample_rate,channels","-of","json",staged});
         const auto parsed=QJsonDocument::fromJson(verifier.finish(600000,true));
@@ -361,6 +499,7 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
                 durationOk && std::abs(duration-expectedDuration)<0.050)audioOk=true;
         }
         if(!videoOk || !audioOk)throw QStringLiteral("Output validation failed (codec, resolution, frame count or A/V duration).");
+        verifyTiming.finish();
         const qint64 finalizeMs=wall.elapsed()-finalizeStartMs;
         const qint64 saveStartMs=wall.elapsed();
         guardDestination(o.output,protectedPaths,o.overwrite);
@@ -377,7 +516,7 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         const qint64 totalMs=wall.elapsed(),saveMs=totalMs-saveStartMs;
         const auto secondsText=[](qint64 ms){return QString::number(ms/1000.0,'f',2);};
         const auto average=[count](qint64 ns){return QString::number(double(ns)/count/1000000.0,'f',3);};
-        const QString profile=QStringLiteral(
+        QString profile=QStringLiteral(
             "Encoder: %1 | %2x%3 @ %4 fps\n"
             "Total: %5 s | Overall: %6 fps | Real-time speed: %7x\n"
             "Probe: %8 s | Audio decode: %9 s | Mix: %10 s\n"
@@ -395,6 +534,7 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
             .arg(average(decodeNs)).arg(average(fftNs)).arg(average(composeNs)).arg(average(sendNs))
             .arg(composer.directFrames()).arg(count).arg(heldFrames)
             .arg(QString::fromLatin1(qVersion()));
+        profile+=detailedProfile(detail,payload,sources,o,count,result.size());
         progress(control,5,1000);return {true,false,{},heldFrames,profile};
     }catch(const Cancelled &){return {false,true,{}};}
     catch(const QString &error){return {false,false,error};}
@@ -497,7 +637,10 @@ void runDialog(QWidget *parent,const Timeline &timeline,const QStringList &prote
         QString message="Export complete:\n"+o.output;
         if(result.heldFrames>0)message+=QString("\n\nHeld the last valid video frame for %1 output frame(s) at source ends. Audio and effect timing were preserved.").arg(result.heldFrames);
         QMessageBox box(QMessageBox::Information,"Timeline Export",message,QMessageBox::Ok,parent);
-        box.setDetailedText(result.profile);box.exec();
+        box.setDetailedText(result.profile);
+        auto *copy=box.addButton("Copy profile",QMessageBox::ActionRole);
+        QObject::connect(copy,&QPushButton::clicked,&box,[&result]{QApplication::clipboard()->setText(result.profile);});
+        box.setDefaultButton(QMessageBox::Ok);box.exec();
     }
     else if(result.cancelled)QMessageBox::information(parent,"Timeline Export","Export cancelled. Destination was not replaced.");
     else QMessageBox::critical(parent,"Timeline Export failed",result.error);

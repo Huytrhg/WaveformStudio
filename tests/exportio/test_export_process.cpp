@@ -76,7 +76,8 @@ void basicTests()
     // Fragmented writes, exact frame assembly, retained data after child exit.
     {
         Control control;
-        Process process(control);
+        WfsExportProfile::Recorder profile;
+        Process process(control,60000,&profile);
         startWriter(process, "normal");
         QThread::msleep(200); // allow producer to finish before consuming
         for (int i = 0; i < 25; ++i)
@@ -84,6 +85,12 @@ void basicTests()
                     QStringLiteral("Fragmented frame mismatch"));
         require(process.readFrame(FrameBytes).isEmpty(), QStringLiteral("Missing clean EOF"));
         process.finish();
+        require(profile.at(WfsExportProfile::Stage::DecoderCopy).calls>=25,
+                QStringLiteral("Profile did not count complete frame reads"));
+        require(profile.selfTotal()==profile.at(WfsExportProfile::Stage::DecoderCopy).total+
+                    profile.at(WfsExportProfile::Stage::DecoderConnect).total+
+                    profile.at(WfsExportProfile::Stage::DecoderWait).total,
+                QStringLiteral("Unexpected transport profile accounting"));
     }
     {
         Control control;

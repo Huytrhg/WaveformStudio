@@ -58,6 +58,7 @@ qt_add_executable(WaveformStudio
     timelineexport.h
     timelineexport.cpp
     timelineexportprocess.h
+    timelineexportprofile.h
     timelineexportframes.h
     timelineexportrules.h
     timelineintervalindex.h

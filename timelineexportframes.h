@@ -1,6 +1,7 @@
 #ifndef WFS_TIMELINE_EXPORT_FRAMES_H
 #define WFS_TIMELINE_EXPORT_FRAMES_H
 #include "timelineeffectplan.h"
+#include "timelineexportprofile.h"
 #include "timelinevisualsettings.h"
 #include "timelinespectrumframes.h"
 #include "timelineoverlayframes.h"
@@ -56,8 +57,9 @@ inline EffectOverlaySettings overlaySettings(const QJsonObject &o,const std::str
 }
 class FrameComposer {
 public:
-    FrameComposer(const QSize &size,int fps,const WfsProject::Timeline &t)
-        :size_(size),effects_(WfsEffectPlan::build(t)),bokeh_(nullptr,{},size,fps)
+    FrameComposer(const QSize &size,int fps,const WfsProject::Timeline &t,
+                  WfsExportProfile::Recorder *profile=nullptr)
+        :size_(size),effects_(WfsEffectPlan::build(t)),bokeh_(nullptr,{},size,fps),profile_(profile)
     {
         for(const auto &item:effects_.items){
             const auto props=QJsonDocument::fromJson(QByteArray::fromStdString(item.properties)).object();
@@ -80,6 +82,10 @@ public:
     QImage compose(const QImage &source,std::uint64_t videoId,qint64 pos,const QVector<float> &bands,
                    bool knownOpaque=false,const SampleAt &sampleAt={},
                    const WfsTimelineSpectrum::LinesLevelAt &linesLevelAt={}){
+        using WfsExportProfile::Scope;
+        using WfsExportProfile::Stage;
+        Scope composeTiming(profile_,Stage::Compose);
+        Scope stateTiming(profile_,Stage::EffectState);
         struct Active{const WfsEffectPlan::Item *item;QJsonObject properties;};
         std::vector<Active> active;
         const auto activeItems=effects_.at(pos);
@@ -112,13 +118,17 @@ public:
                 ++directFrames_;return source; // Borrowed decoder bytes remain alive through encoder.send().
             }
         }
+        stateTiming.finish();
+        Scope canvasTiming(profile_,Stage::Canvas);
         QImage image(size_,QImage::Format_RGBA8888);
         if(image.isNull())throw QStringLiteral("Cannot allocate export frame.");
         image.fill(Qt::black);
         QPainter p(&image);p.setRenderHint(QPainter::Antialiasing);p.setRenderHint(QPainter::SmoothPixmapTransform);
         const QRectF canvas(QPointF(0,0),QSizeF(size_));
         QRectF target=canvas;
+        canvasTiming.finish();
         if(!source.isNull()){
+            Scope timing(profile_,Stage::Video);
             const qreal fit=qMin(qreal(size_.width())/source.width(),qreal(size_.height())/source.height());
             const QSizeF fitted(source.width()*fit,source.height()*fit);
             target=QRectF(canvas.center()-QPointF(fitted.width()/2,fitted.height()/2),fitted);
@@ -142,20 +152,31 @@ public:
             p.translate(-target.center());p.drawImage(target,source);p.restore();
         }
         if(const auto *a=find("Bokeh")){
+            Scope timing(profile_,Stage::Bokeh);
             if(bokehId_!=a->item->id){bokeh_.reset();bokehId_=a->item->id;}
             bokeh_.paintBokehLayer(p,target,bands,overlayFrame.at(Kind::Bokeh).seconds(),
                 bokehSettings(a->properties),overlayFrame.at(Kind::Bokeh).energy);
         }else bokehId_=0;
-        if(const auto *a=find("RainGlass"))ambient_.paintRainGlass(p,target,overlaySettings(a->properties,a->item->type),
-            overlayFrame.at(Kind::Rain).seconds(),overlayFrame.at(Kind::Rain).energy);
-        if(const auto *a=find("Particles"))ambient_.paintParticles(p,target,overlaySettings(a->properties,a->item->type),
-            overlayFrame.at(Kind::Particles).seconds(),overlayFrame.at(Kind::Particles).energy);
+        if(const auto *a=find("RainGlass")){
+            Scope timing(profile_,Stage::Rain);
+            ambient_.paintRainGlass(p,target,overlaySettings(a->properties,a->item->type),
+                overlayFrame.at(Kind::Rain).seconds(),overlayFrame.at(Kind::Rain).energy);
+        }
+        if(const auto *a=find("Particles")){
+            Scope timing(profile_,Stage::Particles);
+            ambient_.paintParticles(p,target,overlaySettings(a->properties,a->item->type),
+                overlayFrame.at(Kind::Particles).seconds(),overlayFrame.at(Kind::Particles).energy);
+        }
         if(pulse && !source.isNull()){
+            Scope timing(profile_,Stage::Exposure);
             const qreal alpha=0.28*n(pulse,"ExposureBrightnessAmount")/100.0*level(overlayFrame.at(Kind::Pulse).energy,n(pulse,"ExposureSensitivity"));
             p.fillRect(target,QColor(255,255,255,qBound(0,qRound(alpha*255),72)));
         }
-        if(glow)EffectOverlayRenderer::paintGlow(p,target,overlaySettings(glow->properties,glow->item->type),
-            overlayFrame.at(Kind::Glow).energy,overlayFrame.at(Kind::Glow).seconds());
+        if(glow){
+            Scope timing(profile_,Stage::Glow);
+            EffectOverlayRenderer::paintGlow(p,target,overlaySettings(glow->properties,glow->item->type),
+                overlayFrame.at(Kind::Glow).energy,overlayFrame.at(Kind::Glow).seconds());
+        }
         // Spectrum uses the same 30Hz project-time state as Timeline Preview,
         // independent of encoder FPS. Production supplies intermediate and
         // history FFT windows; synthetic callers without a sampler supply a
@@ -164,13 +185,16 @@ public:
         std::set<std::uint64_t> present;
         for(auto it=active.rbegin();it!=active.rend();++it)if(it->item->type=="Spectrum"){
             present.insert(it->item->id);
+            Scope state(profile_,Stage::SpectrumState);
             const auto layer=WfsTimelineSpectrum::layerAt(spectra_,*it->item,
                 snapshots_.at(it->item->id),pos,sample,true,linesLevelAt);
+            state.finish();
+            Scope paint(profile_,WfsExportProfile::spectrumStage(layer.settings.mode));
             SpectrumRenderer::paint(p,canvas,layer.bands,layer.settings,
                 layer.settings.peakHold?layer.peaks:QVector<float>{});
         }
         spectra_.retain(present);
-        p.end();return image;
+        WfsExportProfile::timed(profile_,Stage::PainterEnd,[&]{p.end();});return image;
     }
 private:
     QSize size_;
@@ -182,6 +206,7 @@ private:
     SpectrumExportFrames bokeh_;EffectOverlayRenderer ambient_;
     std::uint64_t bokehId_=0;
     qint64 directFrames_=0;
+    WfsExportProfile::Recorder *profile_=nullptr;
 
 };
 }
