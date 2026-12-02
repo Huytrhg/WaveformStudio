@@ -1,6 +1,7 @@
 #include "timelineproxystore.h"
 #include "timelineproxyjobpolicy.h"
 #include "timelineproxysarpolicy.h"
+#include "timelineproxybudgetpolicy.h"
 #include <QBuffer>
 #include <QCryptographicHash>
 #include <QDataStream>
@@ -63,31 +64,78 @@ QString executable(const QString &name) {
 }
 
 using Consume=std::function<bool(const QByteArray &,const QByteArray &)>;
+using WfsProxyBudget::Stop;
+struct RunReport {
+    Stop stop=Stop::StartFailed;
+    qint64 bytes=0,elapsedMs=0;
+    int exitCode=-1,exitStatus=-1;
+};
+
+QString stopReason(Stop stop)
+{
+    switch(stop){
+    case Stop::Complete:return QStringLiteral("complete");
+    case Stop::Cancelled:return QStringLiteral("cancelled");
+    case Stop::StartFailed:return QStringLiteral("ffmpeg-start-failed");
+    case Stop::Timeout:return QStringLiteral("encode-timeout");
+    case Stop::OutputRejected:return QStringLiteral("encode-log-invalid");
+    case Stop::ProcessFailed:return QStringLiteral("ffmpeg-exit-failed");
+    case Stop::SizeLimit:return QStringLiteral("source-budget");
+    }
+    return QStringLiteral("ffmpeg-exit-failed");
+}
+
 bool run(const QString &program,const QStringList &args,int timeoutMs,
          const std::shared_ptr<std::atomic_bool> &cancel,const Consume &consume,
-         const QString &boundedFile=QString())
+         const QString &boundedFile=QString(),RunReport *report=nullptr)
 {
-    if(program.isEmpty() || cancel->load())return false;
+    if(report)*report=RunReport{};
+    if(program.isEmpty() || cancel->load() || timeoutMs<=0){
+        if(report)report->stop=cancel->load()?Stop::Cancelled:
+            timeoutMs<=0?Stop::Timeout:Stop::StartFailed;
+        return false;
+    }
     QProcess p;
     p.setProcessChannelMode(QProcess::SeparateChannels);
-    p.start(program,args,QIODevice::ReadOnly);
     QElapsedTimer timer;timer.start();
+    p.start(program,args,QIODevice::ReadOnly);
+    bool rejected=false,timedOut=false,stoppedForSize=false;
     const auto drain=[&]{
         const auto out=p.readAllStandardOutput(),err=p.readAllStandardError();
-        return consume(out,err) &&
-            (boundedFile.isEmpty() || QFileInfo(boundedFile).size()<=WfsProxy::sourceBytes);
+        if(!consume(out,err)){rejected=true;return false;}
+        if(!boundedFile.isEmpty() && QFileInfo(boundedFile).size()>WfsProxy::sourceBytes){
+            // Record why we stopped, not just the eventual exit code.
+            // A natural nonzero exit is not proof of a budget-only failure.
+            if(p.state()!=QProcess::NotRunning)stoppedForSize=true;
+            return false;
+        }
+        return true;
     };
-    bool ok=p.waitForStarted(3000);
+    const bool started=p.waitForStarted(qMin(3000,timeoutMs));
+    bool ok=started;
     while(ok && p.state()!=QProcess::NotRunning){
-        if(cancel->load() || timer.elapsed()>timeoutMs){ok=false;break;}
+        if(cancel->load()){ok=false;break;}
+        if(timer.elapsed()>=timeoutMs){timedOut=true;ok=false;break;}
         p.waitForReadyRead(40);
         ok=drain();
     }
     if(!ok && p.state()!=QProcess::NotRunning){
         p.kill();p.waitForFinished(1000);
     }
-    return ok && !cancel->load() && drain() &&
-           p.exitStatus()==QProcess::NormalExit && p.exitCode()==0;
+    // Consume any complete frame lines already delivered, including after
+    // a size stop. Never retry after the parser has rejected evidence.
+    if(started && !rejected && !cancel->load())drain();
+    const auto bytes=boundedFile.isEmpty()?qint64(0):QFileInfo(boundedFile).size();
+    const bool processOk=started && p.state()==QProcess::NotRunning &&
+        p.exitStatus()==QProcess::NormalExit && p.exitCode()==0;
+    if(started && timer.elapsed()>=timeoutMs)timedOut=true;
+    const auto stop=WfsProxyBudget::classify(cancel->load(),started,rejected,timedOut,
+        stoppedForSize,processOk,!boundedFile.isEmpty() && bytes>WfsProxy::sourceBytes);
+    if(report){
+        report->stop=stop;report->bytes=bytes;report->elapsedMs=timer.elapsed();
+        if(started){report->exitCode=p.exitCode();report->exitStatus=int(p.exitStatus());}
+    }
+    return stop==Stop::Complete;
 }
 class Lines {
 public:
@@ -290,43 +338,107 @@ TimelineProxyStore::Result TimelineProxyStore::prepare(Source source,
     if(!staging.isValid())return fail("staging");
     const QString pack=QDir(staging.path()).filePath("frames.mjpg");
     std::vector<WfsProxy::Stamp> stamps;
-    std::size_t sourceFrames=0;
-    bool sourceSarRejected=false;
-    Lines showinfo([&](std::string_view line){
-        if(checkSourceSar && WfsProxySar::sourceLine(line)){
-            if(sourceFrames>=WfsProxy::maxFrames ||
-               !WfsProxySar::sourceFrame(line,sourceFrames)){
-                sourceSarRejected=true;return false;
-            }
-            ++sourceFrames;return true;
-        }
-        if(line.find("Parsed_showinfo_")==std::string_view::npos || line.find(" n:")==std::string_view::npos)return true;
-        WfsProxy::Stamp stamp;
-        if(stamps.size()>=WfsProxy::maxFrames || !WfsProxy::stamp(line,stamps.size(),stamp))return false;
-        stamps.push_back(stamp);return true;
-    });
-    // Observe decoded source SAR before scale/setsar can hide it.
-    // The named filter is non-transforming and needs no second decode.
-    // Keep the established explicit-square filter chain unchanged.
+    // Preserve the established filter and cache format. The only adaptive
+    // variable is MJPEG quantizer; every successful attempt must retain
+    // all the same exact timestamp/index checks as the original path.
     QString filter=QStringLiteral("scale=w='min(640,iw)':h='min(360,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2:out_color_matrix=bt601:out_range=full,setsar=1,settb=1/1000000,showinfo");
     if(checkSourceSar)filter.prepend(QStringLiteral("showinfo@wfs_source=checksum=0,"));
-    if(!run(ffmpeg,{"-hide_banner","-nostdin","-nostats","-y","-loglevel","info","-xerror",
-         "-threads","1","-filter_threads","1","-copyts","-noautorotate","-i",path,
-         "-map","0:v:0","-an","-sn","-dn","-vf",filter,"-fps_mode","passthrough",
-         "-c:v","mjpeg","-threads","1","-q:v","5","-pix_fmt","yuvj420p",
-         "-fs",QString::number(qint64(WfsProxy::sourceBytes+1)),"-f","mjpeg",pack},
-         600000,cancel,[&](const QByteArray &,const QByteArray &err){return showinfo.feed(err);},pack) ||
-       !showinfo.finish())return fail(sourceSarRejected?
-           QStringLiteral("unsupported-source-frame-sar-or-layout"):
-           QStringLiteral("encode-failed-or-unsupported-pts"));
-    if(!WfsProxySar::complete(checkSourceSar,sourceFrames,stamps.size()))
-        return fail(checkSourceSar?QStringLiteral("source-frame-sar-evidence-incomplete"):
-                                  QStringLiteral("encode-failed-or-unsupported-pts"));
-    if(checkSourceSar)qInfo().noquote()<<"WFS-PROXY sar-verified"
-        <<"sourceId="<<key(source).left(8)<<"frames="<<qulonglong(sourceFrames)
-        <<"policy=unspecified-or-square-progressive";
+    const auto sourceId=key(source).left(8);
+    QElapsedTimer encodeClock;encodeClock.start();
+    int quality=WfsProxyBudget::defaultQuality;
+    for(;;){
+        if(cancel->load())return fail("cancelled");
+        if(!sameFile(source))return fail("source-changed");
+        const auto remaining=WfsProxyBudget::remaining(encodeClock.elapsed());
+        if(!remaining)return fail("encode-timeout");
+        stamps.clear();
+        std::size_t sourceFrames=0;
+        QString rejectedReason;
+        const auto rejectFrame=[&](const char *stage,const QString &reason,
+                                    std::string_view line,std::size_t expected){
+            rejectedReason=reason;
+            std::int64_t n=-1,pts=-1,frameDuration=-1;
+            const bool nKnown=WfsProxy::field(line," n:",n);
+            const bool ptsKnown=WfsProxy::field(line," pts:",pts);
+            const bool durationKnown=WfsProxy::field(line," duration:",frameDuration);
+            // Numeric evidence only; no raw FFmpeg paths or media metadata.
+            qInfo().noquote()<<"WFS-PROXY frame-rejected"<<"sourceId="<<sourceId
+                <<"stage="<<stage<<"reason="<<reason<<"q="<<quality
+                <<"expected="<<qulonglong(expected)<<"n="<<(nKnown?qint64(n):-1)
+                <<"pts="<<(ptsKnown?qint64(pts):-1)
+                <<"duration="<<(durationKnown?qint64(frameDuration):-1)
+                <<"progressive="<<(line.find(" i:P ")!=std::string_view::npos)
+                <<"square="<<(line.find(" sar:1/1 ")!=std::string_view::npos)
+                <<"sarUnspecified="<<(line.find(" sar:0/1 ")!=std::string_view::npos);
+            return false;
+        };
+        Lines showinfo([&](std::string_view line){
+            if(checkSourceSar && WfsProxySar::sourceLine(line)){
+                if(sourceFrames>=WfsProxy::maxFrames)
+                    return rejectFrame("source",QStringLiteral("frame-count-limit"),line,sourceFrames);
+                if(!WfsProxySar::sourceFrame(line,sourceFrames))
+                    return rejectFrame("source",QStringLiteral("unsupported-source-frame-sar-or-layout"),line,sourceFrames);
+                ++sourceFrames;return true;
+            }
+            if(line.find("Parsed_showinfo_")==std::string_view::npos || line.find(" n:")==std::string_view::npos)return true;
+            WfsProxy::Stamp stamp;
+            if(stamps.size()>=WfsProxy::maxFrames)
+                return rejectFrame("output-us",QStringLiteral("frame-count-limit"),line,stamps.size());
+            if(!WfsProxy::stamp(line,stamps.size(),stamp) ||
+               (stamps.empty()?stamp.start!=0:stamp.start<=stamps.back().start))
+                return rejectFrame("output-us",QStringLiteral("unsupported-output-frame-pts-or-layout"),line,stamps.size());
+            stamps.push_back(stamp);return true;
+        });
+        qInfo().noquote()<<"WFS-PROXY encode-start"<<"sourceId="<<sourceId
+            <<"q="<<quality<<"limitBytes="<<qint64(WfsProxy::sourceBytes)
+            <<"remainingMs="<<qint64(remaining);
+        RunReport report;
+        const bool encoded=run(ffmpeg,{"-hide_banner","-nostdin","-nostats","-y","-loglevel","info","-xerror",
+             "-threads","1","-filter_threads","1","-copyts","-noautorotate","-i",path,
+             "-map","0:v:0","-an","-sn","-dn","-vf",filter,"-fps_mode","passthrough",
+             "-c:v","mjpeg","-threads","1","-q:v",QString::number(quality),"-pix_fmt","yuvj420p",
+             "-fs",QString::number(qint64(WfsProxy::sourceBytes+1)),"-f","mjpeg",pack},
+             int(remaining),cancel,[&](const QByteArray &,const QByteArray &err){return showinfo.feed(err);},
+             pack,&report);
+        if(encoded && !showinfo.finish())report.stop=Stop::OutputRejected;
+        if(report.stop==Stop::Complete &&
+           !WfsProxySar::complete(checkSourceSar,sourceFrames,stamps.size())){
+            report.stop=Stop::OutputRejected;
+            rejectedReason=checkSourceSar?QStringLiteral("source-frame-sar-evidence-incomplete"):
+                                           QStringLiteral("empty-frame-output");
+        }
+        const auto reason=report.stop==Stop::OutputRejected && !rejectedReason.isEmpty()?
+            rejectedReason:stopReason(report.stop);
+        qInfo().noquote()<<"WFS-PROXY encode-result"<<"sourceId="<<sourceId
+            <<"q="<<quality<<"reason="<<reason<<"packBytes="<<report.bytes
+            <<"limitBytes="<<qint64(WfsProxy::sourceBytes)
+            <<"sourceFrames="<<qulonglong(sourceFrames)<<"outputFrames="<<qulonglong(stamps.size())
+            <<"lastEndUs="<<(stamps.empty()?qint64(-1):qint64(stamps.back().start+stamps.back().duration))
+            <<"sourceDurationUs="<<duration<<"exitCode="<<report.exitCode
+            <<"exitStatus="<<report.exitStatus<<"ageMs="<<report.elapsedMs;
+        if(report.stop==Stop::Complete){
+            if(checkSourceSar)qInfo().noquote()<<"WFS-PROXY sar-verified"
+                <<"sourceId="<<sourceId<<"frames="<<qulonglong(sourceFrames)
+                <<"policy=unspecified-or-square-progressive";
+            break;
+        }
+        if(report.stop!=Stop::SizeLimit)return fail(reason);
+        if(cancel->load())return fail("cancelled");
+        if(!sameFile(source))return fail("source-changed");
+        if(!WfsProxyBudget::remaining(encodeClock.elapsed()))return fail("encode-timeout");
+        const auto next=WfsProxyBudget::nextQuality(quality,report.stop,encodeClock.elapsed(),true,false);
+        if(!next)return fail("source-budget");
+        // One staged pack at a time. The failed partial pack is never
+        // indexed or published, even when FFmpeg returned exit code zero.
+        if(QFileInfo(pack).exists() && !QFile::remove(pack))return fail("staging-cleanup-failed");
+        qInfo().noquote()<<"WFS-PROXY quality-retry"<<"sourceId="<<sourceId
+            <<"fromQ="<<quality<<"toQ="<<next<<"reason=source-budget"
+            <<"packBytes="<<report.bytes<<"limitBytes="<<qint64(WfsProxy::sourceBytes);
+        quality=next;
+    }
     const qint64 bytes=QFileInfo(pack).size();
-    if(bytes<4 || bytes>WfsProxy::sourceBytes)return fail("source-budget");
+    if(bytes<4)return fail("empty-proxy-pack");
+    if(bytes>WfsProxy::sourceBytes)return fail("source-budget");
     std::vector<WfsProxy::Packet> packets;
     Lines packetLines([&](std::string_view line){
         if(line.empty())return true;
@@ -339,8 +451,16 @@ TimelineProxyStore::Result TimelineProxyStore::prepare(Source source,
         [&](const QByteArray &out,const QByteArray &){return packetLines.feed(out);}) || !packetLines.finish())
         return fail("packet-index-failed");
     std::vector<Entry> entries;
-    if(!WfsProxy::buildIndex(stamps,packets,bytes,duration,entries) ||
-       !validatePack(pack,entries,cancel))return fail("invalid-frame-index");
+    if(!WfsProxy::buildIndex(stamps,packets,bytes,duration,entries)){
+        qInfo().noquote()<<"WFS-PROXY index-rejected"<<"sourceId="<<sourceId
+            <<"q="<<quality<<"outputFrames="<<qulonglong(stamps.size())
+            <<"packets="<<qulonglong(packets.size())<<"packBytes="<<bytes
+            <<"lastEndUs="<<(stamps.empty()?qint64(-1):qint64(stamps.back().start+stamps.back().duration))
+            <<"sourceDurationUs="<<duration;
+        return fail("invalid-frame-index");
+    }
+    if(!validatePack(pack,entries,cancel))
+        return fail(cancel->load()?QStringLiteral("cancelled"):QStringLiteral("invalid-jpeg-pack"));
     if(!sameFile(source) || cancel->load())return fail("source-changed-or-cancelled");
     if(!saveIndex(QDir(staging.path()).filePath("index.bin"),entries,bytes) ||
        !QDir().rename(staging.path(),final))return fail("publish-failed");
@@ -350,6 +470,9 @@ TimelineProxyStore::Result TimelineProxyStore::prepare(Source source,
     result.index=loadIndex(final,result.bytes);
     if(!result.index)return fail("published-index-invalid");
     result.pack=QDir(final).filePath("frames.mjpg");
+    qInfo().noquote()<<"WFS-PROXY encode-verified"<<"sourceId="<<sourceId
+        <<"q="<<quality<<"frames="<<qulonglong(result.index->size())
+        <<"bytes="<<result.bytes<<"encodeAgeMs="<<encodeClock.elapsed();
     result.elapsedMs=timer.elapsed();return result;
 }
 
