@@ -1,5 +1,6 @@
 #include "timelineproxystore.h"
 #include "timelineproxyjobpolicy.h"
+#include "timelineproxysarpolicy.h"
 #include <QBuffer>
 #include <QCryptographicHash>
 #include <QDataStream>
@@ -117,9 +118,11 @@ private:
 // Initial proxy scope: one progressive square-pixel SDR video stream,
 // known zero-based format/stream start and known stream duration. Reject
 // layouts for which the original QMediaPlayer's timeline/orientation cannot
-// safely be inferred. Unknown metadata takes the original decoder path.
-qint64 inspect(const QByteArray &json)
+// safely be inferred. Only an unspecified SAR receives extra decoded
+// frame verification; all other existing eligibility gates remain strict.
+qint64 inspect(const QByteArray &json,bool &checkSourceSar)
 {
+    checkSourceSar=false;
     QJsonParseError err;
     const auto doc=QJsonDocument::fromJson(json,&err);
     if(err.error!=QJsonParseError::NoError || !doc.isObject())return -1;
@@ -133,8 +136,13 @@ qint64 inspect(const QByteArray &json)
         const auto stream=value.toObject();
         if(stream.value("codec_type").toString()=="video"){video=stream;++videos;}
     }
+    const auto sarValue=video.value("sample_aspect_ratio");
+    if(!sarValue.isUndefined() && !sarValue.isString())return -1;
+    const auto sarText=sarValue.toString().toUtf8();
+    const auto sar=WfsProxySar::metadata(
+        std::string_view(sarText.constData(),std::size_t(sarText.size())));
     if(videos!=1 || video.value("disposition").toObject().value("attached_pic").toInt()!=0 ||
-       video.value("sample_aspect_ratio").toString()!="1:1" ||
+       sar==WfsProxySar::Metadata::Unsupported ||
        video.value("width").toInt()<2 || video.value("height").toInt()<2)return -1;
     const auto pix=video.value("pix_fmt").toString();
     if(pix!="yuv420p" && pix!="yuvj420p" && pix!="nv12" &&
@@ -157,6 +165,7 @@ qint64 inspect(const QByteArray &json)
     const auto duration=video.value("duration").toString().toDouble(&durationOk);
     if(!startOk || start!=0.0 || !durationOk || !std::isfinite(duration) ||
        duration<=0.0 || duration>double(WfsProxy::maxDurationUs)/1000000.0)return -1;
+    checkSourceSar=sar==WfsProxySar::Metadata::Unspecified;
     return qint64(std::llround(duration*1000000.0));
 }
 std::shared_ptr<const std::vector<Entry>> loadIndex(const QString &dir,qint64 &bytes)
@@ -269,29 +278,53 @@ TimelineProxyStore::Result TimelineProxyStore::prepare(Source source,
     if(!run(ffprobe,{"-v","error","-show_streams","-show_format","-of","json",path},30000,cancel,
         [&](const QByteArray &out,const QByteArray &){if(out.size()>262144-metadata.size())return false;metadata+=out;return true;}))
         return fail("probe-failed");
-    const qint64 duration=inspect(metadata);
+    bool checkSourceSar=false;
+    const qint64 duration=inspect(metadata,checkSourceSar);
     if(duration<=0)return fail("unsupported-timing-or-format");
     if(cancel->load())return fail("cancelled");
+    if(checkSourceSar)qInfo().noquote()<<"WFS-PROXY sar-unspecified"
+        <<"sourceId="<<key(source).left(8)<<"policy=verify-source-frames-assume-square";
     if(QFileInfo(final).exists() && !QDir(final).removeRecursively())return fail("invalid-cache");
     if(!reserveDisk(root))return fail("disk-budget");
     QTemporaryDir staging(root.filePath("build-XXXXXX"));
     if(!staging.isValid())return fail("staging");
     const QString pack=QDir(staging.path()).filePath("frames.mjpg");
     std::vector<WfsProxy::Stamp> stamps;
+    std::size_t sourceFrames=0;
+    bool sourceSarRejected=false;
     Lines showinfo([&](std::string_view line){
+        if(checkSourceSar && WfsProxySar::sourceLine(line)){
+            if(sourceFrames>=WfsProxy::maxFrames ||
+               !WfsProxySar::sourceFrame(line,sourceFrames)){
+                sourceSarRejected=true;return false;
+            }
+            ++sourceFrames;return true;
+        }
         if(line.find("Parsed_showinfo_")==std::string_view::npos || line.find(" n:")==std::string_view::npos)return true;
         WfsProxy::Stamp stamp;
         if(stamps.size()>=WfsProxy::maxFrames || !WfsProxy::stamp(line,stamps.size(),stamp))return false;
         stamps.push_back(stamp);return true;
     });
-    const QString filter=QStringLiteral("scale=w='min(640,iw)':h='min(360,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2:out_color_matrix=bt601:out_range=full,setsar=1,settb=1/1000000,showinfo");
+    // Observe decoded source SAR before scale/setsar can hide it.
+    // The named filter is non-transforming and needs no second decode.
+    // Keep the established explicit-square filter chain unchanged.
+    QString filter=QStringLiteral("scale=w='min(640,iw)':h='min(360,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2:out_color_matrix=bt601:out_range=full,setsar=1,settb=1/1000000,showinfo");
+    if(checkSourceSar)filter.prepend(QStringLiteral("showinfo@wfs_source=checksum=0,"));
     if(!run(ffmpeg,{"-hide_banner","-nostdin","-nostats","-y","-loglevel","info","-xerror",
          "-threads","1","-filter_threads","1","-copyts","-noautorotate","-i",path,
          "-map","0:v:0","-an","-sn","-dn","-vf",filter,"-fps_mode","passthrough",
          "-c:v","mjpeg","-threads","1","-q:v","5","-pix_fmt","yuvj420p",
          "-fs",QString::number(qint64(WfsProxy::sourceBytes+1)),"-f","mjpeg",pack},
          600000,cancel,[&](const QByteArray &,const QByteArray &err){return showinfo.feed(err);},pack) ||
-       !showinfo.finish())return fail("encode-failed-or-unsupported-pts");
+       !showinfo.finish())return fail(sourceSarRejected?
+           QStringLiteral("unsupported-source-frame-sar-or-layout"):
+           QStringLiteral("encode-failed-or-unsupported-pts"));
+    if(!WfsProxySar::complete(checkSourceSar,sourceFrames,stamps.size()))
+        return fail(checkSourceSar?QStringLiteral("source-frame-sar-evidence-incomplete"):
+                                  QStringLiteral("encode-failed-or-unsupported-pts"));
+    if(checkSourceSar)qInfo().noquote()<<"WFS-PROXY sar-verified"
+        <<"sourceId="<<key(source).left(8)<<"frames="<<qulonglong(sourceFrames)
+        <<"policy=unspecified-or-square-progressive";
     const qint64 bytes=QFileInfo(pack).size();
     if(bytes<4 || bytes>WfsProxy::sourceBytes)return fail("source-budget");
     std::vector<WfsProxy::Packet> packets;

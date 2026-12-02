@@ -40,6 +40,7 @@ qt_add_executable(WaveformStudio
     timelinepreloader.cpp
     timelineproxypolicy.h
     timelineproxyjobpolicy.h
+    timelineproxysarpolicy.h
     timelineproxystore.h
     timelineproxystore.cpp
     timelinewidget.cpp
