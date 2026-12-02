@@ -49,6 +49,45 @@ private slots:
         QCOMPARE(gap.pixelColor(10,10),QColor(Qt::black));
         QCOMPARE(recorder.at(Stage::Canvas).calls,Ns(1));
     }
+    void fastBackgroundParityAndOwnership(){
+        using namespace WfsExportProfile;
+        const QSize size(160,90);
+        QImage original(size,QImage::Format_RGBA8888);
+        for(int y=0;y<size.height();++y)for(int x=0;x<size.width();++x)
+            original.setPixelColor(x,y,QColor(x%255,y%255,(x+y)%255));
+        const QImage snapshot=original.copy();
+        // Match the export worker's read-only view of borrowed decoder storage.
+        const QImage source(original.constBits(),size.width(),size.height(),
+                            original.bytesPerLine(),QImage::Format_RGBA8888);
+        for(int mode=0;mode<5;++mode){
+            auto doc=WfsProject::emptyDocument();
+            doc.timeline.tracks[2].clips={spectrum(1,0,3000,mode)};
+            Recorder recorder;
+            FrameComposer fast(size,30,doc.timeline,&recorder),reference(size,30,doc.timeline,nullptr,false);
+            const QVector<float> bands(64,0.65f);
+            const auto first=fast.compose(source,0,100,bands,true);
+            QCOMPARE(first,reference.compose(source,0,100,bands,true));
+            QVERIFY(first.constBits()!=source.constBits());
+            const auto retained=first.copy();
+            for(qint64 at:{200,300,400}){
+                QCOMPARE(fast.compose(source,0,at,bands,true),
+                         reference.compose(source,0,at,bands,true));
+                QCOMPARE(source,snapshot);
+                QCOMPARE(first,retained);
+            }
+            QCOMPARE(fast.fastBackgroundFrames(),qint64(4));
+            QCOMPARE(recorder.at(Stage::Video).calls,Ns(0));
+            QCOMPARE(recorder.selfTotal(),recorder.at(Stage::Compose).total);
+            const auto alpha=source.copy();
+            QCOMPARE(fast.compose(alpha,0,500,bands,false),
+                     reference.compose(alpha,0,500,bands,false));
+            QCOMPARE(fast.compose(source.scaled(80,45),0,600,bands,true),
+                     reference.compose(source.scaled(80,45),0,600,bands,true));
+            QCOMPARE(fast.compose(QImage(),0,700,bands,false),
+                     reference.compose(QImage(),0,700,bands,false));
+            QCOMPARE(fast.fastBackgroundFrames(),qint64(4));
+        }
+    }
     void defaultNoSpectrum(){
         auto doc=WfsProject::emptyDocument();const QSize size(160,90);
         FrameComposer composer(size,30,doc.timeline);QImage source(size,QImage::Format_RGBA8888);source.fill(Qt::red);
