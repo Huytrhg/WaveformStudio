@@ -1,4 +1,5 @@
 #include "timelineplayback.h"
+#include "timelinegappolicy.h"
 #include "timelineboundaryhold.h"
 #include "timelinehandoffpolicy.h"
 #include "timelineavclockdiagnostics.h"
@@ -487,41 +488,53 @@ void TimelinePlayback::servicePreload()
 {
     if(!active_)return;
     if(window_->timelineExportRunning){cancelPreload();return;}
-    // Only a live, matching upcoming boundary can spend time reopening
-    // standby. Read the outgoing player clock as tick() does; position_
-    // may still describe the preceding tick. No extra project clock.
+    // Look ahead to the next actual video, even across a genuine black
+    // interval. Keep the existing 3s horizon measured to the VIDEO cut.
+    const bool inGap=phase_==Phase::Gap && WfsGap::genuine(segment_);
+    const bool stablePlan=!refreshQueued_ && !window_->timelineWidget->hasActiveGesture();
+    const auto *next=running_ && !seekTimer_.isActive() && (phase_==Phase::Media || inGap)?
+        WfsGap::nextVideo(plan_,segment_,inGap):nullptr;
+    const bool gapTarget=next && (inGap || next->start!=segment_.end);
+    if(gapTarget && !stablePlan)next=nullptr;
+    // Only a live, matching boundary can spend time on standby recovery.
+    // Use the existing outgoing media clock or existing elapsed Gap clock.
     qint64 remaining=0;
     const auto *player=window_->player;
-    if(running_ && phase_==Phase::Media && !seekTimer_.isActive() &&
-       !refreshQueued_ && !window_->timelineWidget->hasActiveGesture() &&
+    if(next && stablePlan &&
        preloadWanted_.purpose==WfsPreload::Purpose::Boundary &&
        preloadWanted_==preloadAttempted_ &&
-       preloadWanted_.timelineMs==segment_.end &&
-       player->source()==cacheDecoderSource_ && cacheDecoderKey_.valid() &&
-       player->playbackState()==QMediaPlayer::PlayingState &&
-       player->mediaStatus()!=QMediaPlayer::StalledMedia &&
-       player->mediaStatus()!=QMediaPlayer::InvalidMedia &&
-       player->mediaStatus()!=QMediaPlayer::EndOfMedia &&
-       (rateMatches(player->playbackRate(),1.0) ||
-        rateMatches(player->playbackRate(),WfsClockCompensation::boostRate))){
-        const qint64 mapped=qint64(segment_.start)+player->position()-qint64(segment_.sourceIn);
-        const auto livePosition=qMax(position_,qBound<qint64>(
-            qint64(segment_.start),mapped,qint64(segment_.end)));
-        remaining=qMax<qint64>(0,qint64(segment_.end)-livePosition);
+       preloadWanted_.timelineMs==next->start &&
+       preloadWanted_.sourceMs==next->sourceIn &&
+       preloadWanted_.source.path==next->path){
+        if(inGap && gapClock_.isValid()){
+            const auto livePosition=qMax(position_,qMin(qint64(segment_.end),gapStart_+gapClock_.elapsed()));
+            remaining=qint64(WfsGap::remaining(livePosition,next->start));
+        }else if(phase_==Phase::Media &&
+           player->source()==cacheDecoderSource_ && cacheDecoderKey_.valid() &&
+           player->playbackState()==QMediaPlayer::PlayingState &&
+           player->mediaStatus()!=QMediaPlayer::StalledMedia &&
+           player->mediaStatus()!=QMediaPlayer::InvalidMedia &&
+           player->mediaStatus()!=QMediaPlayer::EndOfMedia &&
+           (rateMatches(player->playbackRate(),1.0) ||
+            rateMatches(player->playbackRate(),WfsClockCompensation::boostRate))){
+            const qint64 mapped=qint64(segment_.start)+player->position()-qint64(segment_.sourceIn);
+            const auto livePosition=qMax(position_,qBound<qint64>(
+                qint64(segment_.start),mapped,qint64(segment_.end)));
+            remaining=qint64(WfsGap::remaining(livePosition,next->start));
+        }
     }
     preloader_.poll(remaining);collectPreload(true);
     if(!seekTimer_.isActive()){
-        if(phase_!=Phase::Media || !running_ ||
-           !WfsPreload::inLookahead(position_,segment_.end))return;
-        const auto *next=plan_.at(segment_.end);
-        if(!next || next->path.empty() ||
-           (next->path==segment_.path && next->sourceIn==segment_.sourceAt(segment_.end)))return;
+        if(!next || !WfsPreload::inLookahead(position_,next->start))return;
         if(preloadWanted_.purpose!=WfsPreload::Purpose::Boundary ||
            preloadWanted_.timelineMs!=next->start || preloadWanted_.sourceMs!=next->sourceIn ||
            preloadWanted_.source.path!=next->path){
             cancelPreload(true);
             preloadWanted_={WfsPreload::Purpose::Boundary,cacheKey(next->path),
                            next->start,next->sourceIn};
+            if(gapTarget)qInfo().noquote()<<"WFS-PRELOAD gap-target"
+                <<"phase="<<(inGap?"gap":"media")<<"timelineMs="<<next->start
+                <<"targetMs="<<next->sourceIn<<"remainingMs="<<qint64(next->start)-position_;
             WfsFrameCache::Cache<QImage>::Hit hit;
             if(frameCache_.find(preloadWanted_.source,preloadWanted_.sourceMs,hit)){
                 preparedBoundary_=TimelinePreloader::Prepared{preloadWanted_,hit.image,hit.startUs,hit.endUs};
@@ -620,6 +633,22 @@ void TimelinePlayback::beginAt(qint64 position,bool naturalBoundary)
     window_->clearTimelineBoundaryHold();
     const auto *incoming=plan_.at(qBound<qint64>(qint64(0),position,qint64(plan_.end)));
     collectPreload(false);
+    // A scheduled, genuinely empty video interval is not a seek/error.
+    // Keep the existing Timeline mixer and any matching standby request.
+    // Never keep a standby for a changed plan or an unresolved clip.
+    if(WfsGap::enterContinuously(running_ && phase_==Phase::Media,naturalBoundary,
+            !refreshQueued_ && !seekTimer_.isActive() &&
+            !window_->timelineWidget->hasActiveGesture() && !window_->timelineExportRunning,
+            segment_.end,position,incoming)){
+        const auto *next=WfsGap::nextVideo(plan_,*incoming,true);
+        const bool retain=next && preloadWanted_.valid() &&
+            preloadWanted_==WfsPreload::Request{WfsPreload::Purpose::Boundary,
+                cacheKey(next->path),next->start,next->sourceIn};
+        position_=position;segment_=*incoming;spectrumClock_.invalidate();
+        qInfo().noquote()<<"WFS-HANDOFF gap-enter-continuous"
+            <<"timelineMs="<<position_<<"endMs="<<segment_.end<<"standbyRetained="<<retain;
+        beginGap(tr("Timeline gap"),retain);return;
+    }
     std::optional<TimelinePreloader::Prepared> prepared;
     if(naturalBoundary && running_ && incoming && !incoming->path.empty()){
         const auto source=cacheKey(incoming->path);
@@ -708,11 +737,11 @@ void TimelinePlayback::beginAt(qint64 position,bool naturalBoundary)
     updateUi();
 }
 
-void TimelinePlayback::beginGap(const QString &reason)
+void TimelinePlayback::beginGap(const QString &reason,bool retainStandby)
 {
     stopClockCompensation("gap");
     promotionClock_.invalidate();promotionFirstPts_=-1;
-    cancelPreload();
+    if(!retainStandby)cancelPreload();
     stopSeekFrameWatch();
     phase_=Phase::Gap;gapStart_=position_;gapClock_.restart();
     window_->player->stop();window_->player->setSource(QUrl());
@@ -760,17 +789,21 @@ void TimelinePlayback::advance()
     // A prepared source decoder, unlike an image cache hit, can become
     // active without reopening or seeking at the cut.
     if(next && promoteBoundary(*next))return;
-    if(next && !next->path.empty() && running_ && phase_==Phase::Media)
+    const bool fromGap=phase_==Phase::Gap && WfsGap::genuine(segment_);
+    if(next && !next->path.empty() && running_ && (phase_==Phase::Media || fromGap))
         qInfo().noquote()<<"WFS-HANDOFF fallback"<<"timelineMs="<<segment_.end
-            <<"targetMs="<<next->sourceIn;
+            <<"targetMs="<<next->sourceIn<<"fromGap="<<fromGap;
     // Otherwise advance by the scheduled boundary, never by time spent loading.
     beginAt(qint64(segment_.end),true);
 }
 
 bool TimelinePlayback::promoteBoundary(const WfsVideoPlan::Segment &next)
 {
-    if(!running_ || phase_!=Phase::Media || next.path.empty() ||
+    const bool fromGap=phase_==Phase::Gap && WfsGap::genuine(segment_);
+    if(!running_ || (phase_!=Phase::Media && !fromGap) || next.path.empty() ||
        next.start!=segment_.end || window_->timelineExportRunning)return false;
+    if(fromGap && (seekTimer_.isActive() || refreshQueued_ ||
+                   window_->timelineWidget->hasActiveGesture()))return false;
     const auto source=cacheKey(next.path);
     const WfsPreload::Request request{WfsPreload::Purpose::Boundary,source,next.start,next.sourceIn};
     if(!request.valid())return false;
@@ -790,9 +823,9 @@ bool TimelinePlayback::promoteBoundary(const WfsVideoPlan::Segment &next)
     seekRequestClock_.invalidate();seekRequestPosition_=-1;
     preloadWanted_={};preloadAttempted_={};preparedBoundary_.reset();
     spectrumClock_.invalidate();
-    // Stay in Media: the verified image belongs to the actual incoming
-    // decoder. Never call beginAt(), suspend audio, or assign a Proxy
-    // image to decoder metadata on this successful fast path.
+    // Enter/stay in Media with the actual verified incoming decoder.
+    // Never call beginAt(), suspend audio, or use a Proxy as decoder proof.
+    if(fromGap){phase_=Phase::Media;gapClock_.invalidate();}
     promotionClock_.restart();promotionFirstPts_=promotion->prepared.startUs;
     auto *outgoing=window_->promoteTimelineDecoder(promotion->player,promotion->prepared.image,
         promotion->prepared.startUs,promotion->prepared.endUs,promotion->rate);
@@ -802,7 +835,7 @@ bool TimelinePlayback::promoteBoundary(const WfsVideoPlan::Segment &next)
     window_->player->play();
     qInfo().noquote()<<"WFS-HANDOFF promoted"<<"timelineMs="<<position_
         <<"targetMs="<<targetSource_<<"ptsUs="<<promotion->prepared.startUs
-        <<"switchMs="<<switchClock.elapsed();
+        <<"switchMs="<<switchClock.elapsed()<<"fromGap="<<fromGap;
     updateUi();
     if(healthyCompensationAudio(audioBefore))armClockCompensation(audioBefore.epoch);
     traceAvClock("cut-promoted",true);return true;

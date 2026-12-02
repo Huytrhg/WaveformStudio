@@ -45,7 +45,7 @@ private:
     bool activate();
     void refreshPlan();
     void beginAt(qint64 position,bool naturalBoundary=false);
-    void beginGap(const QString &reason);
+    void beginGap(const QString &reason,bool retainStandby=false);
     void tick();
     void updateUi();
     void failSegment(const QString &reason);
