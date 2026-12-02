@@ -30,8 +30,8 @@ continuous audio epochs, five effective compensation pulses, user confirms
 smooth video/audio transitions. Direct detour return not independently
 successful; fresh recovery succeeded. Read OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md,
 OPT2_3_STANDBY_FRAME_BOUNDARY_RECOVERY.md and OPT2_3_STANDBY_DECODER_RECOVERY.md.
-Current Automatic Proxy Preparation & Status candidate: 95356a0c0fe329a9d0ab25bfa12b285f6ae6b423.
-Read OPT2_3_AUTOMATIC_PROXY_PREPARATION_STATUS.md; targeted Windows retest pending. Latest rollback 47f8466.
+Current Automatic Proxy Preparation & Status candidate: 78e79d385e373f0d84893e85b193c9da813189c0 (SAR compatibility follow-up to 95356a0).
+Read OPT2_3_PROXY_SAR_COMPATIBILITY.md and OPT2_3_AUTOMATIC_PROXY_PREPARATION_STATUS.md; targeted Windows retest pending. Latest rollback 47f8466.
 Running Handoff Clock Recovery ACCEPTED by user on 2026-11-30 for all six
 final checklist items, including always-on Snap. See OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY_ACCEPTANCE_2026-11-30.md
 and OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY.md. Earlier accepted runtime: 0ff628ea3a7c865ef4063f949b25094d57429615.
@@ -363,7 +363,7 @@ no assistant-run Windows/HLSL test. See OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-
    Read OPT2_DUAL_DECODER_PROMOTION_ACCEPTANCE_2026-12-01.md; preserve this rollback.
    Do not rerun old acceptance checklists merely to record prior results.
    Preserve root Waveform Lines Doc.md; review if relevant to future scope.
-2. Validate Automatic Proxy Preparation & Status 95356a0 on Windows.
+2. Retest Proxy SAR Compatibility 78e79d3 on the user's three MP4s, then complete Automatic Proxy Preparation & Status validation.
    Read OPT2_3_AUTOMATIC_PROXY_PREPARATION_STATUS.md; preserve 47f8466 accepted rollback.
    Read OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md; OPT-2.3c is accepted. Do not repeat
    decoder tuning or old recovery tests merely to get frameDetour=true.
@@ -943,3 +943,34 @@ optimized and ASan/UBSan, exact blobs verified. No Qt/Windows build or
 runtime test here. Nine-file delivery-only ea066472a08e31510c000e295bd7e776464fe46f overlays 47f8466;
 never merge. Git tree verified, not binary ZIP inspected. Candidate pending
 Windows validation. Keep final OPT-2.3d/OPT-2 open.
+
+## Proxy SAR Compatibility candidate (2026-12-02)
+
+User retested Automatic Proxy Preparation 95356a0: some imported videos
+reach Ready, others Unavailable: unsupported-timing-or-format. Automatic
+scheduling/status preliminarily works; not fully accepted. User provided
+ffprobe JSON for three rejected H.264 progressive yuv420p MP4 sources:
+1264x720 24fps/313 frames/13.041667s, 1920x1080 60fps/16038
+frames/267.3s, and 1280x720 24fps/192 frames/8s. All stream and
+container starts zero, known duration, no sample_aspect_ratio field.
+All pass the other inspected metadata gates. Original inspect required
+exact string "1:1" and rejected absent SAR before encoding. User
+authorized scoped compatibility fix. See OPT2_3_PROXY_SAR_COMPATIBILITY.md.
+Runtime 78e79d385e373f0d84893e85b193c9da813189c0 overlays 95356a0 (three runtime/build files).
+Explicit 1:1 chain unchanged. Missing/empty/N/A/0:1 metadata qualifies
+only with sequential named pre-scale showinfo evidence of SAR0/1 or
+1/1 and progressive frames, matching nonempty output count; otherwise
+reject before publishing. Pixel-square assumption only for unspecified
+SAR. No second full decode. Existing output PTS/index/pack validation,
+cache format/identity, limits, idle scheduling, transport and audio
+unchanged. FFmpeg7.1.5 synthetic one-second fixtures with matching
+resolution/fps produced 24/60/24 indexed frames; non-square4:3
+rejected; explicit square old/new filter test packs byte-identical.
+Pure C++17 SAR policy PASS100031 both optimized and ASan/UBSan; real
+fixture mode PASS100034; exact tested helper/test and unchanged index
+header blobs verified. No original source media or Qt/Windows build
+tested. Long 16038-frame source can still exceed 512MiB pack cap or
+other existing eligibility checks. Delivery dd69feee331e7d4ebbef338821e38b60b079ae8e verified
+three-file tree/blobs, not binary ZIP. Retest actual three videos and
+remaining auto-preparation checklist before acceptance. Accepted
+rollback remains 47f8466bce01e963e3ed8b9729582a4067692ddb; final OPT-2.3d / OPT-2 still open.

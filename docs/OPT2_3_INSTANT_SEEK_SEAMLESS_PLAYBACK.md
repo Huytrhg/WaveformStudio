@@ -36,7 +36,7 @@ validated. Do not conflate cache presentation with decoder readiness.
 | OPT-2.3a | Immediate click/release dispatch; bounded exact source image cache; newest drag request wins; measure latency | 2acfefe indexed Proxy Seek/scrub very smooth after ready, confirmed by user; prior c8c42dd and 032ada6 insufficient |
 | OPT-2.3b | Lookahead from visible VideoPlan; separate standby decoder/source and verified prepared frame(s); atomic promotion at adjoining/overlap boundaries | ACCEPTED at 9d7c586 on 2026-12-01; all three targeted retests passed, including large overlap |
 | OPT-2.3c | Continuous project/audio clock across prepared transitions, bounded buffering/recovery; avoid unnecessary audio reset; keep seek/animation state consistent | ACCEPTED at 47f8466 on 2026-12-01: 15/15 promotions, 18/18 interior cuts, zero fallback or boundary audio reset; five effective compensation pulses, user confirms smooth transitions. Outward detour verified, return timed out, fresh recovery succeeded. No independent-clock redesign. |
-| Follow-on | Automatic Proxy Preparation & Status: import/project lifecycle, bounded background preparation and visible readiness | 95356a0 candidate; Windows retest pending; preserve 47f8466 accepted runtime |
+| Follow-on | Automatic Proxy Preparation & Status: import/project lifecycle, bounded background preparation and visible readiness | 78e79d3 SAR compatibility candidate; Windows retest pending; preserve 47f8466 accepted runtime |
 | OPT-2.3d | Cold/warm random Seek, rapid scrub, prepared and unprepared boundaries, A/V, RAM and rendering regressions; final OPT-2 exit criteria | Planned |
 
 2.3a is deliberately passive caching of already committed Preview frames,
@@ -438,3 +438,34 @@ optimized and ASan/UBSan, exact blobs verified. No Qt/Windows build or
 runtime test here. Nine-file delivery-only ea066472a08e31510c000e295bd7e776464fe46f overlays 47f8466;
 never merge. Git tree verified, not binary ZIP inspected. Candidate pending
 Windows validation. Keep final OPT-2.3d/OPT-2 open.
+
+## Proxy SAR Compatibility candidate (2026-12-02)
+
+User retested Automatic Proxy Preparation 95356a0: some imported videos
+reach Ready, others Unavailable: unsupported-timing-or-format. Automatic
+scheduling/status preliminarily works; not fully accepted. User provided
+ffprobe JSON for three rejected H.264 progressive yuv420p MP4 sources:
+1264x720 24fps/313 frames/13.041667s, 1920x1080 60fps/16038
+frames/267.3s, and 1280x720 24fps/192 frames/8s. All stream and
+container starts zero, known duration, no sample_aspect_ratio field.
+All pass the other inspected metadata gates. Original inspect required
+exact string "1:1" and rejected absent SAR before encoding. User
+authorized scoped compatibility fix. See OPT2_3_PROXY_SAR_COMPATIBILITY.md.
+Runtime 78e79d385e373f0d84893e85b193c9da813189c0 overlays 95356a0 (three runtime/build files).
+Explicit 1:1 chain unchanged. Missing/empty/N/A/0:1 metadata qualifies
+only with sequential named pre-scale showinfo evidence of SAR0/1 or
+1/1 and progressive frames, matching nonempty output count; otherwise
+reject before publishing. Pixel-square assumption only for unspecified
+SAR. No second full decode. Existing output PTS/index/pack validation,
+cache format/identity, limits, idle scheduling, transport and audio
+unchanged. FFmpeg7.1.5 synthetic one-second fixtures with matching
+resolution/fps produced 24/60/24 indexed frames; non-square4:3
+rejected; explicit square old/new filter test packs byte-identical.
+Pure C++17 SAR policy PASS100031 both optimized and ASan/UBSan; real
+fixture mode PASS100034; exact tested helper/test and unchanged index
+header blobs verified. No original source media or Qt/Windows build
+tested. Long 16038-frame source can still exceed 512MiB pack cap or
+other existing eligibility checks. Delivery dd69feee331e7d4ebbef338821e38b60b079ae8e verified
+three-file tree/blobs, not binary ZIP. Retest actual three videos and
+remaining auto-preparation checklist before acceptance. Accepted
+rollback remains 47f8466bce01e963e3ed8b9729582a4067692ddb; final OPT-2.3d / OPT-2 still open.

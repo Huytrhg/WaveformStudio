@@ -10,7 +10,7 @@ Development branch: feature/b4.3.3-gaussian-glow-filled
 | Phase | Agreed name | Agreed scope | Current status |
 |---|---|---|---|
 | OPT-1 | Core Performance & Profiling | Optimize FFT, clip lookup and Export; add performance statistics. | Accepted as the working baseline for the reported tests; hotfix published. |
-| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency shared Bars/Particles shapes and Qt emit hotfix accepted by user 2026-11-30 at a1acc6e; both renderers visible and all six visual checklist items OK. Edge Glow & Bokeh Visual Consistency accepted by user 2026-11-30 at bd6a760 (all six checklist items); Filled & Lines Glow Optimization accepted by user 2026-11-30 at 69c4a3f (all seven checklist items); Timeline overlap handoff and thin clip borders accepted at 0ff628e (7/7, brief boundary Loading remains); brief boundary hold candidate 3d4f391 failed reported transition tests; Running Handoff Clock Recovery accepted by user 2026-11-30 at fc7ebe8 (all six items, including always-on Snap; no persistent Loading in reported cases, not gapless); Keyframes, Animation & A/V Consistency user-confirmed OK; OPT-2.3 Instant Seek & Seamless Playback approved, first candidate c8c42dd insufficient UX improvement; active image preload 032ada6 also insufficient; indexed proxy 2acfefe Seek/scrub user-confirmed very smooth after ready; OPT-2.3b Dual Decoder Promotion and Standby Stabilization ACCEPTED 2026-12-01 at 9d7c586 (3/3 targeted retests, including large overlap); OPT-2.3c diagnostics d63ab64 measured continuous audio epoch through five cuts; post-promotion software clock offset up to 184ms; Boundary Clock Compensation 375d84f one effective measured rate pulse; one reused standby fallback; Standby Decoder Recovery 84828b4 measured 14/15 promotions in three runs, one fresh retry also failed at adjacent frame; OPT-2.3c ACCEPTED 2026-12-01 at 47f8466: three full runs, 15/15 promotions and 18/18 interior cuts without fallback or boundary audio reset, five successful compensation pulses, user confirms smooth video/audio; direct detour return not independently successful, fresh recovery succeeded. Automatic Proxy Preparation & Status candidate 95356a0 pending Windows retest; final OPT-2.3d, remaining visual details and end-to-end checks open. NV12 conversion unchanged. |
+| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency shared Bars/Particles shapes and Qt emit hotfix accepted by user 2026-11-30 at a1acc6e; both renderers visible and all six visual checklist items OK. Edge Glow & Bokeh Visual Consistency accepted by user 2026-11-30 at bd6a760 (all six checklist items); Filled & Lines Glow Optimization accepted by user 2026-11-30 at 69c4a3f (all seven checklist items); Timeline overlap handoff and thin clip borders accepted at 0ff628e (7/7, brief boundary Loading remains); brief boundary hold candidate 3d4f391 failed reported transition tests; Running Handoff Clock Recovery accepted by user 2026-11-30 at fc7ebe8 (all six items, including always-on Snap; no persistent Loading in reported cases, not gapless); Keyframes, Animation & A/V Consistency user-confirmed OK; OPT-2.3 Instant Seek & Seamless Playback approved, first candidate c8c42dd insufficient UX improvement; active image preload 032ada6 also insufficient; indexed proxy 2acfefe Seek/scrub user-confirmed very smooth after ready; OPT-2.3b Dual Decoder Promotion and Standby Stabilization ACCEPTED 2026-12-01 at 9d7c586 (3/3 targeted retests, including large overlap); OPT-2.3c diagnostics d63ab64 measured continuous audio epoch through five cuts; post-promotion software clock offset up to 184ms; Boundary Clock Compensation 375d84f one effective measured rate pulse; one reused standby fallback; Standby Decoder Recovery 84828b4 measured 14/15 promotions in three runs, one fresh retry also failed at adjacent frame; OPT-2.3c ACCEPTED 2026-12-01 at 47f8466: three full runs, 15/15 promotions and 18/18 interior cuts without fallback or boundary audio reset, five successful compensation pulses, user confirms smooth video/audio; direct detour return not independently successful, fresh recovery succeeded. Automatic Proxy Preparation & Status candidate 78e79d3 (SAR compatibility follow-up) pending Windows retest; final OPT-2.3d, remaining visual details and end-to-end checks open. NV12 conversion unchanged. |
 | OPT-3 | GPU Export Acceleration | Accelerate compositing, reduce CPU/GPU transfers, leverage Intel Quick Sync. | Planned, after OPT-2. |
 | OPT-4 | Long Project Optimization | Manage cache, RAM, Timeline and Audio for long projects. | Planned. |
 | OPT-5 | Stability & Release | Stress testing, error handling, project recovery and release preparation. | Planned. |
@@ -163,7 +163,7 @@ old Phase 6F snapshots must not replace it blindly.
   restore 1x; one outward detour verified, return not stabilized directly,
   fresh recovery succeeds. User confirms smooth transitions. Latest
   accepted rollback 47f8466. Independent clock not implemented.
-  Automatic Proxy Preparation & Status 95356a0 pending retest; final 2.3d checks remain.
+  Automatic Proxy Preparation & Status 78e79d3 pending retest; final 2.3d checks remain.
 - Remaining OPT-2: audit other Qt Spectrum fixed-pixel details as
   warranted (Lines/Circular/Filled), OPT-2.3 and final end-to-end
   CPU medium/veryfast/QSV, Cancel, bounded transport, validation and
@@ -699,3 +699,34 @@ optimized and ASan/UBSan, exact blobs verified. No Qt/Windows build or
 runtime test here. Nine-file delivery-only ea066472a08e31510c000e295bd7e776464fe46f overlays 47f8466;
 never merge. Git tree verified, not binary ZIP inspected. Candidate pending
 Windows validation. Keep final OPT-2.3d/OPT-2 open.
+
+## Proxy SAR Compatibility candidate (2026-12-02)
+
+User retested Automatic Proxy Preparation 95356a0: some imported videos
+reach Ready, others Unavailable: unsupported-timing-or-format. Automatic
+scheduling/status preliminarily works; not fully accepted. User provided
+ffprobe JSON for three rejected H.264 progressive yuv420p MP4 sources:
+1264x720 24fps/313 frames/13.041667s, 1920x1080 60fps/16038
+frames/267.3s, and 1280x720 24fps/192 frames/8s. All stream and
+container starts zero, known duration, no sample_aspect_ratio field.
+All pass the other inspected metadata gates. Original inspect required
+exact string "1:1" and rejected absent SAR before encoding. User
+authorized scoped compatibility fix. See OPT2_3_PROXY_SAR_COMPATIBILITY.md.
+Runtime 78e79d385e373f0d84893e85b193c9da813189c0 overlays 95356a0 (three runtime/build files).
+Explicit 1:1 chain unchanged. Missing/empty/N/A/0:1 metadata qualifies
+only with sequential named pre-scale showinfo evidence of SAR0/1 or
+1/1 and progressive frames, matching nonempty output count; otherwise
+reject before publishing. Pixel-square assumption only for unspecified
+SAR. No second full decode. Existing output PTS/index/pack validation,
+cache format/identity, limits, idle scheduling, transport and audio
+unchanged. FFmpeg7.1.5 synthetic one-second fixtures with matching
+resolution/fps produced 24/60/24 indexed frames; non-square4:3
+rejected; explicit square old/new filter test packs byte-identical.
+Pure C++17 SAR policy PASS100031 both optimized and ASan/UBSan; real
+fixture mode PASS100034; exact tested helper/test and unchanged index
+header blobs verified. No original source media or Qt/Windows build
+tested. Long 16038-frame source can still exceed 512MiB pack cap or
+other existing eligibility checks. Delivery dd69feee331e7d4ebbef338821e38b60b079ae8e verified
+three-file tree/blobs, not binary ZIP. Retest actual three videos and
+remaining auto-preparation checklist before acceptance. Accepted
+rollback remains 47f8466bce01e963e3ed8b9729582a4067692ddb; final OPT-2.3d / OPT-2 still open.
