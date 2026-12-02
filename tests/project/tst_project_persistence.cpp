@@ -9,6 +9,7 @@
 #include <QDir>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QImage>
 #include <QtTest>
 using namespace WfsProject;
 namespace {
@@ -365,6 +366,66 @@ private slots:
         bad=root(doc,path);bad["version"]=5;
         QVERIFY(!decode(QJsonDocument(bad).toJson(),path,&loaded,&error));
         QCOMPARE(encode(loaded,path),before);
+    }
+    void rippleGapAndLinkedClip(){
+        QTemporaryDir dir;QVERIFY(dir.isValid());QString error;
+        TimelineWidget w;const auto a=dir.filePath("a.mp4"),b=dir.filePath("b.mp4"),c=dir.filePath("c.mp4");
+        put(a);put(b);put(c);
+        QVERIFY(w.insertDroppedMedia("Video",a,"A",4000,true,0,0));
+        QVERIFY(w.insertDroppedMedia("Video",b,"B",2000,true,0,7000));
+        QVERIFY(w.insertDroppedMedia("Video",c,"C",2000,true,0,11000));
+        w.setPlayhead(1234);
+        const auto before=w.projectTimeline();
+        // Select the 4..7s gap, then Shift+Delete; 48 px/s, label width 116.
+        QTest::mouseClick(&w,Qt::LeftButton,Qt::NoModifier,QPoint(356,49));
+        QTest::keyClick(&w,Qt::Key_Delete,Qt::ShiftModifier);
+        QCOMPARE(w.clipCount(0),3);QCOMPARE(w.clipCount(1),3);
+        for(int track:{0,1}){
+            QCOMPARE(w.clipProperties(track,0).start,qint64(0));
+            QCOMPARE(w.clipProperties(track,1).start,qint64(4000));
+            QCOMPARE(w.clipProperties(track,2).start,qint64(8000));
+            QCOMPARE(w.clipProperties(track,1).sourceIn,qint64(0));
+        }
+        QCOMPARE(w.playheadPosition(),qint64(1234));
+        auto doc=emptyDocument();doc.timeline=w.projectTimeline();
+        std::string reason;QVERIFY2(WfsProject::validate(doc,&reason),reason.c_str());
+        w.undo();QCOMPARE(w.clipProperties(0,1).start,qint64(7000));
+        QCOMPARE(w.clipProperties(1,1).start,qint64(7000));
+        w.redo();QCOMPARE(w.clipProperties(0,1).start,qint64(4000));
+        QVERIFY(w.rippleDeleteGap(1,7000));QCOMPARE(w.clipProperties(0,2).start,qint64(6000));
+        w.selectClip(0,1);QVERIFY(w.rippleDeleteSelectedClip());
+        QCOMPARE(w.clipCount(0),2);QCOMPARE(w.clipCount(1),2);
+        QCOMPARE(w.clipProperties(0,1).start,qint64(4000));QCOMPARE(w.clipProperties(1,1).start,qint64(4000));
+        doc.timeline=w.projectTimeline();QVERIFY2(WfsProject::validate(doc,&reason),reason.c_str());
+        auto locked=before;locked.tracks[1].locked=true;
+        QVERIFY(w.restoreProjectTimeline(locked,&error));
+        QVERIFY(!w.rippleDeleteGap(0,5000));QVERIFY(!w.canUndo());
+        QCOMPARE(w.clipProperties(0,1).start,qint64(7000));
+        QCOMPARE(w.clipProperties(1,1).start,qint64(7000));
+        auto collision=before;auto independent=collision.tracks[1].clips[0];
+        independent.id=1000;independent.linkedId=0;independent.timing={4000,2000,0,4000};
+        collision.tracks[1].clips.push_back(independent);
+        QVERIFY(w.restoreProjectTimeline(collision,&error));
+        QVERIFY(!w.rippleDeleteGap(0,5000));QVERIFY(!w.canUndo());
+        QCOMPARE(w.clipProperties(0,1).start,qint64(7000));
+        QCOMPARE(w.clipCount(1),4);
+        QVERIFY(!w.rippleDeleteGap(0,20000));QVERIFY(!w.canUndo());
+    }
+    void audioSelectionOutlineOutsideWaveform(){
+        TimelineWidget w;
+        QVERIFY(w.insertDroppedMedia("Video","source.mp4","Clip",4000,true,0,0));
+        w.setPlayhead(0);w.setWaveform("source.mp4",QVector<float>(40,1.f));
+        w.selectClip(0,0);
+        QImage selected(w.size(),QImage::Format_ARGB32_Premultiplied);selected.fill(Qt::transparent);
+        w.render(&selected);
+        w.selectClip(-1,-1);
+        QImage ordinary(w.size(),QImage::Format_ARGB32_Premultiplied);ordinary.fill(Qt::transparent);
+        w.render(&ordinary);
+        // Audio box: (116,75), 192x32. Exterior top/bottom at 74/107.
+        QCOMPARE(selected.pixelColor(200,74),QColor(Qt::white));
+        QCOMPARE(selected.pixelColor(200,107),QColor(Qt::white));
+        QVERIFY(ordinary.pixelColor(200,74)!=QColor(Qt::white));
+        for(int y=90;y<=106;++y)QCOMPARE(selected.pixelColor(200,y),ordinary.pixelColor(200,y));
     }
     void pointerCutMode(){
         QTemporaryDir dir;QVERIFY(dir.isValid());QString error;

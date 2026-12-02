@@ -127,6 +127,7 @@ QString TimelineWidget::trackKind(int track) const
 void TimelineWidget::selectTrack(int track)
 {
     if (mode!=Idle) endDrag(false);
+    selectedGap_.reset();
     selectedTrack=track>=0 && track<tracks.size()?track:-1;
     selectedClip=-1; update(); notifySelection();
 }
@@ -422,19 +423,70 @@ bool TimelineWidget::pasteClip()
     return insertClipCopy(selectedTrack,copy);
 }
 
+WfsRipple::Track TimelineWidget::rippleTrack(int track) const
+{
+    WfsRipple::Track out;
+    if(track<0||track>=tracks.size())return out;
+    out.locked=tracks[track].locked;
+    out.clips.reserve(std::size_t(tracks[track].clips.size()));
+    for(const auto &c:tracks[track].clips)
+        out.clips.push_back({c.id,c.linkedId,c.start,c.start+c.duration});
+    return out;
+}
+
+void TimelineWidget::selectGapAt(int track,qint64 at)
+{
+    selectTrack(track);
+    if(track>=0&&track<tracks.size())selectedGap_=WfsRipple::gapAt(rippleTrack(track),at);
+    update();
+}
+
 bool TimelineWidget::rippleDeleteSelectedClip()
 {
-    if (mode!=Idle || !selectionValid()) return rejectEdit(tr("Select a clip first."));
-    if (tracks[selectedTrack].locked) return rejectEdit(tr("Unlock the track before ripple deleting."));
-    auto &clips=tracks[selectedTrack].clips;
-    const Clip removed=clips[selectedClip];
-    for(const auto &c:clips)if(c.linkedId && (c.id==removed.id || c.start>=removed.start+removed.duration))
-        return rejectEdit(tr("Unlink affected clips before ripple delete."));
-    clips.removeAt(selectedClip); selectedClip=-1;
-    for (auto &c : clips)
-        if (c.start>=removed.start+removed.duration) c.start-=removed.duration;
-    // Keep other tracks, project canvas length and Playhead unchanged.
-    commitEdit(); return true;
+    if(mode!=Idle)return rejectEdit(tr("Finish the Timeline gesture first."));
+    if(selectionValid())return applyRipple(selectedTrack,selectionId(),0);
+    if(selectedGap_)return rippleDeleteGap(selectedTrack,selectedGap_->start);
+    return rejectEdit(tr("Select a clip or an empty gap between clips first."));
+}
+
+bool TimelineWidget::rippleDeleteGap(int track,qint64 position)
+{
+    return applyRipple(track,0,position);
+}
+
+bool TimelineWidget::applyRipple(int track,quint64 removeId,qint64 at)
+{
+    if(mode!=Idle)return rejectEdit(tr("Finish the Timeline gesture first."));
+    if(track<0||track>=tracks.size())return rejectEdit(tr("Select a valid Timeline track."));
+    std::vector<WfsRipple::Track> model;
+    model.reserve(std::size_t(tracks.size()));
+    for(int t=0;t<tracks.size();++t)model.push_back(rippleTrack(t));
+    const auto edit=WfsRipple::plan(model,std::size_t(track),removeId,at);
+    if(!edit){
+        using E=WfsRipple::Error;
+        switch(edit.error){
+        case E::NoGap:return rejectEdit(tr("Ripple Delete needs an empty gap between two clips."));
+        case E::Locked:return rejectEdit(tr("Unlock the track before ripple deleting."));
+        case E::LinkedLocked:return rejectEdit(tr("Unlock affected linked tracks before ripple deleting."));
+        case E::Overlap:return rejectEdit(tr("Ripple Delete would overlap another clip on a linked track. No clips were changed."));
+        default:return rejectEdit(tr("Invalid clip or linked timing. No clips were changed."));
+        }
+    }
+    std::unordered_map<WfsRipple::Id,WfsRipple::Change> changes;
+    for(const auto &c:edit.changes)changes.emplace(c.id,c);
+    // Validate first, stage the entire edit, then publish once. Keep the
+    // source in-point, length, fades, keyframes and reciprocal IDs intact.
+    auto next=tracks;
+    for(auto &t:next)for(int i=int(t.clips.size())-1;i>=0;--i){
+        const auto change=changes.find(t.clips[i].id);
+        if(change==changes.end())continue;
+        if(change->second.remove)t.clips.removeAt(i);
+        else t.clips[i].start=qint64(change->second.start);
+    }
+    tracks.swap(next);
+    selectedTrack=track;selectedClip=-1;selectedGap_.reset();
+    // Preserve unrelated tracks, the project canvas and Playhead.
+    commitEdit();return true;
 }
 
 bool TimelineWidget::addEffectClip(const QString &type,const QString &name,const QJsonObject &properties,
@@ -726,6 +778,7 @@ quint64 TimelineWidget::selectionId() const
 
 bool TimelineWidget::selectId(quint64 id)
 {
+    selectedGap_.reset();
     selectedTrack = selectedClip = -1;
     if (!id) return false;
     for (int t = 0; t < tracks.size(); ++t)
@@ -780,6 +833,7 @@ void TimelineWidget::notifySelection()
 void TimelineWidget::selectClip(int track, int clip)
 {
     if (mode != Idle) endDrag(false);
+    selectedGap_.reset();
     if (track < 0 || track >= tracks.size()) selectedTrack = selectedClip = -1;
     else { selectedTrack = track; selectedClip = clip>=0 && clip<tracks[track].clips.size()?clip:-1; }
     update();
@@ -869,6 +923,7 @@ bool TimelineWidget::modelMatches(const State &state) const
 
 void TimelineWidget::recordHistory()
 {
+    selectedGap_.reset();
     // No-op edits must not eat an Undo step or clear an existing Redo branch.
     if (historyIndex >= 0 && historyIndex < history.size() && modelMatches(history[historyIndex])) {
         emit historyChanged(canUndo(), canRedo()); return;
@@ -1042,6 +1097,8 @@ void TimelineWidget::paintEvent(QPaintEvent *event)
         painter.drawText(x + 4, 18, QString("%1s").arg(time / 1000));
     }
     const bool editing = mode == MoveClip || mode == TrimStart || mode == TrimEnd;
+    struct AudioOutline {QRect box;qreal opacity;QColor color;};
+    QVector<AudioOutline> audioOutlines;
     auto drawClip = [&](const Clip &clip, int track, bool selected, qreal opacity, bool ghost) {
         const int y = rulerH + track * rowH;
         const QRect box(qRound(timeToX(clip.start)), y + 5,
@@ -1050,11 +1107,12 @@ void TimelineWidget::paintEvent(QPaintEvent *event)
         painter.save(); painter.setOpacity(opacity);
         const bool audio=tracks[track].kind=="Audio";
         if(audio){
-            // No inward stroke or horizontal/bottom inset over the waveform.
-            // Selection remains visible through the fill, not a border.
+            // Keep the full waveform area. Only selected audio receives
+            // the external one-pixel outline, painted after neighboring clips.
             painter.setPen(Qt::NoPen);
-            painter.setBrush(ghost&&!dragValid?QColor("#9a434a"):(selected?clip.color.lighter(125):clip.color));
+            painter.setBrush(ghost&&!dragValid?QColor("#9a434a"):clip.color);
             painter.drawRect(box);
+            if(selected)audioOutlines.append(AudioOutline{box,opacity,ghost&&!dragValid?QColor("#FF5D67"):QColor(Qt::white)});
         }else{
             painter.setPen(QPen(ghost && !dragValid ? QColor("#FF5D67") :
                                (selected ? QColor(Qt::white) : clip.color.lighter(140)),
@@ -1114,6 +1172,10 @@ void TimelineWidget::paintEvent(QPaintEvent *event)
         if(y+rowH<dirtyBounds.top() || y>dirtyBounds.bottom())continue;
         painter.fillRect(QRect(0, y, labelW, rowH), r==selectedTrack ? QColor("#343e4c") : QColor("#22262D"));
         painter.fillRect(QRect(labelW, y, width()-labelW, rowH), QColor("#191C22"));
+        if(r==selectedTrack&&selectedGap_){
+            const int left=qRound(timeToX(selectedGap_->start)),right=qRound(timeToX(selectedGap_->end));
+            if(right>left)painter.fillRect(QRect(left,y+5,right-left,rowH-10),QColor("#354458"));
+        }
         painter.setPen(QColor("#30343D"));
         for (qint64 time = firstTick; time <= visibleEnd; time += step) {
             const int x = qRound(timeToX(time)); painter.drawLine(x, y, x, y+rowH);
@@ -1150,6 +1212,17 @@ void TimelineWidget::paintEvent(QPaintEvent *event)
     if(editing && dragOriginal.linkedId){int t=-1,i=-1;if(locateClip(dragOriginal.linkedId,t,i)){
         Clip ghost=tracks[t].clips[i];ghost.start=dragPreview.start;ghost.duration=dragPreview.duration;ghost.sourceIn=dragPreview.sourceIn;
         drawClip(ghost,t,true,0.72,true);}}
+    // Exterior stroke: never reduce the selected clip's waveform rect.
+    // At touching clips the vertical stroke serves as a one-pixel divider.
+    for(const auto &outline:audioOutlines){
+        const auto &box=outline.box;
+        painter.save();painter.setOpacity(outline.opacity);
+        painter.fillRect(QRect(box.x()-1,box.y()-1,box.width()+2,1),outline.color);
+        painter.fillRect(QRect(box.x()-1,box.y()+box.height(),box.width()+2,1),outline.color);
+        painter.fillRect(QRect(box.x()-1,box.y(),1,box.height()),outline.color);
+        painter.fillRect(QRect(box.x()+box.width(),box.y(),1,box.height()),outline.color);
+        painter.restore();
+    }
     const int x = qRound(timeToX(playhead));
     painter.setPen(QPen(QColor("#FF5D67"),2)); painter.drawLine(x,0,x,height());
     painter.setBrush(QColor("#FF5D67"));
@@ -1190,11 +1263,13 @@ void TimelineWidget::mousePressEvent(QMouseEvent *event)
         event->accept();return;
     }
     if (x >= labelW && (y < rulerH || (qAbs(x-timeToX(playhead)) <= 8 && clipAt(qRound(x),qRound(y))<0))) {
+        selectedGap_.reset();
         mode = Scrub; playhead = qMin(duration, xToTime(x));
         emit seekRequested(playhead); emit historyChanged(false,false); update(); event->accept(); return;
     }
     const int track = trackAt(qRound(y));
     if (track >= 0 && x < labelW) {
+        selectedGap_.reset();
         selectedTrack = track; selectedClip = -1;
         bool changed = false;
         if (y >= rulerH+track*rowH+10 && y <= rulerH+track*rowH+32) {
@@ -1207,7 +1282,9 @@ void TimelineWidget::mousePressEvent(QMouseEvent *event)
         if (changed) recordHistory();
         notifySelection(); update(); event->accept(); return;
     }
-    selectClip(track, clipAt(qRound(x),qRound(y)));
+    const int hit=clipAt(qRound(x),qRound(y));
+    if(hit<0&&track>=0&&x>=labelW)selectGapAt(track,xToTime(x));
+    else selectClip(track,hit);
     if (selectionValid() && !tracks[selectedTrack].locked) {
         dragOriginal = dragPreview = tracks[selectedTrack].clips[selectedClip];
         // Hover and drag use precisely the same edge classifier.
@@ -1420,8 +1497,17 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent *event)
     if (track<0) { QWidget::contextMenuEvent(event); return; }
     setFocus(Qt::MouseFocusReason);
     if (clip<0) {
-        selectTrack(track);
+        if(event->pos().x()>=labelW)selectGapAt(track,xToTime(event->pos().x()));
+        else selectTrack(track);
         QMenu menu(this);
+        QAction *rippleGap=nullptr;
+        const auto gap=selectedGap_;
+        if(gap){
+            rippleGap=menu.addAction(tr("Ripple Delete"));
+            rippleGap->setShortcut(QKeySequence(QStringLiteral("Shift+Delete")));
+            rippleGap->setEnabled(!tracks[track].locked);
+            menu.addSeparator();
+        }
         auto *add=menu.addMenu(tr("Add Track"));
         for (const auto *kind : {"Video","Audio","Spectrum","Overlay"}) {
             const QString type=QString::fromLatin1(kind);
@@ -1453,7 +1539,8 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent *event)
         paste->setEnabled(unlocked && clipboardValid);
         QAction *chosen=menu.exec(event->globalPos());
         // Submenu actions add directly; no further action after a dismissed menu.
-        if (chosen==rename) {
+        if(chosen&&chosen==rippleGap&&gap)rippleDeleteGap(track,gap->start);
+        else if (chosen==rename) {
             bool ok=false;
             const auto label=QInputDialog::getText(this,tr("Rename Track"),tr("Track name:"),QLineEdit::Normal,tracks[track].name,&ok);
             if (ok) renameTrack(track,label);
@@ -1488,7 +1575,7 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent *event)
     auto *paste=menu.addAction(tr("Paste Clip at Playhead")); paste->setShortcut(QKeySequence::Paste);
     menu.addSeparator();
     auto *remove=menu.addAction(tr("Delete Clip")); remove->setShortcut(QKeySequence::Delete);
-    auto *ripple=menu.addAction(tr("Ripple Delete (this Track)")); ripple->setShortcut(QKeySequence(QStringLiteral("Shift+Delete")));
+    auto *ripple=menu.addAction(tr("Ripple Delete (Track + Linked Clips)")); ripple->setShortcut(QKeySequence(QStringLiteral("Shift+Delete")));
     const bool unlocked=!tracks[track].locked;
     const Clip c=tracks[track].clips[clip];
     split->setEnabled(unlocked && playhead>c.start && playhead<c.start+c.duration);

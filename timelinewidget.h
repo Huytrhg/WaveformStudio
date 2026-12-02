@@ -11,6 +11,7 @@
 #include <QJsonObject>
 #include "projectrules.h"
 #include "timelinealignment.h"
+#include "timelineripple.h"
 
 class QMouseEvent;
 class QKeyEvent;
@@ -55,6 +56,7 @@ public:
     bool cutSelectedClip();
     bool pasteClip();
     bool rippleDeleteSelectedClip();
+    bool rippleDeleteGap(int track,qint64 position);
     bool setTrackVolume(int track, int volume);
     bool toggleTrackSolo(int track);
     bool setSelectedAudioFades(qint64 fadeIn, qint64 fadeOut);
@@ -180,6 +182,9 @@ private:
     void applyLinkedTiming(const Clip &clip);
     bool hasRoomFor(int count) const;
     bool splitClipAt(int track,int clip,qint64 at);
+    WfsRipple::Track rippleTrack(int track) const;
+    void selectGapAt(int track,qint64 at);
+    bool applyRipple(int track,quint64 removeId,qint64 at);
     DragMode trimModeFor(const Clip &clip,qreal x) const;
     void setCutGuide(int x);
     void clearPointerFeedback();
@@ -202,6 +207,7 @@ private:
     int labelW = 116, rulerH = 28, rowH = 42;
     int selectedTrack = -1, selectedClip = -1, dragTargetTrack = -1;
     DragMode mode = Idle;
+    std::optional<WfsRipple::Gap> selectedGap_;
     bool cutMode_=false;
     int cutGuideX_=-1;
     QCursor trimCursor_;
