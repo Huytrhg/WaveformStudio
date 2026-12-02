@@ -348,6 +348,7 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         args<< "-c:a" << "aac" << "-b:a" << "192k" << "-movflags" << "+faststart" << "-f" << "mp4" << staged;
         timed(&detail,Stage::EncoderStart,[&]{encoder.start(o.ffmpeg,args,true);});
         qint64 index=0,heldFrames=0;
+        qint64 freshReceiveFrames=0,reusedReceiveFrames=0;
         for(const auto &segment:plan.segments){
             check(control);
             const qint64 first=firstFrame(segment.start,o.fps),last=firstFrame(segment.end,o.fps);
@@ -355,19 +356,23 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
             if(index!=first)throw QStringLiteral("Non-contiguous export frame schedule.");
             std::unique_ptr<Process> decoder;
             QSize fitted;
-            QByteArray lastGoodFrame;
+            // Two exclusive buffers: only publish a complete frame by swapping.
+            // The scratch buffer may contain partial data at EOF or on failure.
+            QByteArray lastGoodFrame,receiveScratch;
             const QString sourcePath=pathText(segment.path);
             Source *source=sourcePath.isEmpty()?nullptr:&sources.at(sourcePath);
             ++payload.segments;if(!source)++payload.gapSegments;
             const auto inputBefore=detail.at(Stage::Input).total,composeBefore=detail.at(Stage::Compose).total,
                 sendBefore=detail.at(Stage::EncoderSend).total;
             const auto read=[&](Process &p,qint64 bytes){
-                auto raw=timed(&detail,Stage::DecoderRead,[&]{return p.readFrame(bytes);});
-                if(!raw.isEmpty()){
-                    ++payload.decodedFrames;payload.decoderBytes+=quint64(raw.size());
-                    ++source->rawFrames;source->rawBytes+=quint64(raw.size());
-                }
-                return raw;
+                const bool reusable=receiveScratch.size()==bytes && receiveScratch.isDetached();
+                if(!timed(&detail,Stage::DecoderRead,[&]{return p.readFrameInto(bytes,receiveScratch);}))
+                    return false;
+                if(reusable)++reusedReceiveFrames;else ++freshReceiveFrames;
+                lastGoodFrame.swap(receiveScratch);
+                ++payload.decodedFrames;payload.decoderBytes+=quint64(lastGoodFrame.size());
+                ++source->rawFrames;source->rawBytes+=quint64(lastGoodFrame.size());
+                return true;
             };
             const auto finishDecoder=[&](Process &p){
                 timed(&detail,Stage::DecoderFinish,[&]{p.finish(60000);});
@@ -397,13 +402,11 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
                 check(control);const qint64 position=frameTime(index,o.fps);
                 step.start();
                 Scope inputTiming(&detail,Stage::Input);
-                QByteArray raw;QImage input;
+                QImage input;
                 if(source){
                     const qint64 bytes=qint64(fitted.width())*fitted.height()*4;
                     if(!hold){
-                        raw=read(*decoder,bytes);
-                        if(!raw.isEmpty())lastGoodFrame=raw;
-                        else{
+                        if(!read(*decoder,bytes)){
                             finishDecoder(*decoder);decoder.reset();
                             if(!WfsExportRules::canHoldTail(last-index,o.fps,sourceEnd,source->videoEnd))
                                 throw QStringLiteral("Video ended substantially before the scheduled clip end.");
@@ -411,26 +414,26 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
                                 // A trim may begin in the final partial frame or audio-only tail.
                                 // First try the native frame at the exact seek, without FPS rounding.
                                 ++payload.recoveryStarts;auto native=launch(sourceStart,1,false);
-                                lastGoodFrame=read(*native,bytes);finishDecoder(*native);
-                                if(lastGoodFrame.isEmpty()){
+                                const bool nativeOk=read(*native,bytes);finishDecoder(*native);
+                                if(!nativeOk){
                                     // Recover the last available frame from a bounded preceding window.
                                     // Reuse CFR decoding to limit memory and decode work.
                                     const qint64 earlier=WfsExportRules::recoverySeek(sourceStart,source->videoEnd);
                                     ++payload.recoveryStarts;auto tail=launch(earlier,o.fps+2,true);
                                     for(int i=0;i<o.fps+2;++i){
-                                        auto frame=read(*tail,bytes);
-                                        if(frame.isEmpty())break;
-                                        lastGoodFrame=std::move(frame);
+                                        if(!read(*tail,bytes))break;
                                     }
                                     finishDecoder(*tail);
                                 }
                                 if(lastGoodFrame.isEmpty())throw QStringLiteral("No decodable video frame near the scheduled trim.");
                             }
-                            hold=true;raw=lastGoodFrame;
+                            hold=true;
                         }
-                    }else raw=lastGoodFrame;
+                    }
                     if(hold)++heldFrames;
-                    input=QImage(reinterpret_cast<const uchar*>(raw.constData()),fitted.width(),fitted.height(),fitted.width()*4,QImage::Format_RGBA8888);
+                    // This view remains valid through compose and synchronous encoder.send().
+                    // No subsequent receive/swap occurs until both images leave scope.
+                    input=QImage(reinterpret_cast<const uchar*>(lastGoodFrame.constData()),fitted.width(),fitted.height(),fitted.width()*4,QImage::Format_RGBA8888);
                 }
                 inputTiming.finish();
                 decodeNs+=step.nsecsElapsed();step.restart();
@@ -523,7 +526,7 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
             "Render/encode: %11 s | Finalize/verify: %12 s | Save: %13 s\n"
             "Mean per frame: decode/read %14 ms | FFT/read %15 ms | compose %16 ms | encoder pipe %17 ms\n"
             "Direct frames: %18 / %19 | Held frames: %20\n"
-            "Decoder transport: bounded loopback TCP (256 KiB Qt read buffer)\n"
+            "Decoder transport: bounded loopback TCP (2 MiB Qt read buffer)\n"
             "Qt runtime: %21")
             .arg(o.qsv?QStringLiteral("Intel QSV"):QStringLiteral("libx264 ")+o.preset)
             .arg(o.size.width()).arg(o.size.height()).arg(o.fps)
@@ -537,6 +540,8 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         profile+=QStringLiteral("\nOPT-3.2 | Fast background frames: %1 / %2 | Reference canvas frames: %3")
             .arg(composer.fastBackgroundFrames()).arg(count)
             .arg(count-composer.directFrames()-composer.fastBackgroundFrames());
+        profile+=QStringLiteral("\nOPT-3.3a | Receive buffers: fresh complete frames %1 | reused complete frames %2 | child poll interval %3 ms")
+            .arg(freshReceiveFrames).arg(reusedReceiveFrames).arg(Process::RawChildPollMs);
         profile+=detailedProfile(detail,payload,sources,o,count,result.size());
         progress(control,5,1000);return {true,false,{},heldFrames,profile};
     }catch(const Cancelled &){return {false,true,{}};}
