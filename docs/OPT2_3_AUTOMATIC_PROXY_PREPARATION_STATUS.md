@@ -207,3 +207,23 @@ markers/exact index verified. Pure C++17 helper PASS100152 optimized
 and ASan/UBSan; exact tested hashes verified. Not original long video,
 no Qt/Windows build. Candidate pending user retest; accepted rollback
 47f8466. Automatic preparation and final OPT-2.3d/OPT-2 remain open.
+
+## Windows retest update (2026-12-02)
+
+User confirms updating the three runtime 0dfcfb1 files and successfully
+creating the proxy for 2.mp4 on their machine. Combined with the earlier
+two successful missing-SAR sources at 78e79d3, all three reported source
+cases have now produced proxies across the successive candidates.
+No new WFS-PROXY trace provided yet; selected quantizer, actual pack bytes,
+frame count, elapsed time and whether size-triggered retry occurred are
+not independently confirmed. Do not infer that the original failure was
+proven to be a size limit. User asked to verify GitHub completeness before
+continuing. Verified HEAD d2f4fbe, all non-docs blobs identical to runtime
+0dfcfb1, all three delivery blobs match, both tested policy/test hashes
+match prior recorded results, and six documentation updates present.
+GitHub ZIP binary was not independently downloaded. No runtime changes.
+Next: inspect the successful creation trace if retained; do not delete
+valid cache solely to obtain it. Complete targeted seek/scrub, cache reuse,
+foreground cancellation/requeue and project lifecycle checks before
+Automatic Proxy Preparation & Status acceptance. Keep accepted rollback
+47f8466 and final OPT-2.3d/OPT-2 open.

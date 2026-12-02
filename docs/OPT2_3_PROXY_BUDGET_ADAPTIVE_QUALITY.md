@@ -8,7 +8,7 @@ Previous candidate: 78e79d385e373f0d84893e85b193c9da813189c0
 Base docs HEAD: ffa9874e197ae3634377dd69b1098a73fb2891e5
 Runtime candidate: 0dfcfb18f33de3f8c9486b19854c01c9a17a938f
 Delivery-only archive: https://github.com/Huytrhg/WaveformStudio/archive/420bdb9b4db39e883f6b0836f2e4af6059f6b985.zip
-Status: pending Windows retest.
+Status: user confirms successful proxy creation for 2.mp4 on Windows; detailed retry evidence and remaining validation pending.
 
 ## Evidence and scope
 
@@ -126,3 +126,23 @@ If ready, expect all16038 frames for 2.mp4, check scrub early/middle/end,
 reopen cache reused=true and unaffected prior video proxies. Continue
 Automatic Proxy Preparation & Status validation, not full OPT-2
 acceptance. Preserve 47f8466 rollback.
+
+## Windows retest update (2026-12-02)
+
+User confirms updating the three runtime 0dfcfb1 files and successfully
+creating the proxy for 2.mp4 on their machine. Combined with the earlier
+two successful missing-SAR sources at 78e79d3, all three reported source
+cases have now produced proxies across the successive candidates.
+No new WFS-PROXY trace provided yet; selected quantizer, actual pack bytes,
+frame count, elapsed time and whether size-triggered retry occurred are
+not independently confirmed. Do not infer that the original failure was
+proven to be a size limit. User asked to verify GitHub completeness before
+continuing. Verified HEAD d2f4fbe, all non-docs blobs identical to runtime
+0dfcfb1, all three delivery blobs match, both tested policy/test hashes
+match prior recorded results, and six documentation updates present.
+GitHub ZIP binary was not independently downloaded. No runtime changes.
+Next: inspect the successful creation trace if retained; do not delete
+valid cache solely to obtain it. Complete targeted seek/scrub, cache reuse,
+foreground cancellation/requeue and project lifecycle checks before
+Automatic Proxy Preparation & Status acceptance. Keep accepted rollback
+47f8466 and final OPT-2.3d/OPT-2 open.

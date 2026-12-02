@@ -1,6 +1,6 @@
 # WaveformStudio - conversation handoff and continuation checkpoint
 
-Last updated: 2026-12-01 (Asia/Ho_Chi_Minh)
+Last updated: 2026-12-02 (Asia/Ho_Chi_Minh)
 Repository: Huytrhg/WaveformStudio
 Authoritative development branch: feature/b4.3.3-gaussian-glow-filled
 Read this document and docs/OPTIMIZATION_ROADMAP.md before continuing. Fetch
@@ -31,7 +31,7 @@ smooth video/audio transitions. Direct detour return not independently
 successful; fresh recovery succeeded. Read OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md,
 OPT2_3_STANDBY_FRAME_BOUNDARY_RECOVERY.md and OPT2_3_STANDBY_DECODER_RECOVERY.md.
 Current Automatic Proxy Preparation & Status candidate: 0dfcfb18f33de3f8c9486b19854c01c9a17a938f (budget diagnostics/adaptive quality follow-up to 78e79d3).
-Read OPT2_3_PROXY_BUDGET_ADAPTIVE_QUALITY.md, OPT2_3_PROXY_SAR_COMPATIBILITY.md and OPT2_3_AUTOMATIC_PROXY_PREPARATION_STATUS.md; targeted Windows retest pending. Latest rollback 47f8466.
+Read OPT2_3_PROXY_BUDGET_ADAPTIVE_QUALITY.md, OPT2_3_PROXY_SAR_COMPATIBILITY.md and OPT2_3_AUTOMATIC_PROXY_PREPARATION_STATUS.md; user confirms 2.mp4 proxy creation at 0dfcfb1; remaining targeted validation pending. Latest rollback 47f8466.
 Running Handoff Clock Recovery ACCEPTED by user on 2026-11-30 for all six
 final checklist items, including always-on Snap. See OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY_ACCEPTANCE_2026-11-30.md
 and OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY.md. Earlier accepted runtime: 0ff628ea3a7c865ef4063f949b25094d57429615.
@@ -363,7 +363,7 @@ no assistant-run Windows/HLSL test. See OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-
    Read OPT2_DUAL_DECODER_PROMOTION_ACCEPTANCE_2026-12-01.md; preserve this rollback.
    Do not rerun old acceptance checklists merely to record prior results.
    Preserve root Waveform Lines Doc.md; review if relevant to future scope.
-2. Retest Proxy Budget Diagnostics & Adaptive Quality 0dfcfb1 on the remaining failing source, then complete Automatic Proxy Preparation & Status validation.
+2. 2.mp4 proxy creation confirmed at 0dfcfb1. Review successful trace if retained, then complete Automatic Proxy Preparation & Status validation.
    Read OPT2_3_AUTOMATIC_PROXY_PREPARATION_STATUS.md; preserve 47f8466 accepted rollback.
    Read OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md; OPT-2.3c is accepted. Do not repeat
    decoder tuning or old recovery tests merely to get frameDetour=true.
@@ -1001,3 +1001,23 @@ markers/exact index verified. Pure C++17 helper PASS100152 optimized
 and ASan/UBSan; exact tested hashes verified. Not original long video,
 no Qt/Windows build. Candidate pending user retest; accepted rollback
 47f8466. Automatic preparation and final OPT-2.3d/OPT-2 remain open.
+
+## Windows retest update (2026-12-02)
+
+User confirms updating the three runtime 0dfcfb1 files and successfully
+creating the proxy for 2.mp4 on their machine. Combined with the earlier
+two successful missing-SAR sources at 78e79d3, all three reported source
+cases have now produced proxies across the successive candidates.
+No new WFS-PROXY trace provided yet; selected quantizer, actual pack bytes,
+frame count, elapsed time and whether size-triggered retry occurred are
+not independently confirmed. Do not infer that the original failure was
+proven to be a size limit. User asked to verify GitHub completeness before
+continuing. Verified HEAD d2f4fbe, all non-docs blobs identical to runtime
+0dfcfb1, all three delivery blobs match, both tested policy/test hashes
+match prior recorded results, and six documentation updates present.
+GitHub ZIP binary was not independently downloaded. No runtime changes.
+Next: inspect the successful creation trace if retained; do not delete
+valid cache solely to obtain it. Complete targeted seek/scrub, cache reuse,
+foreground cancellation/requeue and project lifecycle checks before
+Automatic Proxy Preparation & Status acceptance. Keep accepted rollback
+47f8466 and final OPT-2.3d/OPT-2 open.
