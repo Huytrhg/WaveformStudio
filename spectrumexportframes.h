@@ -95,6 +95,10 @@ public:
             }
         }
         SpectrumRenderSettings timed = m_settings;
+        if(timed.mode==1){
+            timed.linesTime=double(index)/m_fps;
+            timed.linesLevel=m_analyzer->linesLevel(timeMs,timed.lines.points);
+        }
         // Phase is derived from output time, not the live preview timer.
         // The caller sets gradientPhase to its starting value.
         timed.gradientPhase = std::fmod(

@@ -45,6 +45,11 @@ inline QJsonObject makeClip(const QString &name,QJsonObject state)
         const int mode=name=="Audio Waveform"?1:name=="Circular Waveform"?2:
             name=="Filled Waveform"?3:name=="Dancing Particles"?4:0;
         state.insert("VisualMode",mode);
+        if(mode==1){
+            // The new Lines preset follows the reference's layout; loading
+            // an existing clip never rewrites its saved placement.
+            state.insert("PositionX",50);state.insert("PositionY",85);state.insert("ScalePercent",70);
+        }
     }else state.insert(enableKey(type),1);
     return {{"name",name},{"type",type},{"properties",state}};
 }
@@ -103,7 +108,7 @@ inline bool editClip(QWidget *parent,const QString &type,const QString &name,QJs
             readers.push_back([&draft,key,spin]{draft.insert(key,spin->value());return true;});
         }
     }
-    for(const auto *raw:{"SolidColor","BokehColor","BokehSecondaryColor"}){
+    for(const auto *raw:{"SolidColor","LinesColorA","LinesColorB","BokehColor","BokehSecondaryColor"}){
         const QString key=QString::fromLatin1(raw);if(groupForKey(key)!=type)continue;
         auto *button=new QPushButton(draft.value(key).toString());form->addRow(key,button);
         QObject::connect(button,&QPushButton::clicked,&dialog,[button,&dialog]{

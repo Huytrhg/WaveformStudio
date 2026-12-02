@@ -213,7 +213,7 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         mixed.close();
         for(auto &entry:sources){entry.second.pcm.reset();if(!entry.second.pcmPath.isEmpty())QFile::remove(entry.second.pcmPath);}
         if(!mixed.open(QIODevice::ReadOnly))throw QStringLiteral("Cannot reopen mixed audio cache.");
-        const auto readMixedSpectrum=[&](qint64 position){
+        const auto readMixedPcm=[&](qint64 position){
             check(control);
             const qint64 offset=position*FramesPerMs*BytesPerFrame;
             if(!mixed.seek(offset))throw QStringLiteral("Cannot seek mixed audio cache.");
@@ -221,7 +221,16 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
             const qint64 expected=std::min<qint64>(FftSize*BytesPerFrame,mixed.size()-offset);
             if(pcm.size()!=expected || expected<0)throw QStringLiteral("Cannot read mixed audio cache.");
             pcm.append(QByteArray(FftSize*BytesPerFrame-pcm.size(),'\0'));
-            return spectrumFromPcm(pcm);
+            return pcm;
+        };
+        const auto readMixedSpectrum=[&](qint64 position){return spectrumFromPcm(readMixedPcm(position));};
+        WfsLines::LevelBank linesLevels;
+        const WfsTimelineSpectrum::LinesLevelAt readLinesLevel=[&](qint64 start,qint64 position,int points){
+            if(regions.empty())return WfsLines::noAudioLevel;
+            return linesLevels.levelAt(start,position,points,[&](WfsLines::Time at)->std::optional<WfsLines::Frequencies>{
+                const auto pcm=readMixedPcm(qint64(at));
+                return WfsLines::fromStereo16(reinterpret_cast<const unsigned char*>(pcm.constData()),std::size_t(pcm.size()));
+            });
         };
         const qint64 mixMs=wall.elapsed()-probeMs-audioDecodeMs;
         const qint64 renderStartMs=wall.elapsed();
@@ -307,7 +316,7 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
                 if(composer.needsBands(position))bands=readMixedSpectrum(position);
                 fftNs+=step.nsecsElapsed();step.restart();
                 const auto output=composer.compose(input,segment.clipId,position,bands,
-                    source && source->opaque,readMixedSpectrum);
+                    source && source->opaque,readMixedSpectrum,readLinesLevel);
                 composeNs+=step.nsecsElapsed();step.restart();
                 if(output.bytesPerLine()!=o.size.width()*4)throw QStringLiteral("Invalid output frame stride.");
                 encoder.send(output.constBits(),output.sizeInBytes());

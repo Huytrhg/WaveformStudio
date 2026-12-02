@@ -762,6 +762,11 @@ public:
         const bool scheduleChanged=scheduledEffects!=scheduled;
         bool changed=scheduleChanged || timelineSpectrumVisible!=spectrumVisible ||
             timelineSpectrumLayers.size()!=layers.size();
+        if(scheduled && layers.size()==1 && layers.first().settings.mode==1){
+            changed=changed || timelineSpectrumLayers.size()!=1 ||
+                timelineSpectrumLayers.first().settings.linesTime!=layers.first().settings.linesTime ||
+                timelineSpectrumLayers.first().settings.linesLevel!=layers.first().settings.linesLevel;
+        }
         scheduledEffects=scheduled;timelineSpectrumVisible=spectrumVisible;timelineSpectrumLayers=layers;
         if(scheduleChanged)refreshAmbientTimer();
         if(scheduled){
@@ -1220,6 +1225,16 @@ public:
             changed = true;
         }
         if (changed) update();
+    }
+    bool usesLines() const{return visualMode==1;}
+    int linesPointCount() const{return linesParams.points;}
+    void setLinesParameters(const SpectrumRenderSettings &settings){
+        linesParams=settings.lines;linesColorA=settings.linesColorA;linesColorB=settings.linesColorB;update();
+    }
+    void setSourceLinesSample(double time,double level){
+        if(sourceLinesTime==time && sourceLinesLevel==level)return;
+        sourceLinesTime=time;sourceLinesLevel=level;
+        if(!scheduledEffects && visualMode==1)update();
     }
     void setCurveTravelSpeed(int value) { curveTravelSpeed = qBound(0, value, 100); update(); }
     void setCurveReleaseSpeed(int value) { curveReleaseSpeed = qBound(0, value, 100); update(); }
@@ -2057,7 +2072,14 @@ private:
 
     SpectrumRenderSettings currentRenderSettings() const
     {
+        // The shared Timeline layer owns the exact Lines time and level.
+        // Do not reconstruct them from the legacy callback-driven phase.
+        if(scheduledEffects && timelineSpectrumLayers.size()==1 &&
+           timelineSpectrumLayers.first().settings.mode==1)
+            return timelineSpectrumLayers.first().settings;
         SpectrumRenderSettings s;
+        s.lines=linesParams;s.linesColorA=linesColorA;s.linesColorB=linesColorB;
+        s.linesTime=sourceLinesTime;s.linesLevel=sourceLinesLevel;
         s.mode = visualMode;
         s.shapeReferenceWidth=scheduledEffects?WfsSpectrumShapes::TimelineReferenceWidth:0.0;
         s.positionX = positionX;
@@ -2392,6 +2414,9 @@ private:
     int curveTravelSpeed;
     int curveReleaseSpeed;
     qreal curvePhase;
+    WfsLines::Parameters linesParams;
+    QColor linesColorA=QColor(0xffffff),linesColorB=QColor(0xffe600);
+    double sourceLinesTime=0,sourceLinesLevel=WfsLines::noAudioLevel;
     int spectrumParticleSize = 35;
     QVector<QPair<qreal, QColor>> gradientStops;
 
@@ -3224,8 +3249,45 @@ MainWindow::MainWindow(QWidget *parent)
     propertiesLayout->addWidget(peakHoldToggle);
 
     addWaveSlider("GradientSpeed", "Gradient Speed", 0, 100, 0, "%");
-    addWaveSlider("CurveTravelSpeed", "Waveform Curve Travel Speed", 0, 100, 35, "%");
-    addWaveSlider("CurveReleaseSpeed", "Waveform Straighten Speed", 0, 100, 80, "%");
+    addWaveSlider("CurveTravelSpeed", "Legacy Waveform Curve Travel Speed", 0, 100, 35, "%");
+    addWaveSlider("CurveReleaseSpeed", "Legacy Waveform Straighten Speed", 0, 100, 80, "%");
+    auto *linesPanel=new QWidget;
+    propertiesLayout->addWidget(linesPanel);
+    auto *sharedSpectrumLayout=propertiesLayout;
+    propertiesLayout=new QVBoxLayout(linesPanel);
+    propertiesLayout->setContentsMargins(0,8,0,4);
+    auto *linesTitle=new QLabel("Waveform Lines - Bump");
+    linesTitle->setStyleSheet("font-weight:bold;");
+    propertiesLayout->addWidget(linesTitle);
+    auto *linesHint=new QLabel("Lines uses the controls below plus Position, Scale and Opacity. Shared Bars, Gradient, Sensitivity and Glow controls are not used by the new curve.");
+    linesHint->setWordWrap(true);propertiesLayout->addWidget(linesHint);
+    addWaveSlider("LinesPoints","Sample points",16,160,64,"");
+    addWaveSlider("LinesBumpCount","Bump count",1,2,2,"");
+    addWaveSlider("LinesAmplitude","Amplitude",10,250,100,"%");
+    addWaveSlider("LinesMoveSpeed","Move speed (10 = 1x)",1,100,10,"");
+    addWaveSlider("LinesShapeSpeed","Shape speed (10 = 1x)",1,100,10,"");
+    addWaveSlider("LinesLag","Phase lag",0,100,12," x 0.01s");
+    addWaveSlider("LinesGlow","Lines neon (10 = 1x)",0,100,10,"");
+    const auto addLinesColor=[this,effectBindings,&propertiesLayout](const QString &key,const QString &label,const QString &initial){
+        auto *button=new QPushButton;
+        const auto set=[button,label](const QString &value){
+            button->setProperty("linesColor",value);button->setText(label+": "+value);
+        };
+        set(initial);propertiesLayout->addWidget(button);
+        effectBindings->add(key,[button]{return QJsonValue(button->property("linesColor").toString());},
+            [set](const QJsonValue &v){set(v.toString());});
+        connect(button,&QPushButton::clicked,this,[this,button,set]{
+            const auto c=QColorDialog::getColor(QColor(button->property("linesColor").toString()),this,
+                tr("Select Lines color"),QColorDialog::ShowAlphaChannel);
+            if(c.isValid()){set(c.name(QColor::HexArgb));emit effectPropertiesChanged();}
+        });
+    };
+    addLinesColor("LinesColorA","Color A","#ffffffff");
+    addLinesColor("LinesColorB","Color B","#ffffe600");
+    propertiesLayout=sharedSpectrumLayout;
+    linesPanel->setVisible(visualModeCombo->currentIndex()==1);
+    connect(visualModeCombo,qOverload<int>(&QComboBox::currentIndexChanged),linesPanel,
+        [linesPanel](int index){linesPanel->setVisible(index==1);});
 
     // Local alias: class members cannot be captured directly by lambdas.
     auto overlay = editorPalette;
@@ -3999,6 +4061,11 @@ MainWindow::MainWindow(QWidget *parent)
             const QVector<float> values = spectrumAnalyzer->spectrumAt(
                 static_cast<int>(player->position()), 64);
             spectrumOverlay->setBands(values);
+            if(spectrumOverlay->usesLines()){
+                const auto pos=player->position();
+                spectrumOverlay->setSourceLinesSample(pos/1000.0,
+                    spectrumAnalyzer->linesLevel(pos,spectrumOverlay->linesPointCount()));
+            }
             spectrumOverlay->advanceGradient(0.05);
         }
     });
@@ -4031,6 +4098,12 @@ MainWindow::MainWindow(QWidget *parent)
             static_cast<int>(player->position()), 64);
         spectrumDisplay->setBands(values);
         spectrumOverlay->setBands(values);
+        if(spectrumOverlay->usesLines()){
+            const auto pos=player->position();
+            const double level=spectrumAnalyzer->linesLevel(pos,spectrumOverlay->linesPointCount());
+            spectrumOverlay->setSourceLinesSample(pos/1000.0,level);
+            spectrumDisplay->setSourceLinesSample(pos/1000.0,level);
+        }
         spectrumTimer->start();
         statusBar()->showMessage("Spectrum Analyzer ready — 64 frequency bands", 5000);
     });
@@ -5175,6 +5248,11 @@ void MainWindow::togglePlayback()
 void MainWindow::updatePosition(qint64 position)
 {
     if(timelinePlayback && timelinePlayback->active())return;
+    if(spectrumOverlay->usesLines() && player->playbackState()!=QMediaPlayer::PlayingState){
+        const double level=spectrumAnalyzer->linesLevel(position,spectrumOverlay->linesPointCount());
+        spectrumOverlay->setSourceLinesSample(position/1000.0,level);
+        spectrumDisplay->setSourceLinesSample(position/1000.0,level);
+    }
     if (!isSeeking) {
         QSignalBlocker blocker(positionSlider);
 
@@ -5325,6 +5403,10 @@ void applyEffectState(SpectrumDisplay *display,const QJsonObject &state,const QJ
         if(changed("GradientSpeed"))display->setGradientSpeed(state.value("GradientSpeed").toInt());
         if(changed("CurveTravelSpeed"))display->setCurveTravelSpeed(state.value("CurveTravelSpeed").toInt());
         if(changed("CurveReleaseSpeed"))display->setCurveReleaseSpeed(state.value("CurveReleaseSpeed").toInt());
+        if(changed("LinesPoints")||changed("LinesBumpCount")||changed("LinesAmplitude")||
+           changed("LinesMoveSpeed")||changed("LinesShapeSpeed")||changed("LinesLag")||
+           changed("LinesGlow")||changed("LinesColorA")||changed("LinesColorB"))
+            display->setLinesParameters(WfsTimelineVisual::spectrumClipSettings(state,0));
         if(changed("BokehCount"))display->setBokehCount(state.value("BokehCount").toInt());
         if(changed("BokehSize"))display->setBokehSize(state.value("BokehSize").toInt());
         if(changed("BokehSpeed"))display->setBokehSpeed(state.value("BokehSpeed").toInt());
@@ -5473,7 +5555,8 @@ void MainWindow::applyTimelineEffects(const WfsEffectPlan::Plan &plan,qint64 pos
     for(const auto *item:active)if(item->type=="Spectrum"){
         spectrumIds.insert(item->id);
         layers.append(WfsTimelineSpectrum::layerAt(timelineSpectrumBank,*item,
-            timelineEffectCache.value(quint64(item->id)),position,sample,spectrumReady));
+            timelineEffectCache.value(quint64(item->id)),position,sample,spectrumReady,
+            [this](qint64 start,qint64 at,int points){return timelineAudio->linesLevel(start,at,points);}));
     }
     if(spectrumReady)timelineSpectrumBank.retain(spectrumIds);
     spectrumOverlay->setTimelineEffectLayers(plan.scheduled,!layers.isEmpty(),layers);

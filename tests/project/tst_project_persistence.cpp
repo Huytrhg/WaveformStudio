@@ -30,6 +30,20 @@ QJsonObject firstClip(const QJsonObject &r){return r["timeline"].toObject()["tra
 class ProjectPersistenceTest : public QObject {
     Q_OBJECT
 private slots:
+    void linesOptionalProperties(){
+        auto old=WfsEffects::propertiesForStorage(WfsEffects::defaultProperties());
+        QVERIFY(!old.contains("LinesPoints"));QVERIFY(!old.contains("LinesColorA"));
+        QString error;QVERIFY2(WfsEffects::validate(old,&error),qPrintable(error));
+        auto restored=WfsEffects::withSpectrumSensitivityDefault(old);
+        QCOMPARE(restored.value("LinesPoints").toInt(),64);
+        QCOMPARE(restored.value("LinesColorB").toString(),QStringLiteral("#ffffe600"));
+        restored.insert("LinesPoints",160);restored.insert("LinesBumpCount",1);
+        restored.insert("LinesColorA","#ff123456");
+        QVERIFY2(WfsEffects::validate(restored,&error),qPrintable(error));
+        const auto stored=WfsEffects::propertiesForStorage(restored);
+        QCOMPARE(WfsEffects::withSpectrumSensitivityDefault(stored),restored);
+        restored.insert("LinesPoints",161);QVERIFY(!WfsEffects::validate(restored,&error));
+    }
     void roundTripAndUndo() {
         QTemporaryDir dir;QVERIFY(dir.isValid());auto original=sample(dir.path());QString error;
         const QString p=dir.filePath("project.wfsproject");Document loaded;

@@ -175,7 +175,7 @@ private slots:
         const QVector<float> bands(64,0.8f);
         QImage transparent(size,QImage::Format_ARGB32_Premultiplied);
         transparent.fill(Qt::transparent);
-        for(int mode:{1,3}){
+        for(int mode:{3}){
             SpectrumRenderSettings s;
             s.mode=mode;s.positionY=50;s.opacity=100;s.gradient=false;
             s.solidColor=Qt::white;s.glowRadius=0;s.glowIntensity=100;s.curvePhase=0.25;
@@ -207,6 +207,55 @@ private slots:
             const auto other=SpectrumRenderer::renderOverlay(QSize(321,181),QVector<float>(64,0.2f),s);
             QVERIFY(!other.isNull());
             QCOMPARE(SpectrumRenderer::renderOverlay(size,bands,s),low);
+        }
+    }
+    void linesBumpRenderer(){
+        const QSize size(320,180);
+        const QVector<float> bands(64,0.8f);
+        SpectrumRenderSettings s;s.mode=1;s.positionY=50;s.opacity=100;
+        s.linesTime=0.1;s.linesLevel=0.5;
+        const auto first=SpectrumRenderer::renderOverlay(size,bands,s);
+        QVERIFY(!first.isNull());
+        s.glow=100;s.glowRadius=100;s.glowIntensity=100;s.gradient=false;s.solidColor=Qt::red;
+        QCOMPARE(SpectrumRenderer::renderOverlay(size,bands,s),first);
+        s.linesTime=0.5;
+        QVERIFY(SpectrumRenderer::renderOverlay(size,bands,s)!=first);
+        s.linesTime=0.1;s.lines.glow=0;
+        QVERIFY(SpectrumRenderer::renderOverlay(size,bands,s)!=first);
+        s.lines.glow=1;s.linesColorB=Qt::green;
+        QVERIFY(SpectrumRenderer::renderOverlay(size,bands,s)!=first);
+        s.linesColorB=QColor(0xffe600);
+        SpectrumRenderer::renderOverlay(QSize(321,181),bands,s);
+        QCOMPARE(SpectrumRenderer::renderOverlay(size,bands,s),first);
+        s.opacity=0;QImage transparent(size,QImage::Format_ARGB32_Premultiplied);transparent.fill(Qt::transparent);
+        QCOMPARE(SpectrumRenderer::renderOverlay(size,bands,s),transparent);
+    }
+    void linesTimelineTimeParity(){
+        auto doc=WfsProject::emptyDocument();const QSize size(160,90);
+        auto clip=spectrum(1,17,3000,1);
+        auto props=QJsonDocument::fromJson(QByteArray::fromStdString(clip.effectJson)).object();
+        props["LinesPoints"]=64;props["LinesAmplitude"]=135;props["LinesColorB"]="#ff00ffaa";
+        clip.effectJson=QJsonDocument(props).toJson(QJsonDocument::Compact).toStdString();
+        doc.timeline.tracks[2].clips={clip};
+        QImage source(size,QImage::Format_RGBA8888);source.fill(Qt::black);
+        const auto bands=[](qint64){return QVector<float>(64,0.4f);};
+        const auto freq=[](WfsLines::Time t)->std::optional<WfsLines::Frequencies>{
+            WfsLines::Frequencies f;for(int i=0;i<WfsLines::usableBins;++i)f[i]=double((t+i*7)%256);
+            return f;
+        };
+        QImage reference;
+        for(int fps:{24,30,60}){
+            FrameComposer composer(size,fps,doc.timeline);WfsLines::LevelBank levels;
+            const WfsTimelineSpectrum::LinesLevelAt level=[&](qint64 start,qint64 pos,int points){
+                return levels.levelAt(start,pos,points,freq);
+            };
+            // Different visitation patterns, same timeline timestamp.
+            composer.compose(source,0,1000,bands(1000),false,bands,level);
+            composer.compose(source,0,1000+1000/fps,bands(1000),false,bands,level);
+            const auto at=composer.compose(source,0,2000,bands(2000),false,bands,level);
+            if(reference.isNull())reference=at;else QCOMPARE(at,reference);
+            composer.compose(source,0,500,bands(500),false,bands,level);
+            QCOMPARE(composer.compose(source,0,2000,bands(2000),false,bands,level),reference);
         }
     }
     void sharedGlowTexture(){

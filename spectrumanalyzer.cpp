@@ -191,6 +191,7 @@ void SpectrumAnalyzer::analyzeFile(const QString &videoFile)
 void SpectrumAnalyzer::stop()
 {
     parsingOutput = false;
+    linesLevels_.reset();
 
     if (process->state() != QProcess::NotRunning) {
         process->kill();
@@ -473,4 +474,23 @@ QVector<float> SpectrumAnalyzer::computeSpectrum(
     }
 
     return result;
+}
+
+double SpectrumAnalyzer::linesLevel(qint64 positionMs,int points)
+{
+    if(!ready || pcmData.isEmpty() || audioChannels!=2)return WfsLines::noAudioLevel;
+    return linesLevels_.levelAt(0,positionMs,points,[this](WfsLines::Time at)->std::optional<WfsLines::Frequencies>{
+        const qint64 samples=pcmData.size()/(2*int(sizeof(float)));
+        const qint64 start=qBound<qint64>(0,qint64(at)*audioSampleRate/1000-WfsLines::fftSize/2,
+            qMax<qint64>(0,samples-WfsLines::fftSize));
+        return WfsLines::frequencies([&](int i){
+            const qint64 offset=(start+i)*2*int(sizeof(float));
+            float left=0,right=0;
+            if(offset+2*int(sizeof(float))<=pcmData.size()){
+                std::memcpy(&left,pcmData.constData()+offset,sizeof(float));
+                std::memcpy(&right,pcmData.constData()+offset+sizeof(float),sizeof(float));
+            }
+            return 0.5*(double(left)+double(right));
+        });
+    });
 }

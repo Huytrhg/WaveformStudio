@@ -44,12 +44,12 @@ void TimelineAudio::reset()
     }
     decoding_.clear();
     for(auto &pair:cache_){pair.second->pcm.close();QFile::remove(pair.second->filename);}
-    cache_.clear();regions_.clear();regionIndex_.rebuild(regions_,FramesPerMs);totalBytes_=0;deviceFailed_=false;resetting_=false;
+    linesLevels_.reset();cache_.clear();regions_.clear();regionIndex_.rebuild(regions_,FramesPerMs);totalBytes_=0;deviceFailed_=false;resetting_=false;
 }
 void TimelineAudio::setTimeline(const WfsProject::Timeline &timeline,bool preview)
 {
     auto next=preview?WfsAudioRules::build(timeline,WfsVideoPlan::build(timeline)):std::vector<Region>{};
-    if(next!=regions_){suspendWithReason("regions-changed");regions_=std::move(next);regionIndex_.rebuild(regions_,FramesPerMs);}
+    if(next!=regions_){linesLevels_.reset();suspendWithReason("regions-changed");regions_=std::move(next);regionIndex_.rebuild(regions_,FramesPerMs);}
     for(const auto &track:timeline.tracks){
         const auto kind=WfsProject::effectiveTrackKind(track);
         if(kind!="Audio" && !(preview && kind=="Video"))continue;
@@ -143,7 +143,7 @@ void TimelineAudio::finalizeDecode(const ScanResult &result)
     if(result.ok && result.frames*BytesPerFrame<=decodeLimit_ &&
         entry.pcm.open(QIODevice::ReadOnly)){
         entry.frames=result.frames;entry.bytes=result.frames*BytesPerFrame;totalBytes_+=entry.bytes;
-        entry.peaks=result.peaks;entry.ready=true;
+        entry.peaks=result.peaks;entry.ready=true;linesLevels_.reset();
         emit waveformReady(path,entry.peaks);
         emit notice(tr("Audio cache ready: %1").arg(QFileInfo(path).fileName()));
         if(importPath_==path)completeImport(path,entry);
@@ -289,4 +289,17 @@ QVector<float> TimelineAudio::spectrum(qint64 position)
     const auto pcm=mix(position*FramesPerMs,FftSize);
     const auto values=WfsTimelineFft::bands(reinterpret_cast<const unsigned char*>(pcm.constData()),std::size_t(pcm.size()));
     return QVector<float>(values.begin(),values.end());
+}
+double TimelineAudio::linesLevel(qint64 start,qint64 position,int points)
+{
+    if(regions_.empty())return WfsLines::noAudioLevel;
+    return linesLevels_.levelAt(start,position,points,[this](WfsLines::Time at)->std::optional<WfsLines::Frequencies>{
+        const qint64 frame=qint64(at)*FramesPerMs;
+        for(const auto i:regionIndex_.overlap(frame,frame+WfsLines::fftSize)){
+            const auto it=cache_.find(pathText(regions_[i].path));
+            if(it==cache_.end() || !it->second->ready)return std::nullopt;
+        }
+        const auto pcm=mix(frame,WfsLines::fftSize);
+        return WfsLines::fromStereo16(reinterpret_cast<const unsigned char*>(pcm.constData()),std::size_t(pcm.size()));
+    });
 }

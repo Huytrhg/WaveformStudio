@@ -4,6 +4,7 @@
 #include "timelinevisualsettings.h"
 #include "timelineeffectplan.h"
 #include "effectprojectstate.h"
+#include <functional>
 namespace WfsTimelineSpectrum {
 inline Bands fromVector(const QVector<float> &values){
     Bands result{};
@@ -18,9 +19,10 @@ struct Layer {
     SpectrumRenderSettings settings;
     QVector<float> bands,peaks;
 };
+using LinesLevelAt=std::function<double(qint64,qint64,int)>;
 template<class Sample>
 Layer layerAt(Bank &bank,const WfsEffectPlan::Item &item,const QJsonObject &base,
-              qint64 position,Sample &&sample,bool ready=true){
+              qint64 position,Sample &&sample,bool ready=true,const LinesLevelAt &linesLevelAt={}){
     const auto propertiesAt=[&](Time at){
         return item.animation.curves.empty()?base:WfsEffects::animatedProperties(
             base,item.animation,at-item.start,item.end-item.start);
@@ -28,6 +30,8 @@ Layer layerAt(Bank &bank,const WfsEffectPlan::Item &item,const QJsonObject &base
     Layer layer;
     layer.settings=WfsTimelineVisual::spectrumClipSettings(propertiesAt(position),position-item.start);
     if(!ready)return layer;
+    if(layer.settings.mode==1 && linesLevelAt)
+        layer.settings.linesLevel=linesLevelAt(qint64(item.start),position,layer.settings.lines.points);
     const auto &state=bank.evaluate(item.id,item.start,position,sample,[&](Time at){
         const auto props=propertiesAt(at);
         return Response{props.value("VisualMode").toInt(),props.value("CurveReleaseSpeed").toInt(),

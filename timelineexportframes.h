@@ -78,7 +78,8 @@ public:
     qint64 directFrames() const{return directFrames_;}
     using SampleAt=std::function<QVector<float>(qint64)>;
     QImage compose(const QImage &source,std::uint64_t videoId,qint64 pos,const QVector<float> &bands,
-                   bool knownOpaque=false,const SampleAt &sampleAt={}){
+                   bool knownOpaque=false,const SampleAt &sampleAt={},
+                   const WfsTimelineSpectrum::LinesLevelAt &linesLevelAt={}){
         struct Active{const WfsEffectPlan::Item *item;QJsonObject properties;};
         std::vector<Active> active;
         const auto activeItems=effects_.at(pos);
@@ -164,7 +165,7 @@ public:
         for(auto it=active.rbegin();it!=active.rend();++it)if(it->item->type=="Spectrum"){
             present.insert(it->item->id);
             const auto layer=WfsTimelineSpectrum::layerAt(spectra_,*it->item,
-                snapshots_.at(it->item->id),pos,sample);
+                snapshots_.at(it->item->id),pos,sample,true,linesLevelAt);
             SpectrumRenderer::paint(p,canvas,layer.bands,layer.settings,
                 layer.settings.peakHold?layer.peaks:QVector<float>{});
         }

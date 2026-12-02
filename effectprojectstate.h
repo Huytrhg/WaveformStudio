@@ -25,6 +25,13 @@ inline constexpr IntSpec integerSpecs[] = {
     {"GradientSpeed", 0, 100, 0},
     {"CurveTravelSpeed", 0, 100, 35},
     {"CurveReleaseSpeed", 0, 100, 80},
+    {"LinesPoints", 16, 160, 64},
+    {"LinesBumpCount", 1, 2, 2},
+    {"LinesAmplitude", 10, 250, 100},
+    {"LinesMoveSpeed", 1, 100, 10},
+    {"LinesShapeSpeed", 1, 100, 10},
+    {"LinesLag", 0, 100, 12},
+    {"LinesGlow", 0, 100, 10},
     {"BokehCount", 4, 100, 28},
     {"BokehSize", 1, 100, 35},
     {"BokehSpeed", 0, 100, 35},
@@ -107,24 +114,39 @@ inline QJsonObject defaultProperties()
     QJsonObject o;
     for (const auto &spec : integerSpecs) o.insert(QString::fromLatin1(spec.key),spec.initial);
     o.insert("SolidColor","#ff35b8ff");
+    o.insert("LinesColorA","#ffffffff");
+    o.insert("LinesColorB","#ffffe600");
     o.insert("BokehColor","#ffa9d9ff");
     o.insert("BokehSecondaryColor","#ffe8a5ff");
     o.insert("SpectrumGradient",defaultSpectrumGradient());
     o.insert("EdgeGlowGradient",defaultEdgeGradient());
     return o;
 }
-// Optional extension to old project snapshots. Missing only this new
-// field means the original response; malformed explicit values are rejected.
+// Backward-compatible defaults for the optional Spectrum extensions.
+// Keep the established function name for existing readers/bindings.
+// Explicit malformed values are still rejected, never repaired here.
 inline QJsonObject withSpectrumSensitivityDefault(QJsonObject state)
 {
     if(!state.contains("SpectrumSensitivity"))state.insert("SpectrumSensitivity",50);
+    for(const auto &spec:integerSpecs){
+        const auto key=QString::fromLatin1(spec.key);
+        if(key.startsWith("Lines") && !state.contains(key))state.insert(key,spec.initial);
+    }
+    if(!state.contains("LinesColorA"))state.insert("LinesColorA","#ffffffff");
+    if(!state.contains("LinesColorB"))state.insert("LinesColorB","#ffffe600");
     return state;
 }
-// Neutral response remains readable by the previous strict property schema.
-// Non-neutral values (or new animation curves) require the updated app.
+// Default-valued extensions need not be stored. Non-default Lines fields
+// (or their animation curves) require the new reader.
 inline QJsonObject propertiesForStorage(QJsonObject state)
 {
     if(state.value("SpectrumSensitivity")==QJsonValue(50))state.remove("SpectrumSensitivity");
+    for(const auto &spec:integerSpecs){
+        const auto key=QString::fromLatin1(spec.key);
+        if(key.startsWith("Lines") && state.value(key)==QJsonValue(spec.initial))state.remove(key);
+    }
+    if(state.value("LinesColorA")==QJsonValue(QStringLiteral("#ffffffff")))state.remove("LinesColorA");
+    if(state.value("LinesColorB")==QJsonValue(QStringLiteral("#ffffe600")))state.remove("LinesColorB");
     return state;
 }
 inline bool validColor(const QJsonValue &v)
@@ -160,7 +182,7 @@ inline bool validate(const QJsonObject &input, QString *error=nullptr)
     const auto o=withSpectrumSensitivityDefault(input);
     if (error) error->clear();
     const auto fail=[error](const QString &reason){if(error)*error=reason;return false;};
-    if (o.size()!=qsizetype(sizeof(integerSpecs)/sizeof(integerSpecs[0])+5))
+    if (o.size()!=qsizetype(sizeof(integerSpecs)/sizeof(integerSpecs[0])+7))
         return fail(QStringLiteral("Effect configuration has missing or unknown properties."));
     for (const auto &spec : integerSpecs) {
         const auto key=QString::fromLatin1(spec.key);
@@ -169,7 +191,7 @@ inline bool validate(const QJsonObject &input, QString *error=nullptr)
         if (!v.isDouble() || !std::isfinite(n) || std::floor(n)!=n || n<spec.minimum || n>spec.maximum)
             return fail(QStringLiteral("Invalid effect property: %1").arg(key));
     }
-    for (const auto *key : {"SolidColor","BokehColor","BokehSecondaryColor"})
+    for (const auto *key : {"SolidColor","LinesColorA","LinesColorB","BokehColor","BokehSecondaryColor"})
         if (!validColor(o.value(QString::fromLatin1(key))))
             return fail(QStringLiteral("Invalid effect color: %1").arg(QString::fromLatin1(key)));
     for (const auto *key : {"SpectrumGradient","EdgeGlowGradient"})
@@ -199,7 +221,7 @@ inline bool animatable(const IntSpec &spec)
 {
     const QString key=QString::fromLatin1(spec.key);
     return !(spec.minimum==0 && spec.maximum==1) && key!="VisualMode" && key!="ColorMode" &&
-        key!="Interpolation" && key!="BokehShape" && key!="BokehDirection";
+        key!="Interpolation" && key!="BokehShape" && key!="BokehDirection" && key!="LinesBumpCount" && key!="LinesPoints";
 }
 inline bool validateAnimation(const QString &type,const WfsAnimation::Settings &animation)
 {

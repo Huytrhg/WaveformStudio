@@ -20,6 +20,7 @@
 #include <cstring>
 #include "spectrumshapegeometry.h"
 #include "spectrumglowblur.h"
+#include "spectrumlinespainter.h"
 
 struct SpectrumRenderSettings {
     int mode = 0; // 0 Bars, 1 Lines, 2 Circular, 3 Filled, 4 Dancing Particles
@@ -36,7 +37,10 @@ struct SpectrumRenderSettings {
     // B4.3.4: independent horizontal travel phase for the four-line waveform.
     int curveTravelSpeed = 35;
     int curveReleaseSpeed = 80; // 0 slow release, 100 near-instant release
-    qreal curvePhase = 0;
+    qreal curvePhase = 0; // Legacy project fields retained; Lines uses its own time.
+    WfsLines::Parameters lines;
+    double linesTime=0,linesLevel=WfsLines::noAudioLevel;
+    QColor linesColorA=QColor(0xffffff),linesColorB=QColor(0xffe600);
     QColor solidColor = QColor(0x35B8FF);
     QVector<QPair<qreal, QColor>> stops = {
         {0.0, QColor(0x00D5FF)},
@@ -124,16 +128,27 @@ public:
                       const QVector<float> &bands, const SpectrumRenderSettings &s,
                       const QVector<float> &peaks = {},
                                 QImage::Format outputFormat = QImage::Format_ARGB32_Premultiplied) {
-        if (bands.isEmpty() || stage.width() < 2 || stage.height() < 2) return;
+        if ((bands.isEmpty() && s.mode!=1) || stage.width() < 2 || stage.height() < 2) return;
         p.save();
         p.setRenderHint(QPainter::Antialiasing);
         p.setClipRect(stage);
         p.setOpacity(qBound(0, s.opacity, 100) / 100.0);
+        // Lines has its own deterministic four strokes and neon, not the
+        // common Bars/Filled glow or FFT-band shape path.
+        if(s.mode==1){
+            if(s.opacity>0){
+                const double ref=WfsSpectrumShapes::TimelineReferenceWidth;
+                const auto g=WfsLines::geometry(stage.left(),stage.top(),stage.width(),stage.height(),
+                    s.positionX,s.positionY,s.scale,s.linesTime,s.linesLevel,s.lines,ref);
+                WfsLines::paint(p,stage,g,s.linesColorA,s.linesColorB,ref);
+            }
+            p.restore();return;
+        }
         // OPT-2: preserve the existing full-canvas, two-pass soft halo and
         // crisp foreground geometry for Lines/Filled, without recomputing
         // each pixel's neighbourhood or allocating two images every frame.
         if (s.glow > 0 && s.glowIntensity > 0 &&
-            (s.mode == 1 || s.mode == 3)) {
+            s.mode == 3) {
             SpectrumRenderSettings coreSettings = s;
             coreSettings.glow = 0;
             const qreal haloOpacity = WfsGlowBlur::strength(s.opacity, s.glow, s.glowIntensity);
@@ -234,100 +249,6 @@ public:
                 else
                     p.drawRoundedRect(r,radius,radius,Qt::AbsoluteSize);
             });
-        } else if (s.mode == 1) {
-            // B4.3.6: a single localized pulse travels left-to-right once per
-            // phase cycle. Its two mirrored contours meet at both line ends;
-            // there is deliberately no center-axis stroke.
-            const int segments = 192;
-            qreal phase = std::fmod(s.curvePhase, 1.0);
-            if (phase < 0.0) phase += 1.0;
-            const qreal lineWidth = qMax<qreal>(1.1,
-                stage.width() * 0.00155 * s.thickness / 75.0);
-
-            // Favor the upper 40% of FFT bands. Squared weighting emphasizes
-            // stronger high-frequency energy without letting bass dominate.
-            const int firstHighBand = qBound(0, int(bands.size() * 0.60),
-                                             bands.size() - 1);
-            qreal energySum = 0.0;
-            qreal weightSum = 0.0;
-            for (int i = firstHighBand; i < bands.size(); ++i) {
-                const qreal position = qreal(i - firstHighBand) /
-                    qMax(1, bands.size() - 1 - firstHighBand);
-                const qreal weight = 0.65 + 0.70 * position;
-                const qreal value = qBound(0.0, qreal(bands[i]), 1.0);
-                energySum += value * value * weight;
-                weightSum += weight;
-            }
-            const qreal highEnergy = weightSum > 0.0
-                ? qBound(0.0, qSqrt(energySum / weightSum), 1.0) : 0.0;
-
-            // One full-width travel is one pulse. The visible curved footprint
-            // spans half the line; it fades/straightens as it advances.
-            const qreal pulseCenter = startX + maxW * phase;
-            const qreal pulseHalfWidth = maxW * 0.25;
-            const qreal releaseExponent = 0.65 +
-                3.35 * qBound(0, s.curveReleaseSpeed, 100) / 100.0;
-            const qreal release = qPow(qMax<qreal>(0.0, 1.0 - phase),
-                                       releaseExponent);
-            const qreal pulseAmplitude = maxH * 0.46 * highEnergy * release;
-
-            QVector<QPointF> upperPoints, lowerPoints;
-            upperPoints.reserve(segments + 1);
-            lowerPoints.reserve(segments + 1);
-            for (int i = 0; i <= segments; ++i) {
-                const qreal t = qreal(i) / segments;
-                const qreal x = startX + maxW * t;
-                const qreal normalized = (x - pulseCenter) /
-                    qMax<qreal>(1.0, pulseHalfWidth);
-                qreal shape = 0.0;
-                if (qAbs(normalized) < 1.0) {
-                    // Compact cosine bell: smooth at the shoulders and zero
-                    // outside a footprint whose full width is half the line.
-                    shape = 0.5 + 0.5 * qCos(M_PI * normalized);
-                    shape = shape * shape;
-                }
-                // Both endpoints are pinned to the same baseline so the two
-                // mirrored paths always close together at the line ends.
-                const qreal endpointFade = qPow(qMax<qreal>(0.0,
-                    qSin(M_PI * t)), 0.35);
-                const qreal amplitude = pulseAmplitude * shape * endpointFade;
-                upperPoints.push_back(QPointF(x, cy - amplitude));
-                lowerPoints.push_back(QPointF(x, cy + amplitude));
-            }
-
-            auto makePulsePath = [](const QVector<QPointF> &points) {
-                QPainterPath path;
-                if (points.isEmpty()) return path;
-                path.moveTo(points.first());
-                for (int i = 1; i < points.size(); ++i) {
-                    const QPointF midpoint((points[i - 1].x() + points[i].x()) * 0.5,
-                                           (points[i - 1].y() + points[i].y()) * 0.5);
-                    path.quadTo(points[i - 1], midpoint);
-                }
-                path.lineTo(points.last());
-                return path;
-            };
-            const QPainterPath upper = makePulsePath(upperPoints);
-            const QPainterPath lower = makePulsePath(lowerPoints);
-            const QLinearGradient gradient = horizontalGradient();
-
-            p.setBrush(Qt::NoBrush);
-            p.setPen(QPen(gradient, lineWidth, Qt::SolidLine,
-                          Qt::RoundCap, Qt::RoundJoin));
-            if (s.glow > 0 && s.glowIntensity > 0) {
-                QColor halo = bandColor(bands.size() - 1, bands.size(), s);
-                halo.setAlpha(qBound(0, qRound(22.0 * s.glow *
-                    s.glowIntensity / 10000.0), 22));
-                p.setPen(QPen(halo, lineWidth + 2.0 +
-                    5.0 * s.glowRadius / 100.0, Qt::SolidLine,
-                    Qt::RoundCap, Qt::RoundJoin));
-                p.drawPath(upper);
-                p.drawPath(lower);
-                p.setPen(QPen(gradient, lineWidth, Qt::SolidLine,
-                              Qt::RoundCap, Qt::RoundJoin));
-            }
-            p.drawPath(upper);
-            p.drawPath(lower);
         } else if (s.mode == 2) {
             const qreal radius = qMin(stage.width(), stage.height()) * 0.17 * s.scale / 72.0;
             const qreal barMax = qMin(stage.width(), stage.height()) * 0.12 *
@@ -371,7 +292,7 @@ public:
                 const qreal taper = s.mode == 3 ?
                     qMin(qBound(0.0, t / 0.08, 1.0),
                          qBound(0.0, (1.0 - t) / 0.08, 1.0)) : 1.0;
-                const qreal amp = qMax(s.mode == 1 ? 0.75 : 0.0,
+                const qreal amp = qMax(0.0,
                     sample(bands, qreal(i) * (bands.size() - 1) / (n - 1)) *
                     maxH * 0.46 * taper);
                 const qreal x = startX + maxW * t;
@@ -380,38 +301,21 @@ public:
             }
             const QPainterPath top = smoothPath(upper), bottom = smoothPath(lower);
             const QLinearGradient gradient = horizontalGradient();
-            if (s.mode == 1) {
-                if (s.glow > 0 && s.glowIntensity > 0) {
-                    QColor halo = bandColor(bands.size() / 2, bands.size(), s);
-                    halo.setAlpha(qBound(0, qRound(22.0 * s.glow *
-                        s.glowIntensity / 10000.0), 22));
-                    p.setPen(QPen(halo, 1.2 + 5.0 * s.glowRadius / 100.0));
-                    p.setBrush(Qt::NoBrush);
-                    p.drawPath(top);
-                    p.drawPath(bottom);
-                }
-                p.setPen(QPen(gradient, qMax(1.25,
-                    stage.width() * 0.0018 * s.thickness / 75.0),
-                    Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-                p.drawPath(top);
-                p.drawPath(bottom);
-            } else {
-                QPainterPath filled = top;
-                for (int i = lower.size() - 1; i >= 0; --i)
-                    filled.lineTo(lower[i]);
-                filled.closeSubpath();
-                p.setPen(Qt::NoPen);
-                p.setBrush(gradient);
+            QPainterPath filled = top;
+            for (int i = lower.size() - 1; i >= 0; --i)
+                filled.lineTo(lower[i]);
+            filled.closeSubpath();
+            p.setPen(Qt::NoPen);
+            p.setBrush(gradient);
+            p.drawPath(filled);
+            if (s.glow > 0 && s.glowIntensity > 0) {
+                QColor halo = bandColor(bands.size() / 2, bands.size(), s);
+                halo.setAlpha(qBound(0, qRound(60.0 * s.glow *
+                    s.glowIntensity / 10000.0), 60));
+                p.setPen(QPen(halo, 2.0 + 16.0 * s.glowRadius / 100.0,
+                              Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+                p.setBrush(Qt::NoBrush);
                 p.drawPath(filled);
-                if (s.glow > 0 && s.glowIntensity > 0) {
-                    QColor halo = bandColor(bands.size() / 2, bands.size(), s);
-                    halo.setAlpha(qBound(0, qRound(60.0 * s.glow *
-                        s.glowIntensity / 10000.0), 60));
-                    p.setPen(QPen(halo, 2.0 + 16.0 * s.glowRadius / 100.0,
-                                  Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-                    p.setBrush(Qt::NoBrush);
-                    p.drawPath(filled);
-                }
             }
         }
         p.restore();
@@ -442,7 +346,7 @@ public:
                                   const SpectrumRenderSettings &settings,
                                   const QVector<float> &peaks = {},
                                   QImage::Format outputFormat = QImage::Format_ARGB32_Premultiplied) {
-        if (size.isEmpty() || bands.isEmpty()) return false;
+        if (size.isEmpty() || (bands.isEmpty() && settings.mode!=1)) return false;
         if (image.size() != size || image.format() != outputFormat)
             image = QImage(size, outputFormat);
         if (image.isNull()) return false;

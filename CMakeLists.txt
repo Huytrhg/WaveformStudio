@@ -74,6 +74,9 @@ qt_add_executable(WaveformStudio
     spectrumanalyzer.cpp
     spectrumanalyzer.h
     spectrumrenderer.h
+    spectrumlinespolicy.h
+    spectrumlinesaudio.h
+    spectrumlinespainter.h
     spectrumglowblur.h
     spectrumshapegeometry.h
     spectrumexportframes.h

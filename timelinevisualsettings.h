@@ -26,6 +26,16 @@ inline SpectrumRenderSettings spectrumClipSettings(const QJsonObject &o,qint64 t
     s.curveTravelSpeed=n("CurveTravelSpeed");s.curveReleaseSpeed=n("CurveReleaseSpeed");
     s.gradientPhase=std::fmod(time/1000.0*n("GradientSpeed")/100.0*0.45,2.0);
     s.curvePhase=std::fmod(time/1000.0*n("CurveTravelSpeed")/100.0*0.42,1.0);
+    s.lines.points=o.value("LinesPoints").toInt(64);
+    s.lines.bumps=o.value("LinesBumpCount").toInt(2);
+    s.lines.amplitude=o.value("LinesAmplitude").toInt(100);
+    s.lines.moveSpeed=o.value("LinesMoveSpeed").toInt(10)/10.0;
+    s.lines.shapeSpeed=o.value("LinesShapeSpeed").toInt(10)/10.0;
+    s.lines.lag=o.value("LinesLag").toInt(12)/100.0;
+    s.lines.glow=o.value("LinesGlow").toInt(10)/10.0;
+    s.linesColorA=QColor(o.value("LinesColorA").toString(QStringLiteral("#ffffffff")));
+    s.linesColorB=QColor(o.value("LinesColorB").toString(QStringLiteral("#ffffe600")));
+    s.linesTime=time/1000.0;
     s.solidColor=QColor(o.value("SolidColor").toString());s.stops=effectStops(o.value("SpectrumGradient"));
     return s;
 }
