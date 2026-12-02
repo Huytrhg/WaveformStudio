@@ -14,6 +14,7 @@
 #include <QJsonDocument>
 #include <QtEndian>
 #include <complex>
+#include <cstring>
 #include <map>
 namespace WfsTimelineExport {
 using WfsTimelineFft::FftSize;
@@ -58,8 +59,8 @@ inline EffectOverlaySettings overlaySettings(const QJsonObject &o,const std::str
 class FrameComposer {
 public:
     FrameComposer(const QSize &size,int fps,const WfsProject::Timeline &t,
-                  WfsExportProfile::Recorder *profile=nullptr)
-        :size_(size),effects_(WfsEffectPlan::build(t)),bokeh_(nullptr,{},size,fps),profile_(profile)
+                  WfsExportProfile::Recorder *profile=nullptr,bool enableFastPath=true)
+        :size_(size),effects_(WfsEffectPlan::build(t)),bokeh_(nullptr,{},size,fps),profile_(profile),enableFastPath_(enableFastPath)
     {
         for(const auto &item:effects_.items){
             const auto props=QJsonDocument::fromJson(QByteArray::fromStdString(item.properties)).object();
@@ -78,6 +79,7 @@ public:
     }
     bool needsBands(qint64 pos) const {return !effects_.at(pos).empty();}
     qint64 directFrames() const{return directFrames_;}
+    qint64 fastBackgroundFrames() const{return fastBackgroundFrames_;}
     using SampleAt=std::function<QVector<float>(qint64)>;
     QImage compose(const QImage &source,std::uint64_t videoId,qint64 pos,const QVector<float> &bands,
                    bool knownOpaque=false,const SampleAt &sampleAt={},
@@ -118,16 +120,31 @@ public:
                 ++directFrames_;return source; // Borrowed decoder bytes remain alive through encoder.send().
             }
         }
+        // Only bypass the background draw for an opaque, exact-size, untransformed
+        // RGBA frame. Keep geometry-changing effects on the reference path.
+        const bool fastBackground=enableFastPath_ && knownOpaque && !source.isNull() &&
+            source.size()==size_ && source.format()==QImage::Format_RGBA8888 &&
+            source.devicePixelRatio()==1.0 && transform==WfsAnimation::VideoFrame{} &&
+            !zoom && !shake && !pulse;
         stateTiming.finish();
         Scope canvasTiming(profile_,Stage::Canvas);
-        QImage image(size_,QImage::Format_RGBA8888);
-        if(image.isNull())throw QStringLiteral("Cannot allocate export frame.");
-        image.fill(Qt::black);
+        // Reuse an owned canvas when no prior output still references it.
+        // Never paint on borrowed decoder bytes (including held frames).
+        if(canvasBuffer_.isNull() || !canvasBuffer_.isDetached())
+            canvasBuffer_=QImage(size_,QImage::Format_RGBA8888);
+        if(canvasBuffer_.isNull())throw QStringLiteral("Cannot allocate export frame.");
+        if(fastBackground){
+            const auto rowBytes=std::size_t(size_.width())*4;
+            for(int y=0;y<size_.height();++y)
+                std::memcpy(canvasBuffer_.scanLine(y),source.constScanLine(y),rowBytes);
+            ++fastBackgroundFrames_;
+        }else canvasBuffer_.fill(Qt::black);
+        QImage &image=canvasBuffer_;
         QPainter p(&image);p.setRenderHint(QPainter::Antialiasing);p.setRenderHint(QPainter::SmoothPixmapTransform);
         const QRectF canvas(QPointF(0,0),QSizeF(size_));
         QRectF target=canvas;
         canvasTiming.finish();
-        if(!source.isNull()){
+        if(!source.isNull() && !fastBackground){
             Scope timing(profile_,Stage::Video);
             const qreal fit=qMin(qreal(size_.width())/source.width(),qreal(size_.height())/source.height());
             const QSizeF fitted(source.width()*fit,source.height()*fit);
@@ -207,6 +224,9 @@ private:
     std::uint64_t bokehId_=0;
     qint64 directFrames_=0;
     WfsExportProfile::Recorder *profile_=nullptr;
+    bool enableFastPath_=true;
+    qint64 fastBackgroundFrames_=0;
+    QImage canvasBuffer_;
 
 };
 }
