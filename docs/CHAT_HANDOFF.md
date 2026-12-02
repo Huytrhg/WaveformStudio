@@ -6,8 +6,8 @@ Authoritative development branch: feature/b4.3.3-gaussian-glow-filled
 Read this document and docs/OPTIMIZATION_ROADMAP.md before continuing. Fetch
 the current branch HEAD and verify the source; this note is not a substitute
 for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37a3520f05f6dde4edbb.
-Latest accepted runtime: 85ef2c5ab48565e03b54e99e765daa3fe5f0609f (Workspace Interaction Polish; U1-U5 PASS by user, 2026-12-02). OPT-2 accepted at d43190b; see OPT2_FINAL_ACCEPTANCE_2026-12-02.md.
-Current test candidate: 21fdc737949b5858b50c8af249cdece405c18217 (Timeline Selection & Ripple Delete; see TIMELINE_SELECTION_RIPPLE_DELETE.md; T1-T4 pending). OPT-3 not started.
+Latest accepted runtime: 21fdc737949b5858b50c8af249cdece405c18217 (Timeline Selection & Ripple Delete; T1-T4 PASS by user, 2026-12-02; see TIMELINE_SELECTION_RIPPLE_DELETE.md). Workspace U1-U5 accepted at 85ef2c5; OPT-2 accepted at d43190b.
+Current test candidate: none. Next planned phase: OPT-3 GPU Export Acceleration, starting from accepted 21fdc73 when requested. OPT-3 implementation not started.
 Earlier accepted OPT-2.3c: 47f8466bce01e963e3ed8b9729582a4067692ddb.
 Earlier accepted OPT-2.3b runtime: 9d7c58606682754b54093022f56306b9f300ee89.
 Acceptance: OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md.
@@ -365,7 +365,7 @@ no assistant-run Windows/HLSL test. See OPT2_EDGE_GLOW_BOKEH_ACCEPTANCE_2026-11-
    Read OPT2_DUAL_DECODER_PROMOTION_ACCEPTANCE_2026-12-01.md; preserve this rollback.
    Do not rerun old acceptance checklists merely to record prior results.
    Preserve root Waveform Lines Doc.md; review if relevant to future scope.
-2. OPT-2.3d and OPT-2.3 accepted at d1e8163; P1-P6 accepted with Lines design reservation. Read OPT2_3D_FINAL_VALIDATION_ACCEPTANCE_2026-12-02.md and OPT2_WAVEFORM_LINES_BUMP.md. Implement only Lines bump algorithm using root Waveform Lines Doc.md; keep other Spectrum modes, transport and encoders unchanged. Full OPT-2 remains open until user accepts Lines; OPT-3 not started.
+2. OPT-2 complete at d43190b (including the accepted Lines response); workspace U1-U5 and Timeline T1-T4 accepted. Start future OPT-3 work from 21fdc73, preserve accepted Preview/Export appearance, transport, source timing, and safe saving. Read the latest acceptance sections and inspect current Export/renderer sources before selecting an optimization. OPT-3 implementation not started.
 3. Preserve accepted Edge Glow: shared EffectOverlayRenderer::prepareGlow,
    512x512 premultiplied Qt conical/radial-mask image, all stops, strength,
    wrapped rotation, fitted area and screen blend. Persistent BGRA shader
@@ -1091,3 +1091,7 @@ User confirms R1-R5 PASS on d43190b8389e768dd99eed1d5662ede487f7cfb0: silence, q
 ## Workspace acceptance and Timeline Selection / Ripple Delete follow-up (2026-12-02)
 
 User confirms U1-U5 PASS on 85ef2c5ab48565e03b54e99e765daa3fe5f0609f. Accepted workspace rollback now 85ef2c5; OPT-2 remains accepted at d43190b. New requests: thin white Audio selection outline like Video without inward waveform border; gap Ripple Delete like Premiere. Candidate 21fdc737949b5858b50c8af249cdece405c18217: exterior selected-only Audio outline, bounded gap selection/context Ripple Delete/Shift+Delete, selected-clip Ripple Delete extended to reciprocal linked partners. Same-track suffix plus linked partners only, no all-track ripple; locked/conflicting destinations reject atomically. Four-file overlay https://github.com/Huytrhg/WaveformStudio/archive/a6772a6583adca8c38d6dd20c4a5098e96f2c4bc.zip on 85ef2c5 (delivery-only, never merge). 35026 standalone checks PASS each optimized and ASan/UBSan. Qt integration tests added but not run; Windows validation pending. See TIMELINE_SELECTION_RIPPLE_DELETE.md. OPT-3 not started.
+
+## Timeline Selection & Ripple Delete acceptance (2026-12-02)
+
+User confirms T1-T4 PASS on 21fdc737949b5858b50c8af249cdece405c18217, with no additional issue in the report: synchronized Video/Audio selection outline without shrinking the waveform, gap Ripple Delete via context menu and Shift+Delete, linked clip Ripple Delete/Undo/Redo/locked-track protection, and Save/Open plus playback through the edited cut without observed A/V mismatch. Accept this runtime as the latest rollback and starting baseline for the next phase. Workspace U1-U5 remain accepted at 85ef2c5; OPT-2 remains accepted at d43190b. The scope remains same-track ripple plus linked partners, not all-sequence sync-lock ripple. This is user-reported Windows validation, not independent Qt execution, pixel measurement or a new export performance benchmark. No runtime changes or new build package for this acceptance. OPT-3 GPU Export Acceleration is the next planned phase, ready to begin when requested; implementation has not started.

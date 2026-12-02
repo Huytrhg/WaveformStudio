@@ -34,6 +34,8 @@ earlier accepted d1e8163 transport checkpoint. No change to the
 original Waveform Lines Doc.md; the accepted RMS adaptation is
 described in OPT2_WAVEFORM_LINES_AUDIO_REACTIVE.md.
 
-Next, complete the requested Workspace Interaction Polish retest
-(see WORKSPACE_INTERACTION_POLISH.md). OPT-3 GPU Export Acceleration remains a planned next
-optimization phase; do not imply it has started or is already accepted.
+The subsequent Workspace Interaction Polish retest passed U1-U5 at 85ef2c5, and Timeline Selection & Ripple Delete passed T1-T4 at 21fdc73. See WORKSPACE_INTERACTION_POLISH.md and TIMELINE_SELECTION_RIPPLE_DELETE.md. OPT-3 GPU Export Acceleration is the next planned phase, using accepted 21fdc73 as its baseline; implementation has not started.
+
+## Timeline Selection & Ripple Delete acceptance (2026-12-02)
+
+User confirms T1-T4 PASS on 21fdc737949b5858b50c8af249cdece405c18217, with no additional issue in the report: synchronized Video/Audio selection outline without shrinking the waveform, gap Ripple Delete via context menu and Shift+Delete, linked clip Ripple Delete/Undo/Redo/locked-track protection, and Save/Open plus playback through the edited cut without observed A/V mismatch. Accept this runtime as the latest rollback and starting baseline for the next phase. Workspace U1-U5 remain accepted at 85ef2c5; OPT-2 remains accepted at d43190b. The scope remains same-track ripple plus linked partners, not all-sequence sync-lock ripple. This is user-reported Windows validation, not independent Qt execution, pixel measurement or a new export performance benchmark. No runtime changes or new build package for this acceptance. OPT-3 GPU Export Acceleration is the next planned phase, ready to begin when requested; implementation has not started.

@@ -4,7 +4,7 @@ Date: 2026-12-02 (Asia/Ho_Chi_Minh)
 Accepted workspace baseline: 85ef2c5ab48565e03b54e99e765daa3fe5f0609f
 Candidate runtime: 21fdc737949b5858b50c8af249cdece405c18217
 Delivery-only commit: a6772a6583adca8c38d6dd20c4a5098e96f2c4bc
-Status: implemented, Windows targeted retest pending.
+Status: ACCEPTED by user, T1-T4 PASS on 2026-12-02. Latest accepted runtime: 21fdc73.
 
 ## User acceptance and additional requests
 
@@ -99,5 +99,8 @@ T4: Save/reopen edited project, play through newly adjacent cut,
 verify source content and A/V alignment. No need to rerun all OPT-2
 unless a regression is observed.
 
-After user accepts targeted follow-up, proceed with planned OPT-3
-when requested; do not mark candidate accepted prematurely.
+Targeted follow-up is now accepted. Proceed with planned OPT-3 when requested; use 21fdc73 as the accepted starting baseline.
+
+## Timeline Selection & Ripple Delete acceptance (2026-12-02)
+
+User confirms T1-T4 PASS on 21fdc737949b5858b50c8af249cdece405c18217, with no additional issue in the report: synchronized Video/Audio selection outline without shrinking the waveform, gap Ripple Delete via context menu and Shift+Delete, linked clip Ripple Delete/Undo/Redo/locked-track protection, and Save/Open plus playback through the edited cut without observed A/V mismatch. Accept this runtime as the latest rollback and starting baseline for the next phase. Workspace U1-U5 remain accepted at 85ef2c5; OPT-2 remains accepted at d43190b. The scope remains same-track ripple plus linked partners, not all-sequence sync-lock ripple. This is user-reported Windows validation, not independent Qt execution, pixel measurement or a new export performance benchmark. No runtime changes or new build package for this acceptance. OPT-3 GPU Export Acceleration is the next planned phase, ready to begin when requested; implementation has not started.

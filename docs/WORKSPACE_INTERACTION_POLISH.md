@@ -4,7 +4,7 @@ Date: 2026-12-02
 Accepted base: d43190b8389e768dd99eed1d5662ede487f7cfb0 (OPT-2, R1-R5 PASS by user)
 Candidate runtime: 85ef2c5ab48565e03b54e99e765daa3fe5f0609f
 Delivery: https://github.com/Huytrhg/WaveformStudio/archive/77f7510217844662d37209fc84e9a0c5287d8263.zip
-Status: ACCEPTED by user, U1-U5 PASS on 2026-12-02. Two new refinements are tracked in TIMELINE_SELECTION_RIPPLE_DELETE.md.
+Status: ACCEPTED by user, U1-U5 PASS on 2026-12-02. The two subsequent Timeline refinements are also accepted at 21fdc73 (T1-T4 PASS); see TIMELINE_SELECTION_RIPPLE_DELETE.md.
 
 ## User scope and decisions
 
@@ -118,3 +118,7 @@ new workspace runtime accepted until targeted retest; OPT-3 not started.
 ## Workspace acceptance and Timeline Selection / Ripple Delete follow-up (2026-12-02)
 
 User confirms U1-U5 PASS on 85ef2c5ab48565e03b54e99e765daa3fe5f0609f. Accepted workspace rollback now 85ef2c5; OPT-2 remains accepted at d43190b. New requests: thin white Audio selection outline like Video without inward waveform border; gap Ripple Delete like Premiere. Candidate 21fdc737949b5858b50c8af249cdece405c18217: exterior selected-only Audio outline, bounded gap selection/context Ripple Delete/Shift+Delete, selected-clip Ripple Delete extended to reciprocal linked partners. Same-track suffix plus linked partners only, no all-track ripple; locked/conflicting destinations reject atomically. Four-file overlay https://github.com/Huytrhg/WaveformStudio/archive/a6772a6583adca8c38d6dd20c4a5098e96f2c4bc.zip on 85ef2c5 (delivery-only, never merge). 35026 standalone checks PASS each optimized and ASan/UBSan. Qt integration tests added but not run; Windows validation pending. See TIMELINE_SELECTION_RIPPLE_DELETE.md. OPT-3 not started.
+
+## Timeline Selection & Ripple Delete acceptance (2026-12-02)
+
+User confirms T1-T4 PASS on 21fdc737949b5858b50c8af249cdece405c18217, with no additional issue in the report: synchronized Video/Audio selection outline without shrinking the waveform, gap Ripple Delete via context menu and Shift+Delete, linked clip Ripple Delete/Undo/Redo/locked-track protection, and Save/Open plus playback through the edited cut without observed A/V mismatch. Accept this runtime as the latest rollback and starting baseline for the next phase. Workspace U1-U5 remain accepted at 85ef2c5; OPT-2 remains accepted at d43190b. The scope remains same-track ripple plus linked partners, not all-sequence sync-lock ripple. This is user-reported Windows validation, not independent Qt execution, pixel measurement or a new export performance benchmark. No runtime changes or new build package for this acceptance. OPT-3 GPU Export Acceleration is the next planned phase, ready to begin when requested; implementation has not started.
