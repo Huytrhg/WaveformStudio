@@ -534,6 +534,9 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
             .arg(average(decodeNs)).arg(average(fftNs)).arg(average(composeNs)).arg(average(sendNs))
             .arg(composer.directFrames()).arg(count).arg(heldFrames)
             .arg(QString::fromLatin1(qVersion()));
+        profile+=QStringLiteral("\nOPT-3.2 | Fast background frames: %1 / %2 | Reference canvas frames: %3")
+            .arg(composer.fastBackgroundFrames()).arg(count)
+            .arg(count-composer.directFrames()-composer.fastBackgroundFrames());
         profile+=detailedProfile(detail,payload,sources,o,count,result.size());
         progress(control,5,1000);return {true,false,{},heldFrames,profile};
     }catch(const Cancelled &){return {false,true,{}};}
