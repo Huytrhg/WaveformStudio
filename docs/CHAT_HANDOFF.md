@@ -7,6 +7,7 @@ Read this document and docs/OPTIMIZATION_ROADMAP.md before continuing. Fetch
 the current branch HEAD and verify the source; this note is not a substitute
 for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37a3520f05f6dde4edbb.
 Latest accepted runtime: d1e8163577b8be8acd895c2cd413196ba757cfe3 (OPT-2.3d Final Validation, 2026-12-02; Lines design reservation).
+Current test candidate: e674dbb1a02bb0bc74d24ddcab5af2ec17420b95 (Waveform Lines Bump; see OPT2_WAVEFORM_LINES_BUMP.md; Windows validation pending).
 Earlier accepted OPT-2.3c: 47f8466bce01e963e3ed8b9729582a4067692ddb.
 Earlier accepted OPT-2.3b runtime: 9d7c58606682754b54093022f56306b9f300ee89.
 Acceptance: OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md.
@@ -1070,3 +1071,7 @@ Final OPT-2.3d and full OPT-2 remain open.
 ## Final Validation acceptance / remaining Lines scope (2026-12-02)
 
 OPT-2.3d and integrated OPT-2.3 accepted at d1e8163577b8be8acd895c2cd413196ba757cfe3 by user confirmation, including five successful gap/direct retests (5/5 promotions, no fallback, audio epochs17..21 each continuous). See OPT2_3D_FINAL_VALIDATION_ACCEPTANCE_2026-12-02.md. P1-P6 Preview/Export Consistency user reports PASS but explicitly reserves Waveform Lines design and requests root Waveform Lines Doc.md bump algorithm. All other accepted results preserved; final OPT-2 closure and OPT-3 pending this scoped Lines change. Latest accepted rollback d1e8163. No new encoder metrics claimed. Root specification preserved unchanged (blob bdb0ca97fd6137918d55ec37f75ece69cbf10de0). See OPT2_WAVEFORM_LINES_BUMP.md.
+
+## Waveform Lines Bump implementation candidate — 2026-12-02
+
+Runtime e674dbb1a02bb0bc74d24ddcab5af2ec17420b95; overlay only the 17 runtime/build files from https://github.com/Huytrhg/WaveformStudio/archive/0f829e435d5ad1a9f20119af5cc9b2dc904ebd48.zip onto accepted d1e8163. Delivery branch is archive-only, never merge. Back up the project before saving new Lines properties. Run CMake, Clean Project, Rebuild Project (Release); keep valid proxy caches. Read OPT2_WAVEFORM_LINES_BUMP.md for mapping, deliberate adaptations, limitations, test scope and targeted Windows checklist. Standalone policy/audio tests pass 275595 assertions each in optimized and ASan/UBSan builds. Qt integration tests added but not executed here; actual Windows build, appearance and playback/export performance pending. OPT-2.3 remains accepted; full OPT-2 closure awaits Lines visual acceptance; OPT-3 not started.
