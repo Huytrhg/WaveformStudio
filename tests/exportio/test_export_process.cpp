@@ -140,6 +140,40 @@ void basicTests()
         require(cancelled, QStringLiteral("Cancellation was not propagated"));
         require(elapsed.elapsed() < 4000, QStringLiteral("Cancellation took too long"));
     }
+    // Match the export worker's ping-pong receive path. Retain the
+    // last-good frame even when EOF arrives, and do not overwrite shared data.
+    {
+        Control control;
+        Process process(control);
+        startWriter(process, "normal");
+        QByteArray lastGood, scratch, retained;
+        const char *firstStorage = nullptr;
+        for (int i = 0; i < 25; ++i) {
+            require(process.readFrameInto(FrameBytes, scratch), QStringLiteral("Missing reusable frame"));
+            require(scratch == pattern(i * FrameBytes, int(FrameBytes)), QStringLiteral("Reusable frame mismatch"));
+            if (i == 0) firstStorage = scratch.constData();
+            if (i == 2) require(scratch.constData() == firstStorage, QStringLiteral("Exclusive storage was not reused"));
+            if (i == 3) retained = scratch;
+            lastGood.swap(scratch);
+            if (i >= 3) require(retained == pattern(3 * FrameBytes, int(FrameBytes)),
+                                QStringLiteral("Shared retained frame was overwritten"));
+        }
+        require(!process.readFrameInto(FrameBytes, scratch), QStringLiteral("Missing reusable EOF"));
+        require(lastGood == pattern(24 * FrameBytes, int(FrameBytes)), QStringLiteral("EOF damaged last-good frame"));
+        process.finish();
+    }
+    {
+        Control control;
+        Process process(control);
+        startWriter(process, "partial");
+        QByteArray lastGood, scratch;
+        for (int i = 0; i < 2; ++i) {
+            require(process.readFrameInto(FrameBytes, scratch), QStringLiteral("Missing complete frame"));
+            lastGood.swap(scratch);
+        }
+        expectError([&] { process.readFrameInto(FrameBytes, scratch); }, "17 / 4099");
+        require(lastGood == pattern(FrameBytes, int(FrameBytes)), QStringLiteral("Partial frame damaged last-good data"));
+    }
     // Reject invalid requests before allocating; still no silent frame padding.
     {
         Control control;
@@ -147,7 +181,8 @@ void basicTests()
         expectError([&] { process.readFrame(0); }, "Invalid raw-video frame size");
     }
     std::puts("PASS: fragmented frames, post-exit drain, empty EOF, partial EOF,");
-    std::puts("      failed decoder, idle timeout, two cancellation paths, invalid size");
+    std::puts("      failed decoder, idle timeout, two cancellation paths, invalid size,");
+    std::puts("      reusable receive, shared storage protection, clean/partial EOF last-good data");
 }
 
 void ffmpegTests(const QString &ffmpeg, bool large)
@@ -174,15 +209,16 @@ void ffmpegTests(const QString &ffmpeg, bool large)
     process.start(ffmpeg, args);
     QThread::msleep(200); // exercise a producer faster than its consumer
     qint64 total = 0;
+    QByteArray frame;
     for (int i = 0; i < frames; ++i) {
-        const auto frame = process.readFrame(frameBytes);
+        require(process.readFrameInto(frameBytes, frame), QStringLiteral("Missing FFmpeg frame"));
         require(frame.size() == frameBytes, QStringLiteral("FFmpeg frame size mismatch"));
         if (!large)
             require(frame == reference.mid(i * frameBytes, frameBytes), QStringLiteral("FFmpeg bytes differ"));
         if (i % 30 == 0) QThread::msleep(10);
         total += frame.size();
     }
-    require(process.readFrame(frameBytes).isEmpty(), QStringLiteral("Extra FFmpeg data"));
+    require(!process.readFrameInto(frameBytes, frame), QStringLiteral("Extra FFmpeg data"));
     process.finish();
     require(total == frames * frameBytes, QStringLiteral("Raw total mismatch"));
     if (large) require(total > qint64(1ULL << 32), QStringLiteral("Stress test must exceed 4 GiB"));
