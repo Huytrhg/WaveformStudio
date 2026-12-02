@@ -754,3 +754,37 @@ gapless, resource or visual parity guarantee. No new assistant-run
 Qt/Windows test. Documentation only; no runtime/test code changes,
 new ZIP, rebuild or proxy deletion. OPT-2.3d Final Validation begins
 on accepted 0dfcfb1. Full OPT-2 exit criteria remain open; OPT-3 not started.
+
+## OPT-2.3d D3 gap-aware candidate (2026-12-02)
+
+User reports D1/D2/D4/D5/D6 PASS at accepted 0dfcfb1; D3 not accepted.
+New observed Video -> Gap -> Video transition stalls, and user reports
+stutter can remain after subsequently moving previously separated clips
+into adjoining/overlap layout. Clips initially adjoining/overlapping
+work well. User directs scope to genuine gaps, not a general retune.
+Actual run19 starts at59365, cut60022 at elapsed716, gap-enter at765
+with audio epoch41->42, gap length683 to60705, gap cut elapsed1424.
+Boundary image target38109/PTS38104733 paint-start10ms; actual decoder
+commit wait416ms, media-ready at1880 (456ms after gap cut), audio
+epoch42->43. Correct AV1 incoming frame [38104733,38138100) at38109.
+Pause at61601 elapsed2764. This excerpt establishes real gap fallback
+and audio resets, not the cause of later edited adjoining/overlap
+stutter or actual acoustic/display latency. No preload of the next
+decoder across the gap in the old phase-specific scheduler.
+Candidate d1e8163577b8be8acd895c2cd413196ba757cfe3, overlay four runtime/build files on 0dfcfb18f33de3f8c9486b19854c01c9a17a938f,
+delivery cd893b01c676e3ace166c6862d3a7000df23005a; see OPT2_3D_GAP_AWARE_PROMOTION.md. Look through a genuine gap (clipId0,
+empty path) only; same 3s lookahead to incoming video, existing media
+or elapsed gap clock for recovery budget. Natural stable-plan Media
+-> Gap avoids suspend and retains only matching standby request.
+Gap -> Media can promote through unchanged exact decoder gate; otherwise
+existing bounded fallback. No changes to cache, audio engine, decoder
+stabilization, compensation policy or exporter. Existing directly
+adjoining/overlap transition paths retained. Added gap-target,
+gap-enter-continuous and fromGap trace fields. Pure C++ policy tests
+200023 PASS optimized and ASan/UBSan, stand-in half-open Plan/Segment
+types; exact tested header/test hashes verified. No Qt/Windows build.
+Retest D3: short/long gap, playback begun inside gap, then edit same
+gap closed and overlap, verify previous direct-cut behavior. Preserve
+all five reported PASS items; target affected regressions only.
+Latest accepted rollback remains 0dfcfb1; candidate not accepted.
+Final OPT-2.3d and full OPT-2 remain open.

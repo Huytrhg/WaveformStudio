@@ -10,7 +10,7 @@ Development branch: feature/b4.3.3-gaussian-glow-filled
 | Phase | Agreed name | Agreed scope | Current status |
 |---|---|---|---|
 | OPT-1 | Core Performance & Profiling | Optimize FFT, clip lookup and Export; add performance statistics. | Accepted as the working baseline for the reported tests; hotfix published. |
-| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency shared Bars/Particles shapes and Qt emit hotfix accepted by user 2026-11-30 at a1acc6e; both renderers visible and all six visual checklist items OK. Edge Glow & Bokeh Visual Consistency accepted by user 2026-11-30 at bd6a760 (all six checklist items); Filled & Lines Glow Optimization accepted by user 2026-11-30 at 69c4a3f (all seven checklist items); Timeline overlap handoff and thin clip borders accepted at 0ff628e (7/7, brief boundary Loading remains); brief boundary hold candidate 3d4f391 failed reported transition tests; Running Handoff Clock Recovery accepted by user 2026-11-30 at fc7ebe8 (all six items, including always-on Snap; no persistent Loading in reported cases, not gapless); Keyframes, Animation & A/V Consistency user-confirmed OK; OPT-2.3 Instant Seek & Seamless Playback approved, first candidate c8c42dd insufficient UX improvement; active image preload 032ada6 also insufficient; indexed proxy 2acfefe Seek/scrub user-confirmed very smooth after ready; OPT-2.3b Dual Decoder Promotion and Standby Stabilization ACCEPTED 2026-12-01 at 9d7c586 (3/3 targeted retests, including large overlap); OPT-2.3c diagnostics d63ab64 measured continuous audio epoch through five cuts; post-promotion software clock offset up to 184ms; Boundary Clock Compensation 375d84f one effective measured rate pulse; one reused standby fallback; Standby Decoder Recovery 84828b4 measured 14/15 promotions in three runs, one fresh retry also failed at adjacent frame; OPT-2.3c ACCEPTED 2026-12-01 at 47f8466: three full runs, 15/15 promotions and 18/18 interior cuts without fallback or boundary audio reset, five successful compensation pulses, user confirms smooth video/audio; direct detour return not independently successful, fresh recovery succeeded. Automatic Proxy Preparation & Status ACCEPTED 2026-12-02 at 0dfcfb1 (8/8, actual q5->9->15 recovery and successful project lifecycle retest); OPT-2.3d Final Validation authorized/in progress; remaining visual details and end-to-end checks open. NV12 conversion unchanged. |
+| OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | In progress: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency shared Bars/Particles shapes and Qt emit hotfix accepted by user 2026-11-30 at a1acc6e; both renderers visible and all six visual checklist items OK. Edge Glow & Bokeh Visual Consistency accepted by user 2026-11-30 at bd6a760 (all six checklist items); Filled & Lines Glow Optimization accepted by user 2026-11-30 at 69c4a3f (all seven checklist items); Timeline overlap handoff and thin clip borders accepted at 0ff628e (7/7, brief boundary Loading remains); brief boundary hold candidate 3d4f391 failed reported transition tests; Running Handoff Clock Recovery accepted by user 2026-11-30 at fc7ebe8 (all six items, including always-on Snap; no persistent Loading in reported cases, not gapless); Keyframes, Animation & A/V Consistency user-confirmed OK; OPT-2.3 Instant Seek & Seamless Playback approved, first candidate c8c42dd insufficient UX improvement; active image preload 032ada6 also insufficient; indexed proxy 2acfefe Seek/scrub user-confirmed very smooth after ready; OPT-2.3b Dual Decoder Promotion and Standby Stabilization ACCEPTED 2026-12-01 at 9d7c586 (3/3 targeted retests, including large overlap); OPT-2.3c diagnostics d63ab64 measured continuous audio epoch through five cuts; post-promotion software clock offset up to 184ms; Boundary Clock Compensation 375d84f one effective measured rate pulse; one reused standby fallback; Standby Decoder Recovery 84828b4 measured 14/15 promotions in three runs, one fresh retry also failed at adjacent frame; OPT-2.3c ACCEPTED 2026-12-01 at 47f8466: three full runs, 15/15 promotions and 18/18 interior cuts without fallback or boundary audio reset, five successful compensation pulses, user confirms smooth video/audio; direct detour return not independently successful, fresh recovery succeeded. Automatic Proxy Preparation & Status ACCEPTED 2026-12-02 at 0dfcfb1 (8/8, actual q5->9->15 recovery and successful project lifecycle retest); OPT-2.3d Final Validation 5/6 PASS at 0dfcfb1; gap-aware candidate d1e8163 pending D3 retest; remaining visual details and end-to-end checks open. NV12 conversion unchanged. |
 | OPT-3 | GPU Export Acceleration | Accelerate compositing, reduce CPU/GPU transfers, leverage Intel Quick Sync. | Planned, after OPT-2. |
 | OPT-4 | Long Project Optimization | Manage cache, RAM, Timeline and Audio for long projects. | Planned. |
 | OPT-5 | Stability & Release | Stress testing, error handling, project recovery and release preparation. | Planned. |
@@ -789,3 +789,37 @@ gapless, resource or visual parity guarantee. No new assistant-run
 Qt/Windows test. Documentation only; no runtime/test code changes,
 new ZIP, rebuild or proxy deletion. OPT-2.3d Final Validation begins
 on accepted 0dfcfb1. Full OPT-2 exit criteria remain open; OPT-3 not started.
+
+## OPT-2.3d D3 gap-aware candidate (2026-12-02)
+
+User reports D1/D2/D4/D5/D6 PASS at accepted 0dfcfb1; D3 not accepted.
+New observed Video -> Gap -> Video transition stalls, and user reports
+stutter can remain after subsequently moving previously separated clips
+into adjoining/overlap layout. Clips initially adjoining/overlapping
+work well. User directs scope to genuine gaps, not a general retune.
+Actual run19 starts at59365, cut60022 at elapsed716, gap-enter at765
+with audio epoch41->42, gap length683 to60705, gap cut elapsed1424.
+Boundary image target38109/PTS38104733 paint-start10ms; actual decoder
+commit wait416ms, media-ready at1880 (456ms after gap cut), audio
+epoch42->43. Correct AV1 incoming frame [38104733,38138100) at38109.
+Pause at61601 elapsed2764. This excerpt establishes real gap fallback
+and audio resets, not the cause of later edited adjoining/overlap
+stutter or actual acoustic/display latency. No preload of the next
+decoder across the gap in the old phase-specific scheduler.
+Candidate d1e8163577b8be8acd895c2cd413196ba757cfe3, overlay four runtime/build files on 0dfcfb18f33de3f8c9486b19854c01c9a17a938f,
+delivery cd893b01c676e3ace166c6862d3a7000df23005a; see OPT2_3D_GAP_AWARE_PROMOTION.md. Look through a genuine gap (clipId0,
+empty path) only; same 3s lookahead to incoming video, existing media
+or elapsed gap clock for recovery budget. Natural stable-plan Media
+-> Gap avoids suspend and retains only matching standby request.
+Gap -> Media can promote through unchanged exact decoder gate; otherwise
+existing bounded fallback. No changes to cache, audio engine, decoder
+stabilization, compensation policy or exporter. Existing directly
+adjoining/overlap transition paths retained. Added gap-target,
+gap-enter-continuous and fromGap trace fields. Pure C++ policy tests
+200023 PASS optimized and ASan/UBSan, stand-in half-open Plan/Segment
+types; exact tested header/test hashes verified. No Qt/Windows build.
+Retest D3: short/long gap, playback begun inside gap, then edit same
+gap closed and overlap, verify previous direct-cut behavior. Preserve
+all five reported PASS items; target affected regressions only.
+Latest accepted rollback remains 0dfcfb1; candidate not accepted.
+Final OPT-2.3d and full OPT-2 remain open.
