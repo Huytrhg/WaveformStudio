@@ -1,6 +1,6 @@
 # WaveformStudio — Hồ sơ bàn giao dự án
 
-Cập nhật: 02/12/2026. Đây là hồ sơ tiếp nối chính thức trên nhánh tài liệu cố định `docs/project-handover`. Khi mở chat mới, đọc hồ sơ này trước, đối chiếu commit runtime và nhánh được ghi nhận; không dùng nhánh tài liệu làm nền build hoặc thay thế nhánh runtime.
+Cập nhật: 02/12/2026, 20:13 (UTC+7). OPT-3.2 đã nghiệm thu runtime; bước tiếp theo đề xuất OPT-3.3. Đây là hồ sơ tiếp nối chính thức trên nhánh tài liệu cố định `docs/project-handover`. Khi mở chat mới, đọc hồ sơ này trước, đối chiếu commit runtime và nhánh được ghi nhận; không dùng nhánh tài liệu làm nền build hoặc thay thế nhánh runtime.
 
 ## 1. Quy trình làm việc bắt buộc
 - Tiếp tục trên đúng commit/nhánh GitHub đã được kiểm chứng. Không dùng file nguồn cũ trong Project làm nền thay thế.
@@ -14,9 +14,9 @@ Cập nhật: 02/12/2026. Đây là hồ sơ tiếp nối chính thức trên nh
 - Repository: https://github.com/Huytrhg/WaveformStudio
 - OPT-2: đã nghiệm thu; playback/proxy/timeline giữ nguyên.
 - Workspace Interaction Polish runtime `85ef2c5`: U1–U5 đã PASS.
-- Baseline ổn định: `21fdc737949b5858b50c8af249cdece405c18217` — Timeline Selection & Ripple Delete T1–T4 đã PASS; nhánh `delivery/timeline-ripple-21fdc73`.
+- Baseline lịch sử trước OPT-3: `21fdc737949b5858b50c8af249cdece405c18217` — Timeline Selection & Ripple Delete T1–T4 đã PASS; nhánh `delivery/timeline-ripple-21fdc73`.
 - OPT-3.1: `b59c3db0304312400e7db6594b683807705d1cd9`, nhánh `delivery/opt3.1-export-profile-b59c3db`. Đã đo và phân tích A/B/C, accounting PASS.
-- OPT-3.2: nhánh `delivery/opt3.2-cpu-compositor-fastpath`; commit bàn giao runtime `38c95ede80a018a3b8aacb8486649b25a878c8cb`. Profile có dòng OPT-3.2, nhưng không in SHA runtime; chưa xác nhận SHA riêng trong log.
+- OPT-3.2: ACCEPTED/PASS về hiệu năng và chức năng runtime theo kết quả người dùng ngày 02/12/2026. Nhánh `delivery/opt3.2-cpu-compositor-fastpath`; commit bàn giao `38c95ede80a018a3b8aacb8486649b25a878c8cb` là baseline nghiệm thu mới cho OPT-3.3. Profile có dòng OPT-3.2 nhưng không in SHA riêng, do đó SHA runtime dựa trên bản bàn giao; chưa có xác minh SHA độc lập từ log.
 - Commit con: `0f384dc` (fast background/reuse), `76dc54c` (counters), `38c95ed` (test).
 - Chưa merge main. Nhánh tài liệu tách riêng, cập nhật hồ sơ không thay đổi runtime.
 
@@ -57,38 +57,41 @@ Windows 11 25H2, x86_64, Qt 6.12.0. Nguồn AV1 1920x1080 yuv420p 30/1, đầu r
 - Chỉ một lượt đo mới mỗi trường hợp; không kết luận A regression từ +1,06% đơn lẻ.
 - Output B/C giảm dung lượng lần lượt 7,78%/4,75%; A giống về số byte. Dung lượng không chứng minh chất lượng/pixel parity.
 
-## 6. Nghiệm thu chức năng OPT-3.2 — đang chờ D–G
-A/B/C hiệu năng PASS. Chưa nghiệm thu toàn bộ chức năng/chất lượng. Test tự động đã viết, chưa có báo cáo chạy. Không giả định PASS.
-Dùng video 28,5 giây và Intel QSV, không cần cả hai encoder cho mỗi mục. D/E nên kết hợp Spectrum.
-- D1: Scale; D2: Position X/Y; D3: Rotation. Kiểm tra hình ảnh sau Export. Bổ sung fade/wipe, khác tỷ lệ và gap nếu có thể để kiểm tra fallback.
-- E1: Audio Zoom; E2: Audio Shake; E3: Exposure Pulse. Kiểm tra hiệu ứng đúng theo nhạc sau Export.
-- F1: Hình ảnh, màu sắc, Spectrum/Glow, không bóng dư/nhấp nháy/held-frame accumulation; F2: âm thanh, âm lượng, không mất tiếng/đứt đoạn; F3: A/V và hiệu ứng đồng bộ đầu, giữa, cuối. Nếu có thể, chạy test pixel parity Fast/Reference trước encode.
-- G1: Cancel trong lúc Export có hiệu ứng, ứng dụng không treo; G2: Export ngay sau Cancel, file đầu ra phát bình thường.
-- D: một lượt Scale khác 100% xuyên suốt cả 855 frame, gửi dòng `OPT-3.2 | Fast background frames: ... / ... | Reference canvas frames: ...`. Kỳ vọng Fast 0/855, Reference 855 nếu toàn bộ frame đều biến đổi.
-- Người dùng chỉ cần trả kết quả PASS/FAIL theo từng mục và dòng profile Fallback; nếu FAIL, bổ sung ảnh, mô tả, log liên quan. Không cần gửi MP4/video quay màn hình hay toàn bộ profile nếu mọi thứ bình thường.
+## 6. Nghiệm thu chức năng OPT-3.2 — ACCEPTED/PASS (02/12/2026)
 
-Mẫu:
+A/B/C hiệu năng PASS theo mục 5. Người dùng xác nhận toàn bộ D–G PASS trong lượt kiểm thử tiếp theo:
+
+| Hạng mục | Kết quả runtime |
+|---|---|
+| A — Intel QSV Direct | PASS |
+| B — Intel QSV + Spectrum | PASS |
+| C — CPU H.264 + Spectrum | PASS |
+| D1 — Scale | PASS |
+| D2 — Position | PASS |
+| D3 — Rotation | PASS |
+| E1 — Audio Zoom | PASS |
+| E2 — Audio Shake | PASS |
+| E3 — Exposure Pulse | PASS |
+| F1 — Chất lượng hình ảnh và hiệu ứng | PASS |
+| F2 — Chất lượng âm thanh | PASS |
+| F3 — A/V Sync | PASS |
+| G1 — Cancel | PASS |
+| G2 — Export lại sau Cancel | PASS |
+| Profile Fallback | PASS |
+| Profile accounting A/B/C | PASS |
+
+Profile Fallback người dùng gửi nguyên văn:
 ```text
-Kết quả nghiệm thu OPT-3.2
-Runtime: 38c95ed
-D1 Scale: PASS / FAIL
-D2 Position: PASS / FAIL
-D3 Rotation: PASS / FAIL
-E1 Audio Zoom: PASS / FAIL
-E2 Audio Shake: PASS / FAIL
-E3 Exposure Pulse: PASS / FAIL
-F1 Chất lượng hình ảnh và hiệu ứng: PASS / FAIL
-F2 Chất lượng âm thanh: PASS / FAIL
-F3 A/V Sync: PASS / FAIL
-G1 Cancel: PASS / FAIL
-G2 Export lại sau Cancel: PASS / FAIL
-Profile Fallback:
-Ghi chú:
+OPT-3.2 | Fast background frames: 0 / 855 | Reference canvas frames: 855
 ```
 
+Kết quả đúng kỳ vọng cho lượt kiểm tra fallback toàn bộ frame. B/C trước đó xác nhận Fast background 855/855, Reference 0; A xác nhận Direct 855/855. Không có lỗi runtime được báo cáo trong các mục nghiệm thu trên. Chốt nghiệm thu OPT-3.2 về hiệu năng và chức năng thực tế, giữ nguyên baseline `38c95ed`.
+
+Giới hạn bằng chứng: kết quả pixel parity tự động Fast/Reference đã có test nhưng chưa có báo cáo chạy; không khẳng định bit-exact hay toàn bộ test tự động PASS. Dung lượng đầu ra khác nhau không chứng minh sai khác chất lượng. Không có xác nhận riêng cho các trường hợp mở rộng fade/wipe, tỷ lệ khác và gap trong lượt kiểm thử này; giữ test hồi quy khi triển khai tiếp.
+
 ## 7. Bước tiếp theo
-Sau khi nghiệm thu chức năng/chất lượng OPT-3.2, đề xuất OPT-3.3 — Decoder & Frame Transport Optimization, lấy commit OPT-3.2 đã nghiệm thu làm nền. Frame input chiếm khoảng 52% (B), 51% (C) tổng thời gian mỗi frame. Kiểm tra raw-frame read/assembly và bounded loopback TCP 256 KiB, phân biệt codec với transport/wait; chưa đổi pixel format/codec/hardware decode nếu chưa đo. Mục tiêu đề xuất: vượt real-time 30 FPS với B/C cùng benchmark, bảo toàn timing/frame count, chất lượng và fallback.
+OPT-3.2 đã nghiệm thu chức năng/chất lượng runtime. Đề xuất bắt đầu OPT-3.3 — Decoder & Frame Transport Optimization, lấy commit `38c95ede80a018a3b8aacb8486649b25a878c8cb` làm nền. Chưa triển khai hay tạo commit runtime OPT-3.3 tại thời điểm cập nhật hồ sơ. Frame input chiếm khoảng 52% (B), 51% (C) tổng thời gian mỗi frame. Kiểm tra raw-frame read/assembly và bounded loopback TCP 256 KiB, phân biệt codec với transport/wait; chưa đổi pixel format/codec/hardware decode nếu chưa đo. Mục tiêu đề xuất: vượt real-time 30 FPS với B/C cùng benchmark, bảo toàn timing/frame count, chất lượng và fallback.
 Tiếp theo (đề xuất): OPT-3.4 Encoder Pipeline; OPT-3.5 GPU Export Compositor nếu cần; OPT-3.6 Export Regression & Final Acceptance.
 
 ## 8. Tiếp nhận khi mở chat mới
-Đọc hồ sơ tại https://github.com/Huytrhg/WaveformStudio/blob/docs/project-handover/HANDOVER.md và đối chiếu nhánh/commit runtime. Đã PASS benchmark hiệu năng A/B/C OPT-3.2, đang chờ D–G và kiểm tra parity trước khi chốt nghiệm thu. Giữ quy trình chỉ bàn giao file runtime thay đổi, cập nhật hồ sơ GitHub sau mỗi bước, không bắt đầu sửa OPT-3.3 trên baseline cũ hoặc nhánh chưa xác minh.
+Đọc hồ sơ tại https://github.com/Huytrhg/WaveformStudio/blob/docs/project-handover/HANDOVER.md và đối chiếu nhánh/commit runtime. OPT-3.2 ACCEPTED/PASS: A/B/C, D1–D3, E1–E3, F1–F3, G1–G2, fallback và accounting đã PASS qua kiểm tra runtime; test pixel parity tự động chưa có kết quả xác nhận riêng. Baseline tiếp theo là `38c95ed`, sẵn sàng bắt đầu OPT-3.3. Giữ quy trình chỉ bàn giao file runtime thay đổi, cập nhật hồ sơ GitHub sau mỗi bước, không bắt đầu sửa OPT-3.3 trên baseline cũ hoặc nhánh chưa xác minh.
