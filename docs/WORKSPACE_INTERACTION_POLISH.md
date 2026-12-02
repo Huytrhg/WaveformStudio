@@ -4,7 +4,7 @@ Date: 2026-12-02
 Accepted base: d43190b8389e768dd99eed1d5662ede487f7cfb0 (OPT-2, R1-R5 PASS by user)
 Candidate runtime: 85ef2c5ab48565e03b54e99e765daa3fe5f0609f
 Delivery: https://github.com/Huytrhg/WaveformStudio/archive/77f7510217844662d37209fc84e9a0c5287d8263.zip
-Status: implemented, Windows Qt Release validation pending.
+Status: ACCEPTED by user, U1-U5 PASS on 2026-12-02. Two new refinements are tracked in TIMELINE_SELECTION_RIPPLE_DELETE.md.
 
 ## User scope and decisions
 
@@ -114,3 +114,7 @@ Only smoke-test the accepted Lines playback/export and transport
 if needed. Do not rerun the full OPT-2 checklist solely for these UI
 changes. User has already accepted OPT-2 at d43190b. Do not mark
 new workspace runtime accepted until targeted retest; OPT-3 not started.
+
+## Workspace acceptance and Timeline Selection / Ripple Delete follow-up (2026-12-02)
+
+User confirms U1-U5 PASS on 85ef2c5ab48565e03b54e99e765daa3fe5f0609f. Accepted workspace rollback now 85ef2c5; OPT-2 remains accepted at d43190b. New requests: thin white Audio selection outline like Video without inward waveform border; gap Ripple Delete like Premiere. Candidate 21fdc737949b5858b50c8af249cdece405c18217: exterior selected-only Audio outline, bounded gap selection/context Ripple Delete/Shift+Delete, selected-clip Ripple Delete extended to reciprocal linked partners. Same-track suffix plus linked partners only, no all-track ripple; locked/conflicting destinations reject atomically. Four-file overlay https://github.com/Huytrhg/WaveformStudio/archive/a6772a6583adca8c38d6dd20c4a5098e96f2c4bc.zip on 85ef2c5 (delivery-only, never merge). 35026 standalone checks PASS each optimized and ASan/UBSan. Qt integration tests added but not run; Windows validation pending. See TIMELINE_SELECTION_RIPPLE_DELETE.md. OPT-3 not started.

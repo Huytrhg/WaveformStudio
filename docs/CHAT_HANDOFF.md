@@ -6,8 +6,8 @@ Authoritative development branch: feature/b4.3.3-gaussian-glow-filled
 Read this document and docs/OPTIMIZATION_ROADMAP.md before continuing. Fetch
 the current branch HEAD and verify the source; this note is not a substitute
 for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37a3520f05f6dde4edbb.
-Latest accepted runtime: d43190b8389e768dd99eed1d5662ede487f7cfb0 (OPT-2 complete; R1-R5 PASS on 2026-12-02; see OPT2_FINAL_ACCEPTANCE_2026-12-02.md).
-Current test candidate: 85ef2c5ab48565e03b54e99e765daa3fe5f0609f (Workspace Interaction Polish, five user-requested UI/interaction improvements; see WORKSPACE_INTERACTION_POLISH.md; U1-U5 pending). OPT-3 not started.
+Latest accepted runtime: 85ef2c5ab48565e03b54e99e765daa3fe5f0609f (Workspace Interaction Polish; U1-U5 PASS by user, 2026-12-02). OPT-2 accepted at d43190b; see OPT2_FINAL_ACCEPTANCE_2026-12-02.md.
+Current test candidate: 21fdc737949b5858b50c8af249cdece405c18217 (Timeline Selection & Ripple Delete; see TIMELINE_SELECTION_RIPPLE_DELETE.md; T1-T4 pending). OPT-3 not started.
 Earlier accepted OPT-2.3c: 47f8466bce01e963e3ed8b9729582a4067692ddb.
 Earlier accepted OPT-2.3b runtime: 9d7c58606682754b54093022f56306b9f300ee89.
 Acceptance: OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md.
@@ -1087,3 +1087,7 @@ User reports d9a6b38 L5c/d/e PASS, L5a/b still stutter despite improvement, and 
 ## OPT-2 final acceptance and workspace polish (2026-12-02)
 
 User confirms R1-R5 PASS on d43190b8389e768dd99eed1d5662ede487f7cfb0: silence, quiet/loud response, smooth 1x/3x/5x neon, QSV parity. Together with previous D1-D6, P1-P6 and Lines results, closes agreed OPT-2 scope. See OPT2_FINAL_ACCEPTANCE_2026-12-02.md. Accepted rollback now d43190b. User requests five separate usability improvements. Candidate 85ef2c5ab48565e03b54e99e765daa3fe5f0609f adds Lines swatches, trim cursor, S pointer-cut mode with 1px dashed guide and existing linked split/Undo rules, borderless Audio waveform, double-click multi-media Import with serial queue and lifecycle guards. Ten-file overlay https://github.com/Huytrhg/WaveformStudio/archive/77f7510217844662d37209fc84e9a0c5287d8263.zip on d43190b, delivery-only tree never merge. 103786 pure C++ queue checks PASS each optimized and ASan/UBSan; new Qt cut-mode test not executed. No Qt/Windows build, physical cursor/swatch inspection or real batch decoder validation here. Accepted renderer/audio/export blobs unchanged; proxy scheduler only gains full-batch busy check. See WORKSPACE_INTERACTION_POLISH.md. Await targeted U1-U5 retest before accepting workspace candidate. OPT-3 remains planned, not started.
+
+## Workspace acceptance and Timeline Selection / Ripple Delete follow-up (2026-12-02)
+
+User confirms U1-U5 PASS on 85ef2c5ab48565e03b54e99e765daa3fe5f0609f. Accepted workspace rollback now 85ef2c5; OPT-2 remains accepted at d43190b. New requests: thin white Audio selection outline like Video without inward waveform border; gap Ripple Delete like Premiere. Candidate 21fdc737949b5858b50c8af249cdece405c18217: exterior selected-only Audio outline, bounded gap selection/context Ripple Delete/Shift+Delete, selected-clip Ripple Delete extended to reciprocal linked partners. Same-track suffix plus linked partners only, no all-track ripple; locked/conflicting destinations reject atomically. Four-file overlay https://github.com/Huytrhg/WaveformStudio/archive/a6772a6583adca8c38d6dd20c4a5098e96f2c4bc.zip on 85ef2c5 (delivery-only, never merge). 35026 standalone checks PASS each optimized and ASan/UBSan. Qt integration tests added but not run; Windows validation pending. See TIMELINE_SELECTION_RIPPLE_DELETE.md. OPT-3 not started.
