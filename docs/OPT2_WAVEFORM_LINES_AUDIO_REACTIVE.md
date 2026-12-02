@@ -1,11 +1,12 @@
 # OPT-2 — Waveform Lines Audio Reactive & Lightweight Sampling
 
 Date: 2026-12-02 (Asia/Ho_Chi_Minh)
-Accepted rollback: d1e8163577b8be8acd895c2cd413196ba757cfe3
+Accepted runtime: d43190b8389e768dd99eed1d5662ede487f7cfb0
+Previous accepted rollback: d1e8163577b8be8acd895c2cd413196ba757cfe3
 Base Lines runtime: d9a6b38c71df84d5622f7ecbdade83a992bc4e84
 Candidate runtime: d43190b8389e768dd99eed1d5662ede487f7cfb0
 Delivery-only commit: 12ab967eb6258bb06a5f0a9274c1082c1206122b
-Status: Windows Release retest pending; Lines not accepted, OPT-2 open, OPT-3 not started.
+Status: ACCEPTED by user (R1-R5 PASS, 2026-12-02); OPT-2 complete in agreed scope. See OPT2_FINAL_ACCEPTANCE_2026-12-02.md. OPT-3 not started.
 
 ## Evidence and scope
 
@@ -45,4 +46,8 @@ Dev-only tests/project/CMakeLists.txt, test_lines_response.cpp, tst_timeline_exp
 2. Two Colors, Lines Neon displayed 1.0x, then 3.0x/5.0x. Observe actual video/curve smoothness. Compare at same Preview size and same effects. If stutter persists, use Preview header Diagnostics -> Copy all diagnostics, preferably after 10-15s representative playback. Include measured paint rate, whole paint, Qt Spectrum, Lines PCM activity and Lines paint statistics, video callback/PTS context. Report whether video itself or only curve stutters, and whether Source or Timeline. Do not retune more blindly.
 3. One short QSV export with quiet/loud/quiet passage; compare same timeline time, check Two Colors/Gradient and silence. Prior L5c/d/e accepted on d9a6b38, not a guarantee of parity after new audio mapping. No full historical checklist rerun; save/reopen and Bars/Filled smoke only if regression suspected.
 
-Do not close OPT-2 until user accepts Lines audio response and actual playback performance. Preserve accepted rollback d1e8163 and prior Lines checkpoint d9a6b38.
+The requested user acceptance has now been received (R1-R5 PASS). OPT-2 closed at d43190b; preserve prior d1e8163 and d9a6b38 checkpoints.
+
+## OPT-2 final acceptance and workspace polish (2026-12-02)
+
+User confirms R1-R5 PASS on d43190b8389e768dd99eed1d5662ede487f7cfb0: silence, quiet/loud response, smooth 1x/3x/5x neon, QSV parity. Together with previous D1-D6, P1-P6 and Lines results, closes agreed OPT-2 scope. See OPT2_FINAL_ACCEPTANCE_2026-12-02.md. Accepted rollback now d43190b. User requests five separate usability improvements. Candidate 85ef2c5ab48565e03b54e99e765daa3fe5f0609f adds Lines swatches, trim cursor, S pointer-cut mode with 1px dashed guide and existing linked split/Undo rules, borderless Audio waveform, double-click multi-media Import with serial queue and lifecycle guards. Ten-file overlay https://github.com/Huytrhg/WaveformStudio/archive/77f7510217844662d37209fc84e9a0c5287d8263.zip on d43190b, delivery-only tree never merge. 103786 pure C++ queue checks PASS each optimized and ASan/UBSan; new Qt cut-mode test not executed. No Qt/Windows build, physical cursor/swatch inspection or real batch decoder validation here. Accepted renderer/audio/export blobs unchanged; proxy scheduler only gains full-batch busy check. See WORKSPACE_INTERACTION_POLISH.md. Await targeted U1-U5 retest before accepting workspace candidate. OPT-3 remains planned, not started.

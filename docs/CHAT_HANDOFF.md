@@ -6,8 +6,8 @@ Authoritative development branch: feature/b4.3.3-gaussian-glow-filled
 Read this document and docs/OPTIMIZATION_ROADMAP.md before continuing. Fetch
 the current branch HEAD and verify the source; this note is not a substitute
 for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37a3520f05f6dde4edbb.
-Latest accepted runtime: d1e8163577b8be8acd895c2cd413196ba757cfe3 (OPT-2.3d Final Validation, 2026-12-02; Lines design reservation).
-Current test candidate: d43190b8389e768dd99eed1d5662ede487f7cfb0 (Lines audio-reactive/lightweight sampling; see OPT2_WAVEFORM_LINES_AUDIO_REACTIVE.md; Windows silence/response and L5 performance pending). Prior d9a6b38: Gradient, export and persistence passed, stutter remains.
+Latest accepted runtime: d43190b8389e768dd99eed1d5662ede487f7cfb0 (OPT-2 complete; R1-R5 PASS on 2026-12-02; see OPT2_FINAL_ACCEPTANCE_2026-12-02.md).
+Current test candidate: 85ef2c5ab48565e03b54e99e765daa3fe5f0609f (Workspace Interaction Polish, five user-requested UI/interaction improvements; see WORKSPACE_INTERACTION_POLISH.md; U1-U5 pending). OPT-3 not started.
 Earlier accepted OPT-2.3c: 47f8466bce01e963e3ed8b9729582a4067692ddb.
 Earlier accepted OPT-2.3b runtime: 9d7c58606682754b54093022f56306b9f300ee89.
 Acceptance: OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md.
@@ -33,7 +33,7 @@ smooth video/audio transitions. Direct detour return not independently
 successful; fresh recovery succeeded. Read OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md,
 OPT2_3_STANDBY_FRAME_BOUNDARY_RECOVERY.md and OPT2_3_STANDBY_DECODER_RECOVERY.md.
 Automatic Proxy Preparation & Status ACCEPTED at 0dfcfb18f33de3f8c9486b19854c01c9a17a938f (8/8, 2026-12-02).
-Read OPT2_3_AUTOMATIC_PROXY_PREPARATION_ACCEPTANCE_2026-12-02.md and OPT2_3D_FINAL_VALIDATION.md. OPT-2.3 accepted at d1e8163577b8be8acd895c2cd413196ba757cfe3; P1-P6 PASS except Waveform Lines design. Next: OPT2_WAVEFORM_LINES_BUMP.md; latest accepted rollback d1e8163. Prior project-switch symptom not reproduced on retest.
+Read OPT2_3_AUTOMATIC_PROXY_PREPARATION_ACCEPTANCE_2026-12-02.md and OPT2_3D_FINAL_VALIDATION.md. OPT-2.3 accepted at d1e8163; P1-P6 and subsequent Lines validation complete at d43190b. Current accepted rollback d43190b. Next: WORKSPACE_INTERACTION_POLISH.md, then OPT-3 after user confirms the workspace retest. Prior project-switch symptom not reproduced on retest.
 Running Handoff Clock Recovery ACCEPTED by user on 2026-11-30 for all six
 final checklist items, including always-on Snap. See OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY_ACCEPTANCE_2026-11-30.md
 and OPT2_RUNNING_HANDOFF_CLOCK_RECOVERY.md. Earlier accepted runtime: 0ff628ea3a7c865ef4063f949b25094d57429615.
@@ -1083,3 +1083,7 @@ User confirms L1-L4/L6 PASS at e674dbb; L5 fails due to stutter and requests add
 ## Lines audio-reactive and lightweight sampling candidate (2026-12-02)
 
 User reports d9a6b38 L5c/d/e PASS, L5a/b still stutter despite improvement, and bumps during near silence. Reference formula retains 0.35 floor at L=0. Candidate d43190b8389e768dd99eed1d5662ede487f7cfb0 deliberately replaces runtime Lines-only FFT level/history with 20ms stereo RMS activity, smooth -50..-12dBFS knee, finite interpolated release, zero-floor gain. Keep reference helpers and document unchanged, same bump shape/phase, Fast Glow/Gradient, transport and other modes. Skip unused legacy Lines envelope; keep shared raw bands. Lines Neon/speed displayed in x units and Preview-header Diagnostics adds audio/paint timings. 577843 pure C++ checks PASS each optimized and ASan/UBSan; Qt/Windows and real FPS pending. Overlay eleven-file delivery https://github.com/Huytrhg/WaveformStudio/archive/12ab967eb6258bb06a5f0a9274c1082c1206122b.zip on d9a6b38; never merge delivery-only tree. See OPT2_WAVEFORM_LINES_AUDIO_REACTIVE.md. Retest silence/music response, 1x/3x/5x neon, matching short export and diagnostics if stutter. OPT-2 remains open; accepted rollback d1e8163.
+
+## OPT-2 final acceptance and workspace polish (2026-12-02)
+
+User confirms R1-R5 PASS on d43190b8389e768dd99eed1d5662ede487f7cfb0: silence, quiet/loud response, smooth 1x/3x/5x neon, QSV parity. Together with previous D1-D6, P1-P6 and Lines results, closes agreed OPT-2 scope. See OPT2_FINAL_ACCEPTANCE_2026-12-02.md. Accepted rollback now d43190b. User requests five separate usability improvements. Candidate 85ef2c5ab48565e03b54e99e765daa3fe5f0609f adds Lines swatches, trim cursor, S pointer-cut mode with 1px dashed guide and existing linked split/Undo rules, borderless Audio waveform, double-click multi-media Import with serial queue and lifecycle guards. Ten-file overlay https://github.com/Huytrhg/WaveformStudio/archive/77f7510217844662d37209fc84e9a0c5287d8263.zip on d43190b, delivery-only tree never merge. 103786 pure C++ queue checks PASS each optimized and ASan/UBSan; new Qt cut-mode test not executed. No Qt/Windows build, physical cursor/swatch inspection or real batch decoder validation here. Accepted renderer/audio/export blobs unchanged; proxy scheduler only gains full-batch busy check. See WORKSPACE_INTERACTION_POLISH.md. Await targeted U1-U5 retest before accepting workspace candidate. OPT-3 remains planned, not started.
