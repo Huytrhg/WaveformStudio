@@ -6,6 +6,7 @@
 #include <QVector>
 #include <QString>
 #include <QPoint>
+#include <QCursor>
 #include <QHash>
 #include <QJsonObject>
 #include "projectrules.h"
@@ -46,6 +47,9 @@ public:
     QString trackKind(int track) const;
     void selectTrack(int track);
     bool splitSelectedClip();
+    bool cutModeEnabled() const{return cutMode_;}
+    void setCutMode(bool enabled);
+    void toggleCutMode(){setCutMode(!cutMode_);}
     bool duplicateSelectedClip();
     bool copySelectedClip();
     bool cutSelectedClip();
@@ -95,6 +99,7 @@ public:
     bool setSelectedClipTiming(qint64 start, qint64 duration, QString *error = nullptr);
 
 signals:
+    void cutModeChanged(bool enabled);
     void seekRequested(qint64 position);
     void scrubRequested(qint64 position);
     void mediaDropRequested(const QString &path,int track,qint64 start);
@@ -112,6 +117,7 @@ protected:
     void keyPressEvent(QKeyEvent *) override;
     void contextMenuEvent(QContextMenuEvent *) override;
     void hideEvent(QHideEvent *) override;
+    void leaveEvent(QEvent *) override;
     void dragEnterEvent(QDragEnterEvent *) override;
     void dragMoveEvent(QDragMoveEvent *) override;
     void dropEvent(QDropEvent *) override;
@@ -173,6 +179,11 @@ private:
     bool linkedPlacement(const Clip &clip,int track,QString *error) const;
     void applyLinkedTiming(const Clip &clip);
     bool hasRoomFor(int count) const;
+    bool splitClipAt(int track,int clip,qint64 at);
+    DragMode trimModeFor(const Clip &clip,qreal x) const;
+    void setCutGuide(int x);
+    void clearPointerFeedback();
+    void updatePointerFeedback(const QPointF &position);
     void updateDrag(const QPointF &position, Qt::KeyboardModifiers modifiers);
     void endDrag(bool commit);
     void resetDrag();
@@ -191,6 +202,9 @@ private:
     int labelW = 116, rulerH = 28, rowH = 42;
     int selectedTrack = -1, selectedClip = -1, dragTargetTrack = -1;
     DragMode mode = Idle;
+    bool cutMode_=false;
+    int cutGuideX_=-1;
+    QCursor trimCursor_;
     QPointF origin;
     Clip dragOriginal, dragPreview;
     bool dragValid = false;

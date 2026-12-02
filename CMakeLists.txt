@@ -68,6 +68,7 @@ qt_add_executable(WaveformStudio
     timelinevisualsettings.h
     timelinealignment.h
     effectclipeditor.h
+    mediaimportbatch.h
     timelineanimation.h
     animationeditor.h
     mainwindow.ui

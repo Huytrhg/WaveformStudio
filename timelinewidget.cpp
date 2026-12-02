@@ -27,6 +27,7 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPixmap>
 #include <QPaintEvent>
 #include <QPolygon>
 #include <QSizePolicy>
@@ -36,11 +37,27 @@
 namespace {
 constexpr qint64 maxTime = TimelineClipRules::MaxTimeMs;
 void setError(QString *out, const QString &text) { if (out) *out = text; }
+QCursor makeTrimCursor()
+{
+    QPixmap pixmap(32,32);pixmap.fill(Qt::transparent);
+    {
+        QPainter p(&pixmap);p.setRenderHint(QPainter::Antialiasing,true);
+        const auto draw=[&]{
+            p.drawLine(3,16,11,16);p.drawLine(3,16,8,11);p.drawLine(3,16,8,21);
+            p.drawLine(21,16,29,16);p.drawLine(29,16,24,11);p.drawLine(29,16,24,21);
+            p.drawLine(14,7,14,25);p.drawLine(18,7,18,25);
+        };
+        p.setPen(QPen(Qt::black,3,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));draw();
+        p.setPen(QPen(Qt::white,1.5,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));draw();
+    }
+    return QCursor(pixmap,16,16);
+}
 }
 
 TimelineWidget::TimelineWidget(QWidget *parent) : QWidget(parent)
 {
     setMouseTracking(true);
+    trimCursor_=makeTrimCursor();
     setAcceptDrops(true);
     setFocusPolicy(Qt::StrongFocus);
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Minimum);
@@ -314,12 +331,18 @@ bool TimelineWidget::insertClipCopy(int track, Clip clip)
 bool TimelineWidget::splitSelectedClip()
 {
     if (mode!=Idle || !selectionValid()) return rejectEdit(tr("Select a clip and position the Playhead inside it."));
-    if (tracks[selectedTrack].locked) return rejectEdit(tr("Unlock the track before splitting."));
-    if (!canAllocateClip()) return rejectEdit(tr("Clip limit reached."));
-    const Clip original=tracks[selectedTrack].clips[selectedClip];
+    return splitClipAt(selectedTrack,selectedClip,playhead);
+}
+
+bool TimelineWidget::splitClipAt(int track,int clip,qint64 at)
+{
+    if(mode!=Idle || track<0 || track>=tracks.size() || clip<0 || clip>=tracks[track].clips.size())return false;
+    if(tracks[track].locked)return rejectEdit(tr("Unlock the track before splitting."));
+    if(!canAllocateClip())return rejectEdit(tr("Clip limit reached."));
+    const Clip original=tracks[track].clips[clip];
     TimelineClipRules::Range left,right;
-    if (!TimelineClipRules::split({original.start,original.duration,original.sourceIn,original.sourceDuration},playhead,left,right))
-        return rejectEdit(tr("The Playhead must be strictly inside the selected clip."));
+    if(!TimelineClipRules::split({original.start,original.duration,original.sourceIn,original.sourceDuration},at,left,right))
+        return rejectEdit(tr("The cut position must be strictly inside the clip."));
     int pt=-1,pc=-1;
     if(original.linkedId && (!hasRoomFor(2) || !locateClip(original.linkedId,pt,pc) || tracks[pt].locked))
         return rejectEdit(tr("Unlock both linked tracks before splitting."));
@@ -342,8 +365,9 @@ bool TimelineWidget::splitSelectedClip()
         b.linkedId=pb.id;pb.linkedId=b.id;
         tracks[pt].clips[pc]=pa;tracks[pt].clips.insert(pc+1,pb);
     }
-    auto &clips=tracks[selectedTrack].clips;
-    clips[selectedClip]=a; clips.insert(selectedClip+1,b); ++selectedClip;
+    auto &clips=tracks[track].clips;
+    clips[clip]=a;clips.insert(clip+1,b);
+    selectedTrack=track;selectedClip=clip+1;
     commitEdit(); return true;
 }
 
@@ -497,6 +521,7 @@ void TimelineWidget::dropEvent(QDropEvent *event)
 }
 void TimelineWidget::mouseDoubleClickEvent(QMouseEvent *event)
 {
+    if(cutMode_ && event->button()==Qt::LeftButton){event->accept();return;}
     if(mode!=Idle)endDrag(false);
     const int track=trackAt(int(event->position().y())),clip=clipAt(int(event->position().x()),int(event->position().y()));
     if(track>=0 && clip>=0 && !tracks[track].locked && !tracks[track].clips[clip].effectType.isEmpty()){
@@ -919,6 +944,8 @@ void TimelineWidget::zoomBy(qreal factor)
         const int newX=mapTo(viewport,QPoint(qRound(timeToX(playhead)),0)).x();
         bar->setValue(bar->value()+newX-anchor); // QScrollBar clamps at the two ends.
     }
+    if(underMouse())updatePointerFeedback(mapFromGlobal(QCursor::pos()));
+    else clearPointerFeedback();
     update();
 }
 qreal TimelineWidget::timeToX(qint64 time) const { return labelW + time / 1000.0 * scale; }
@@ -945,6 +972,51 @@ int TimelineWidget::clipAt(int x, int y) const
         if (x >= left && x < left + width) return i;
     }
     return -1;
+}
+TimelineWidget::DragMode TimelineWidget::trimModeFor(const Clip &clip,qreal x) const
+{
+    const qreal left=timeToX(clip.start),right=timeToX(clip.start+clip.duration);
+    const qreal edge=qMin<qreal>(8,qMax<qreal>(1,(right-left)/3));
+    return x-left<edge?TrimStart:(right-x<edge?TrimEnd:MoveClip);
+}
+void TimelineWidget::setCutGuide(int x)
+{
+    if(cutGuideX_==x)return;
+    if(cutGuideX_>=0)update(QRect(cutGuideX_-2,0,5,height()));
+    cutGuideX_=x;
+    if(x>=0)update(QRect(x-2,0,5,height()));
+}
+void TimelineWidget::clearPointerFeedback()
+{
+    setCutGuide(-1);if(mode==Idle)unsetCursor();
+}
+void TimelineWidget::updatePointerFeedback(const QPointF &position)
+{
+    if(mode!=Idle)return;
+    const int x=qRound(position.x()),y=qRound(position.y());
+    if(x<labelW||x>=width()||y<0||y>=height()){
+        clearPointerFeedback();return;
+    }
+    if(cutMode_){
+        setCursor(Qt::CrossCursor);setCutGuide(qRound(timeToX(xToTime(position.x()))));return;
+    }
+    setCutGuide(-1);
+    const int track=trackAt(y),index=clipAt(x,y);
+    if(track>=0&&index>=0&&!tracks[track].locked){
+        const auto &clip=tracks[track].clips[index];
+        int pt=-1,pc=-1;
+        const bool unlocked=!clip.linkedId||(locateClip(clip.linkedId,pt,pc)&&!tracks[pt].locked);
+        const auto hit=trimModeFor(clip,position.x());
+        if(unlocked&&(hit==TrimStart||hit==TrimEnd)){setCursor(trimCursor_);return;}
+    }
+    unsetCursor();
+}
+void TimelineWidget::setCutMode(bool enabled)
+{
+    if(mode!=Idle||cutMode_==enabled)return;
+    cutMode_=enabled;clearPointerFeedback();
+    if(underMouse())updatePointerFeedback(mapFromGlobal(QCursor::pos()));
+    emit cutModeChanged(cutMode_);
 }
 void TimelineWidget::resizeContent()
 {
@@ -976,18 +1048,26 @@ void TimelineWidget::paintEvent(QPaintEvent *event)
                         WfsAlignment::clipWidth(clip.start,clip.start+clip.duration,scale,labelW), rowH - 10);
         if(!event->region().intersects(box.adjusted(-2,-2,2,2)))return;
         painter.save(); painter.setOpacity(opacity);
-        painter.setPen(QPen(ghost && !dragValid ? QColor("#FF5D67") :
-                           (selected ? QColor(Qt::white) : clip.color.lighter(140)),
-                           1, ghost ? Qt::DashLine : Qt::SolidLine));
-        painter.setBrush(clip.color); painter.drawRoundedRect(box, 4, 4);
-        painter.setPen(Qt::white);
         const bool audio=tracks[track].kind=="Audio";
         if(audio){
-            painter.save();painter.setClipRect(box.adjusted(4,15,-4,-3));
+            // No inward stroke or horizontal/bottom inset over the waveform.
+            // Selection remains visible through the fill, not a border.
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(ghost&&!dragValid?QColor("#9a434a"):(selected?clip.color.lighter(125):clip.color));
+            painter.drawRect(box);
+        }else{
+            painter.setPen(QPen(ghost && !dragValid ? QColor("#FF5D67") :
+                               (selected ? QColor(Qt::white) : clip.color.lighter(140)),
+                               1, ghost ? Qt::DashLine : Qt::SolidLine));
+            painter.setBrush(clip.color);painter.drawRoundedRect(box,4,4);
+        }
+        painter.setPen(Qt::white);
+        if(audio){
+            const QRect area=box.adjusted(0,15,0,0);
+            painter.save();painter.setClipRect(area,Qt::IntersectClip);
             const auto it=waveforms.constFind(clip.sourcePath);
             if(it!=waveforms.cend() && !it.value().isEmpty()){
                 const auto &peaks=it.value();
-                const QRect area=box.adjusted(4,15,-4,-3);
                 const QRect visible=area.intersected(painter.viewport()).intersected(rect());
                 painter.setPen(QColor("#b6f0ce"));
                 // 100-ms source bins; paint only the dirty/visible range, not the whole project.
@@ -1026,8 +1106,7 @@ void TimelineWidget::paintEvent(QPaintEvent *event)
             if(in>0){QPolygon p;p<<box.topLeft()<<QPoint(box.left()+in,box.top())<<box.bottomLeft();painter.drawPolygon(p);}
             if(out>0){QPolygon p;p<<box.topRight()<<QPoint(box.right()-out,box.top())<<box.bottomRight();painter.drawPolygon(p);}
         }
-        // The existing rounded-rect pen draws a uniform 1px outline.
-        // Keep trim hit areas unchanged; do not add thick visual end bars.
+        // Non-audio clip outlines and all existing trim hit areas are retained.
         painter.restore();
     };
     for (int r = 0; r < tracks.size(); ++r) {
@@ -1091,6 +1170,11 @@ void TimelineWidget::paintEvent(QPaintEvent *event)
             painter.drawLine(guide-4,rulerH,guide+4,rulerH);
         }
     }
+    if(cutMode_ && cutGuideX_>=labelW){
+        QPen guide(QColor("#e6e8ec"),1,Qt::DashLine);
+        guide.setCosmetic(true);painter.setPen(guide);
+        painter.drawLine(cutGuideX_,0,cutGuideX_,height());
+    }
 }
 
 void TimelineWidget::mousePressEvent(QMouseEvent *event)
@@ -1099,6 +1183,12 @@ void TimelineWidget::mousePressEvent(QMouseEvent *event)
     if (mode != Idle) endDrag(false);
     setFocus(Qt::MouseFocusReason);
     const qreal x = event->position().x(), y = event->position().y();
+    if(cutMode_ && x>=labelW){
+        updatePointerFeedback(event->position());
+        const int track=trackAt(qRound(y)),clip=clipAt(qRound(x),qRound(y));
+        if(track>=0&&clip>=0)splitClipAt(track,clip,xToTime(x));
+        event->accept();return;
+    }
     if (x >= labelW && (y < rulerH || (qAbs(x-timeToX(playhead)) <= 8 && clipAt(qRound(x),qRound(y))<0))) {
         mode = Scrub; playhead = qMin(duration, xToTime(x));
         emit seekRequested(playhead); emit historyChanged(false,false); update(); event->accept(); return;
@@ -1120,11 +1210,10 @@ void TimelineWidget::mousePressEvent(QMouseEvent *event)
     selectClip(track, clipAt(qRound(x),qRound(y)));
     if (selectionValid() && !tracks[selectedTrack].locked) {
         dragOriginal = dragPreview = tracks[selectedTrack].clips[selectedClip];
-        const qreal left = timeToX(dragOriginal.start);
-        const qreal right = timeToX(dragOriginal.start+dragOriginal.duration);
-        // Narrow clips keep a centre area that can still be moved.
-        const qreal edge = qMin<qreal>(8, qMax<qreal>(1, (right-left)/3));
-        mode = x-left < edge ? TrimStart : (right-x < edge ? TrimEnd : MoveClip);
+        // Hover and drag use precisely the same edge classifier.
+        mode=trimModeFor(dragOriginal,x);
+        if(mode==TrimStart||mode==TrimEnd)setCursor(trimCursor_);
+        else unsetCursor();
         origin = event->position(); dragTargetTrack = selectedTrack; dragValid = true; dragError.clear();
         updateAlignmentGuides();update();
         emit historyChanged(false,false);
@@ -1224,6 +1313,7 @@ void TimelineWidget::snapDrag()
 
 void TimelineWidget::mouseMoveEvent(QMouseEvent *event)
 {
+    if(mode==Idle){updatePointerFeedback(event->position());event->accept();return;}
     if (!(event->buttons() & Qt::LeftButton)) return;
     if (mode == Scrub) {
         playhead = qMin(duration, xToTime(event->position().x()));
@@ -1268,12 +1358,15 @@ void TimelineWidget::endDrag(bool commit)
     if (changed) { recordHistory(); resizeContent(); }
     else emit historyChanged(canUndo(),canRedo());
     update(); notifySelection();
+    if(underMouse())updatePointerFeedback(mapFromGlobal(QCursor::pos()));
+    else clearPointerFeedback();
     if (!rejection.isEmpty()) emit editRejected(rejection);
 }
 
 void TimelineWidget::mouseReleaseEvent(QMouseEvent *event)
 {
     if (event->button() != Qt::LeftButton) { QWidget::mouseReleaseEvent(event); return; }
+    if(mode==Idle){updatePointerFeedback(event->position());event->accept();return;}
     if (mode == Scrub) {
         playhead = qMin(duration, xToTime(event->position().x()));
         emit seekRequested(playhead);
@@ -1298,6 +1391,7 @@ void TimelineWidget::keyPressEvent(QKeyEvent *event)
     if (event->key() == Qt::Key_Escape && mode != Idle) {
         endDrag(false); event->accept(); return;
     }
+    if(event->key()==Qt::Key_Escape && cutMode_){setCutMode(false);event->accept();return;}
     if (event->matches(QKeySequence::Undo)) { undo(); event->accept(); return; }
     if (event->matches(QKeySequence::Redo) ||
         (event->key() == Qt::Key_Y && event->modifiers() == Qt::ControlModifier)) {
@@ -1307,7 +1401,10 @@ void TimelineWidget::keyPressEvent(QKeyEvent *event)
     if (event->matches(QKeySequence::Cut)) { cutSelectedClip(); event->accept(); return; }
     if (event->matches(QKeySequence::Paste)) { pasteClip(); event->accept(); return; }
     if (event->key()==Qt::Key_D && event->modifiers()==Qt::ControlModifier) { duplicateSelectedClip(); event->accept(); return; }
-    if (event->key()==Qt::Key_S && event->modifiers()==Qt::NoModifier) { splitSelectedClip(); event->accept(); return; }
+    if(event->key()==Qt::Key_S && event->modifiers()==Qt::NoModifier){
+        if(!event->isAutoRepeat())toggleCutMode();
+        event->accept();return;
+    }
     if (event->key()==Qt::Key_Delete && event->modifiers()==Qt::ShiftModifier) { rippleDeleteSelectedClip(); event->accept(); return; }
     if (event->key() == Qt::Key_Delete || event->key() == Qt::Key_Backspace) {
         if (selectionValid()) { deleteSelectedClip(); event->accept(); return; }
@@ -1383,7 +1480,7 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent *event)
     }
     selectClip(track,clip);
     QMenu menu(this);
-    auto *split=menu.addAction(tr("Split at Playhead")); split->setShortcut(QKeySequence(QStringLiteral("S")));
+    auto *split=menu.addAction(tr("Split at Playhead"));
     auto *duplicate=menu.addAction(tr("Duplicate Clip")); duplicate->setShortcut(QKeySequence(QStringLiteral("Ctrl+D")));
     menu.addSeparator();
     auto *copy=menu.addAction(tr("Copy Clip")); copy->setShortcut(QKeySequence::Copy);
@@ -1453,12 +1550,20 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent *event)
 void TimelineWidget::hideEvent(QHideEvent *event)
 {
     if (mode != Idle) endDrag(false);
-    QWidget::hideEvent(event);
+    clearPointerFeedback();QWidget::hideEvent(event);
 }
 
+void TimelineWidget::leaveEvent(QEvent *event)
+{
+    clearPointerFeedback();QWidget::leaveEvent(event);
+}
 bool TimelineWidget::event(QEvent *event)
 {
     if ((event->type() == QEvent::WindowDeactivate || event->type() == QEvent::UngrabMouse) && mode != Idle)
         endDrag(false);
-    return QWidget::event(event);
+    if(event->type()==QEvent::WindowDeactivate)clearPointerFeedback();
+    const bool result=QWidget::event(event);
+    if(mode==Idle && (event->type()==QEvent::Enter || event->type()==QEvent::Move ||
+       event->type()==QEvent::Resize) && underMouse())updatePointerFeedback(mapFromGlobal(QCursor::pos()));
+    return result;
 }

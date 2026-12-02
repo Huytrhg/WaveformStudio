@@ -168,11 +168,8 @@ bool ProjectController::canReplaceProject()
 {
     if (applying_ || prompting_) return false;
     if(window_->timelineExportRunning){report(tr("Export in progress"),tr("Finish or cancel Timeline Export first."));return false;}
-    if(!window_->pendingTimelineVideoPath.isEmpty()){
-        report(tr("Video import in progress"),tr("Finish inspecting the video before changing projects."));return false;
-    }
-    if(window_->timelineAudio && window_->timelineAudio->importPending()){
-        report(tr("Audio import in progress"),tr("Finish the import or click Import Audio again to cancel it."));return false;
+    if(window_->mediaImportBusy()){
+        report(tr("Media import in progress"),tr("Finish the import or use Import again to cancel remaining files."));return false;
     }
     if (window_->timelineWidget->hasActiveGesture()) {
         report(tr("Timeline busy"), tr("Finish dragging the Playhead or clip before changing projects.")); return false;
@@ -199,11 +196,8 @@ bool ProjectController::maybeSave()
 bool ProjectController::saveProject(bool saveAs)
 {
     if (applying_ || window_->timelineWidget->hasActiveGesture()) return false;
-    if(window_->timelineAudio && window_->timelineAudio->importPending()){
-        report(tr("Audio import in progress"),tr("Finish or cancel the audio import before saving."));return false;
-    }
-    if(!window_->pendingTimelineVideoPath.isEmpty()){
-        report(tr("Media still loading"),tr("Finish inspecting the video before saving."));return false;
+    if(window_->mediaImportBusy()){
+        report(tr("Media import in progress"),tr("Finish or cancel the media import before saving."));return false;
     }
     QString path = projectPath_;
     if (saveAs || path.isEmpty()) {
@@ -296,7 +290,7 @@ void ProjectController::applyDocument(const WfsProject::Document &doc, const QSt
         window_->timelinePlayback->leave(false);
         window_->timelinePlayback->resetProxyPreparation();
     }
-    window_->cancelVideoProbe(); window_->spectrumTimer->stop();
+    window_->cancelMediaImports(); window_->spectrumTimer->stop();
     originalNew_->trigger(); // The exact, existing renderer/analyzer reset code remains unchanged.
     window_->isSeeking = false;
     QString error;

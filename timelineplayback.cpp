@@ -430,8 +430,7 @@ void TimelinePlayback::serviceProxy()
         window_->player->playbackState()==QMediaPlayer::PlayingState ||
         (active_ && phase_==Phase::Waiting) || seekTimer_.isActive() ||
         window_->isSeeking || window_->timelineWidget->hasActiveGesture() ||
-        !window_->pendingTimelineVideoPath.isEmpty() || window_->timelineAudio->importPending() ||
-        window_->timelineAudio->preparingCache() ||
+        window_->mediaImportBusy() || window_->timelineAudio->preparingCache() ||
         QApplication::activeModalWidget()!=nullptr;
     if(busy)cancelProxyWork();
     else{

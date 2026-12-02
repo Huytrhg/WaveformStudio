@@ -2841,7 +2841,14 @@ MainWindow::MainWindow(QWidget *parent)
         explicit ProjectMediaList(QWidget *parent):QListWidget(parent){
             setDragEnabled(true);setDragDropMode(QAbstractItemView::DragOnly);setDefaultDropAction(Qt::CopyAction);
         }
+        std::function<void()> importRequested;
     protected:
+        void mouseDoubleClickEvent(QMouseEvent *event) override{
+            if(event->button()==Qt::LeftButton&&importRequested){
+                event->accept();importRequested();return;
+            }
+            QListWidget::mouseDoubleClickEvent(event);
+        }
         void startDrag(Qt::DropActions) override {
             const auto *item=currentItem();
             if(!item || item->data(Qt::UserRole).toString().isEmpty() ||
@@ -2850,12 +2857,13 @@ MainWindow::MainWindow(QWidget *parent)
             auto *drag=new QDrag(this);drag->setMimeData(mime);drag->exec(Qt::CopyAction);drag->deleteLater();
         }
     };
-    QListWidget *projectMediaList = new ProjectMediaList(projectPage);
+    auto *projectMediaList = new ProjectMediaList(projectPage);
+    projectMediaList->importRequested=[this]{importMedia();};
     projectMediaList->setObjectName("projectMediaList");
     projectMediaList->setSelectionMode(QAbstractItemView::SingleSelection);
     projectMediaList->addItem("No media imported yet");
     projectMediaList->item(0)->setFlags(Qt::NoItemFlags);
-    projectMediaList->setToolTip("File > Import (Ctrl+I), then drag media onto the matching Timeline track.");
+    projectMediaList->setToolTip("Double-click to import one or more files (or Ctrl+I), then drag media onto the matching Timeline track.");
     projectLayout->addWidget(projectMediaList, 1);
     auto *proxyStatus=new QLabel(QStringLiteral("Proxy: no queued video"),projectPage);
     proxyStatus->setObjectName(QStringLiteral("projectProxyStatus"));
@@ -2911,6 +2919,7 @@ MainWindow::MainWindow(QWidget *parent)
 
     connect(removeProjectMediaButton, &QPushButton::clicked, this,
             [this, projectMediaList, updateMediaActionState]() {
+        if(mediaImports_.active()){statusBar()->showMessage("Finish or cancel the media import before removing media.",5000);return;}
         QListWidgetItem *item = projectMediaList->currentItem();
         if (!item || !item->data(Qt::UserRole).isValid()) return;
         const QString path = item->data(Qt::UserRole).toString();
@@ -3285,7 +3294,7 @@ MainWindow::MainWindow(QWidget *parent)
     const auto addLinesColor=[this,effectBindings,&propertiesLayout](const QString &key,const QString &label,const QString &initial){
         auto *button=new QPushButton;
         const auto set=[button,label](const QString &value){
-            button->setProperty("linesColor",value);button->setText(label+": "+value);
+            WfsEffects::setLineColorSwatch(button,label,value);
         };
         set(initial);propertiesLayout->addWidget(button);
         effectBindings->add(key,[button]{return QJsonValue(button->property("linesColor").toString());},
@@ -3959,13 +3968,16 @@ MainWindow::MainWindow(QWidget *parent)
     connect(timelineAudio,&TimelineAudio::waveformReady,timelineWidget,&TimelineWidget::setWaveform);
     connect(timelineAudio,&TimelineAudio::notice,this,[this](const QString &message){statusBar()->showMessage(message,7000);});
     connect(timelineAudio,&TimelineAudio::importFailed,this,[this](const QString &reason){
-        QMessageBox::warning(this,"Import Audio",reason);
+        if(mediaImports_.current()){
+            const QString path=*mediaImports_.current();finishMediaImport(path,false,reason);
+        }else QMessageBox::warning(this,"Import Audio",reason);
     });
     connect(timelineAudio,&TimelineAudio::imported,this,[this,projectMediaList,updateMediaActionState](const QString &path,qint64 length){
         for(int i=0;i<projectMediaList->count();++i){
             auto *item=projectMediaList->item(i);
             if(item->data(Qt::UserRole).toString()==path){
-                projectMediaList->setCurrentItem(item);updateMediaActionState();return;
+                projectMediaList->setCurrentItem(item);updateMediaActionState();
+                finishMediaImport(path,true);return;
             }
         }
         if(projectMediaList->count()==1 && projectMediaList->item(0)->flags()==Qt::NoItemFlags)projectMediaList->clear();
@@ -3974,8 +3986,12 @@ MainWindow::MainWindow(QWidget *parent)
         item->setData(Qt::UserRole+2,QStringLiteral("Audio"));item->setToolTip(path);
         projectMediaList->setCurrentItem(item);updateMediaActionState();
         statusBar()->showMessage("Audio imported. Drag it onto an Audio track.",5000);
+        finishMediaImport(path,true);
     });
     timelinePlayback=new TimelinePlayback(this);
+    connect(timelineWidget,&TimelineWidget::cutModeChanged,this,[this](bool enabled){
+        statusBar()->showMessage(enabled?tr("Cut mode: click a clip to split at the pointer. S or Esc to exit."):tr("Selection mode"),5000);
+    });
     connect(timelineWidget,&TimelineWidget::mediaDropRequested,this,[this,projectMediaList](const QString &path,int track,qint64 start){
         for(int i=0;i<projectMediaList->count();++i){
             auto *item=projectMediaList->item(i);
@@ -3985,6 +4001,7 @@ MainWindow::MainWindow(QWidget *parent)
                 statusBar()->showMessage("Drop media on a matching Video or Audio track.",5000);return;
             }
             if(kind=="Video" && !item->data(Qt::UserRole+3).isValid()){
+                if(mediaImportBusy()){statusBar()->showMessage("Finish the current media import before inspecting this video.",5000);return;}
                 probeVideo(path);return; // Old projects lack audio metadata; retry the drop after probe.
             }
             if(timelineWidget->insertDroppedMedia(kind,path,item->text(),item->data(Qt::UserRole+1).toLongLong(),
@@ -4169,6 +4186,7 @@ MainWindow::MainWindow(QWidget *parent)
         this,
         [this]() {
             if(timelineExportRunning)return;
+            if(mediaImportBusy()){statusBar()->showMessage("Finish or cancel the media import before exporting.",5000);return;}
             if(timelinePlayback->active()){
                 QMessageBox::information(this,"Source Export",
                     "Use Export Timeline for the project, or turn off Timeline Preview for legacy source export.");
@@ -5028,7 +5046,7 @@ MainWindow::MainWindow(QWidget *parent)
             if(p->state()!=QProcess::NotRunning){
                 QMessageBox::information(this,"Export Timeline","Finish or cancel the current export first.");return;
             }
-        if(!pendingTimelineVideoPath.isEmpty() || timelineAudio->importPending() || timelineWidget->hasActiveGesture()){
+        if(mediaImportBusy() || timelineWidget->hasActiveGesture()){
             QMessageBox::information(this,"Export Timeline","Finish importing or editing media first.");return;
         }
         QScopedValueRollback<bool> guard(timelineExportRunning,true);
@@ -5130,7 +5148,9 @@ bool MainWindow::eventFilter(QObject *watched,QEvent *event)
     const bool space=key->key()==Qt::Key_Space && !(key->modifiers() & Qt::ShiftModifier);
     const bool zoomIn=key->key()==Qt::Key_Plus || key->key()==Qt::Key_Equal;
     const bool zoomOut=key->key()==Qt::Key_Minus;
-    if(!space && !zoomIn && !zoomOut)return QMainWindow::eventFilter(watched,event);
+    const bool cut=key->key()==Qt::Key_S && key->modifiers()==Qt::NoModifier;
+    const bool exitCut=key->key()==Qt::Key_Escape && timelineWidget->cutModeEnabled();
+    if(!space && !zoomIn && !zoomOut && !cut && !exitCut)return QMainWindow::eventFilter(watched,event);
 
     // Do not disturb an in-progress trim/move or scrub gesture.
     if(!timelineWidget->hasActiveGesture()){
@@ -5139,7 +5159,10 @@ bool MainWindow::eventFilter(QObject *watched,QEvent *event)
                 ((timelinePlayback && timelinePlayback->active()) || !player->source().isEmpty() ||
                  WfsVideoPlan::build(timelineWidget->projectTimeline()).end>0))
                 togglePlayback();
-        }else timelineWidget->zoomBy(zoomIn?1.25:0.8);
+        }else if(cut){
+            if(!key->isAutoRepeat())timelineWidget->toggleCutMode();
+        }else if(exitCut)timelineWidget->setCutMode(false);
+        else timelineWidget->zoomBy(zoomIn?1.25:0.8);
     }
     event->accept();
     return true;
@@ -5149,7 +5172,7 @@ MainWindow::~MainWindow()
 {
     qApp->removeEventFilter(this);
     if(timelinePlayback)timelinePlayback->stopProxyPreparation();
-    cancelVideoProbe();
+    cancelMediaImports();
     if(timelinePlayback)timelinePlayback->leave(false);
     if(timelineAudio)timelineAudio->reset();
     spectrumTimer->stop();
@@ -5162,8 +5185,34 @@ MainWindow::~MainWindow()
 // OPEN VIDEO
 // =============================================================
 
+bool MainWindow::mediaImportBusy() const
+{
+    return mediaImports_.active()||!pendingTimelineVideoPath.isEmpty()||
+        (timelineAudio&&timelineAudio->importPending());
+}
+
 void MainWindow::importMedia()
 {
+    if(timelineExportRunning)return;
+    for(auto *process:findChildren<QProcess *>(QString(),Qt::FindDirectChildrenOnly))
+        if(process->state()!=QProcess::NotRunning||process->property("wfsSourceExport").toBool()){
+            statusBar()->showMessage("Finish or cancel the current export first.",5000);return;
+        }
+    if(mediaImports_.active()){
+        // A nested dialog can deliver a completion signal. Do not start
+        // another file until the user has answered this cancellation prompt.
+        mediaImportPaused_=true;
+        const auto token=mediaImports_.generation();
+        const auto answer=QMessageBox::question(this,"Import",
+            "Cancel the current import and all remaining files? Already imported media will be kept.");
+        mediaImportPaused_=false;
+        if(mediaImports_.active()&&mediaImports_.generation()==token){
+            if(answer==QMessageBox::Yes){
+                cancelMediaImports();statusBar()->showMessage("Import cancelled. Completed media kept.",5000);
+            }else scheduleMediaImport();
+        }
+        return;
+    }
     if(!pendingTimelineVideoPath.isEmpty()){
         statusBar()->showMessage("Wait for media inspection to finish.",5000);return;
     }
@@ -5172,15 +5221,89 @@ void MainWindow::importMedia()
             timelineAudio->cancelImport();
         return;
     }
-    const QString path=QFileDialog::getOpenFileName(this,"Import",QDir::homePath(),
+    QStringList paths=QFileDialog::getOpenFileNames(this,"Import Media",QDir::homePath(),
         "Media Files (*.mp4 *.m4v *.mov *.mkv *.avi *.wmv *.webm *.mpg *.mpeg *.ts *.wav *.mp3 *.flac *.aac *.m4a *.ogg *.opus *.wma *.aiff *.aif);;"
         "Video Files (*.mp4 *.m4v *.mov *.mkv *.avi *.wmv *.webm *.mpg *.mpeg *.ts);;"
         "Audio Files (*.wav *.mp3 *.flac *.aac *.m4a *.ogg *.opus *.wma *.aiff *.aif);;All Files (*.*)");
-    if(path.isEmpty())return;
-    const QString suffix=QFileInfo(path).suffix().toLower();
+    paths.removeDuplicates();
+    if(paths.isEmpty())return;
+    if(std::size_t(paths.size())>WfsProject::MaxMedia){
+        QMessageBox::warning(this,"Import Media","Too many selected files for one project.");return;
+    }
+    std::vector<QString> batch(paths.begin(),paths.end());
+    if(mediaImports_.begin(std::move(batch))){
+        mediaImportErrors_.clear();
+        if(timelinePlayback)timelinePlayback->cancelProxyWork();
+        scheduleMediaImport();
+    }
+}
+
+void MainWindow::scheduleMediaImport()
+{
+    const auto token=mediaImports_.generation();
+    QTimer::singleShot(0,this,[this,token]{
+        if(mediaImports_.generation()==token)pumpMediaImport();
+    });
+}
+
+void MainWindow::pumpMediaImport()
+{
+    if(!mediaImports_.active()||mediaImportPaused_||mediaImports_.current()||
+       !pendingTimelineVideoPath.isEmpty()||timelineAudio->importPending())return;
+    if(mediaImports_.drained()){
+        const QString summary=tr("Import finished: %1 ready (including existing media), %2 failed.")
+            .arg(qulonglong(mediaImports_.succeeded())).arg(qulonglong(mediaImports_.failed()));
+        const auto errors=mediaImportErrors_;mediaImportErrors_.clear();mediaImports_.stop();
+        statusBar()->showMessage(summary,10000);
+        if(!errors.isEmpty()){
+            QMessageBox::warning(this,tr("Import Media"),summary+"\n\n"+errors.join("\n"));
+        }
+        return;
+    }
+    const auto next=mediaImports_.take();if(!next)return;
+    const QString path=*next;
+    auto *list=findChild<QListWidget *>("projectMediaList");
+    if(!list){finishMediaImport(path,false,tr("Media panel unavailable."));return;}
+    int assets=0;bool existing=false;
+    for(int i=0;i<list->count();++i){
+        auto *item=list->item(i);const auto stored=item->data(Qt::UserRole).toString();
+        if(stored.isEmpty())continue;
+        ++assets;
+        if(stored!=path)continue;
+        existing=true;
+        if(item->data(Qt::UserRole+2).toString()=="Audio"||
+           (item->data(Qt::UserRole+2).toString()=="Video"&&item->data(Qt::UserRole+3).isValid())){
+            list->setCurrentItem(item);finishMediaImport(path,true);return;
+        }
+    }
+    if(!existing&&std::size_t(assets)>=WfsProject::MaxMedia){
+        finishMediaImport(path,false,tr("Project media limit reached."));return;
+    }
+    if(!QFileInfo(path).isFile()){
+        finishMediaImport(path,false,tr("Source file unavailable."));return;
+    }
     static const QStringList audioExtensions={"wav","mp3","flac","aac","m4a","ogg","opus","wma","aiff","aif"};
+    const QString suffix=QFileInfo(path).suffix().toLower();
     if(audioExtensions.contains(suffix))importAudioFile(path);
     else probeVideo(path,true);
+}
+
+void MainWindow::finishMediaImport(const QString &path,bool success,const QString &reason)
+{
+    if(!mediaImports_.complete(path,success))return;
+    if(!success){
+        const auto error=QFileInfo(path).fileName()+": "+reason;
+        qWarning().noquote()<<"WFS-IMPORT"<<error;
+        if(mediaImportErrors_.size()<12)mediaImportErrors_.append(error);
+    }
+    scheduleMediaImport();
+}
+
+void MainWindow::cancelMediaImports()
+{
+    mediaImports_.stop();mediaImportErrors_.clear();mediaImportPaused_=false;
+    cancelVideoProbe();
+    if(timelineAudio)timelineAudio->cancelImport();
 }
 
 // =============================================================
@@ -5206,7 +5329,8 @@ void MainWindow::probeVideo(const QString &path,bool allowAudioOnly)
         auto *item=list->item(i);
         if(item->data(Qt::UserRole).toString()==path && item->data(Qt::UserRole+2).toString()=="Video" &&
             item->data(Qt::UserRole+3).isValid()){
-            list->setCurrentItem(item);statusBar()->showMessage("Media already imported. Drag it onto a Video track.",5000);return;
+            list->setCurrentItem(item);statusBar()->showMessage("Media already imported. Drag it onto a Video track.",5000);
+            finishMediaImport(path,true);return;
         }
     }
     if(timelinePlayback)timelinePlayback->cancelProxyWork();
@@ -5219,8 +5343,13 @@ void MainWindow::probeVideo(const QString &path,bool allowAudioOnly)
         success=success && hasVideo && length>0 && length<=WfsProject::MaxTime;
         cancelVideoProbe();
         if(audioOnly){importAudioFile(path);return;}
-        if(!success){statusBar()->showMessage("Cannot read video metadata: "+QFileInfo(path).fileName(),7000);return;}
-        auto *list=findChild<QListWidget *>("projectMediaList");if(!list)return;
+        if(!success){
+            const auto reason=tr("Cannot read video metadata.");
+            statusBar()->showMessage(reason+" "+QFileInfo(path).fileName(),7000);
+            finishMediaImport(path,false,reason);return;
+        }
+        auto *list=findChild<QListWidget *>("projectMediaList");
+        if(!list){finishMediaImport(path,false,tr("Media panel unavailable."));return;}
         QListWidgetItem *item=nullptr;
         for(int i=0;i<list->count();++i)if(list->item(i)->data(Qt::UserRole).toString()==path){item=list->item(i);break;}
         if(!item){
@@ -5231,6 +5360,7 @@ void MainWindow::probeVideo(const QString &path,bool allowAudioOnly)
         item->setData(Qt::UserRole+2,QStringLiteral("Video"));item->setData(Qt::UserRole+3,hasAudio);item->setToolTip(path);
         list->setCurrentItem(item);
         statusBar()->showMessage("Video ready. Drag it onto a Video track.",5000);
+        finishMediaImport(path,true);
     };
     const auto check=[this,probe,finish,allowAudioOnly]{
         if(mediaProbe!=probe)return;

@@ -21,9 +21,31 @@
 #include <QColorDialog>
 #include <QPushButton>
 #include <QColor>
+#include <QIcon>
+#include <QPixmap>
+#include <QPainter>
 #include <QStringList>
 
 namespace WfsEffects {
+// Keep ARGB storage separate from the visible label. Checkerboard makes
+// translucent and transparent colors intelligible as well as opaque ones.
+inline void setLineColorSwatch(QPushButton *button,const QString &label,const QString &value)
+{
+    const QColor color(value);
+    button->setProperty("linesColor",value);
+    button->setText(label);
+    QPixmap swatch(96,20);
+    swatch.fill(Qt::transparent);
+    {
+        QPainter p(&swatch);
+        for(int y=0;y<20;y+=5)for(int x=0;x<96;x+=5)
+            p.fillRect(x,y,5,5,((x/5+y/5)%2)?QColor("#b8bcc4"):QColor("#e6e8ec"));
+        p.fillRect(swatch.rect(),color);
+        p.setPen(QColor("#717781"));p.drawRect(swatch.rect().adjusted(0,0,-1,-1));
+    }
+    button->setIcon(QIcon(swatch));button->setIconSize(swatch.size());
+    button->setToolTip(QObject::tr("Select %1 (%2)").arg(label,value));
+}
 inline QString typeForName(const QString &name)
 {
     if(name=="Bokeh Overlay")return "Bokeh";
@@ -111,12 +133,19 @@ inline bool editClip(QWidget *parent,const QString &type,const QString &name,QJs
     }
     for(const auto *raw:{"SolidColor","LinesColorA","LinesColorB","BokehColor","BokehSecondaryColor"}){
         const QString key=QString::fromLatin1(raw);if(groupForKey(key)!=type)continue;
-        auto *button=new QPushButton(draft.value(key).toString());form->addRow(key,button);
-        QObject::connect(button,&QPushButton::clicked,&dialog,[button,&dialog]{
-            const auto color=QColorDialog::getColor(QColor(button->text()),&dialog,QObject::tr("Select color"),QColorDialog::ShowAlphaChannel);
-            if(color.isValid())button->setText(color.name(QColor::HexArgb));
+        const bool lines=key=="LinesColorA" || key=="LinesColorB";
+        auto *button=new QPushButton;
+        const QString label=key=="LinesColorA"?QObject::tr("Color A"):QObject::tr("Color B");
+        const auto set=[button,lines,label](const QString &value){
+            if(lines)setLineColorSwatch(button,label,value);else button->setText(value);
+        };
+        set(draft.value(key).toString());form->addRow(lines?label:key,button);
+        const auto get=[button,lines]{return lines?button->property("linesColor").toString():button->text();};
+        QObject::connect(button,&QPushButton::clicked,&dialog,[get,set,&dialog]{
+            const auto color=QColorDialog::getColor(QColor(get()),&dialog,QObject::tr("Select color"),QColorDialog::ShowAlphaChannel);
+            if(color.isValid())set(color.name(QColor::HexArgb));
         });
-        readers.push_back([&draft,key,button]{draft.insert(key,button->text());return true;});
+        readers.push_back([&draft,key,get]{draft.insert(key,get());return true;});
     }
     for(const auto *raw:{"SpectrumGradient","EdgeGlowGradient"}){
         const QString key=QString::fromLatin1(raw);if(groupForKey(key)!=type)continue;

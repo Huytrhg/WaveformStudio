@@ -366,6 +366,35 @@ private slots:
         QVERIFY(!decode(QJsonDocument(bad).toJson(),path,&loaded,&error));
         QCOMPARE(encode(loaded,path),before);
     }
+    void pointerCutMode(){
+        QTemporaryDir dir;QVERIFY(dir.isValid());QString error;
+        TimelineWidget w;const QString source=dir.filePath("cut.mp4");put(source);
+        QVERIFY(w.insertDroppedMedia("Video",source,"Video",10000,true,0,0));
+        w.setPlayhead(1234);
+        QSignalSpy seeks(&w,&TimelineWidget::seekRequested);
+        QTest::keyClick(&w,Qt::Key_S);QVERIFY(w.cutModeEnabled());
+        // Default label width 116, scale 48px/s, video row 28..69.
+        QTest::mouseClick(&w,Qt::LeftButton,Qt::NoModifier,QPoint(116,49));
+        QCOMPARE(w.clipCount(0),1);QCOMPARE(w.clipCount(1),1);
+        QTest::mouseClick(&w,Qt::LeftButton,Qt::NoModifier,QPoint(308,49));
+        QCOMPARE(w.clipCount(0),2);QCOMPARE(w.clipCount(1),2);
+        QCOMPARE(w.clipProperties(0,0).duration,qint64(4000));
+        QCOMPARE(w.clipProperties(0,1).start,qint64(4000));
+        QCOMPARE(w.clipProperties(1,1).sourceIn,qint64(4000));
+        QCOMPARE(w.playheadPosition(),qint64(1234));QCOMPARE(seeks.size(),0);
+        auto doc=emptyDocument();doc.timeline=w.projectTimeline();
+        std::string reason;QVERIFY2(WfsProject::validate(doc,&reason),reason.c_str());
+        w.undo();QCOMPARE(w.clipCount(0),1);QCOMPARE(w.clipCount(1),1);
+        w.redo();QCOMPARE(w.clipCount(0),2);QCOMPARE(w.clipCount(1),2);
+        QVERIFY(w.cutModeEnabled());QTest::keyClick(&w,Qt::Key_S);QVERIFY(!w.cutModeEnabled());
+        doc.timeline.tracks[1].locked=true;
+        QVERIFY(w.restoreProjectTimeline(doc.timeline,&error));
+        QTest::keyClick(&w,Qt::Key_S);
+        QTest::mouseClick(&w,Qt::LeftButton,Qt::NoModifier,QPoint(212,49));
+        QCOMPARE(w.clipCount(0),2);QCOMPARE(w.clipCount(1),2);QVERIFY(!w.canUndo());
+        QTest::keyClick(&w,Qt::Key_Escape);QVERIFY(!w.cutModeEnabled());
+        w.setCutMode(true);QVERIFY(w.restoreProjectTimeline(doc.timeline,&error));QVERIFY(!w.cutModeEnabled());
+    }
     void linkedMediaEditingAndSaveLoad() {
         QTemporaryDir dir;QVERIFY(dir.isValid());QString error;
         TimelineWidget w;const QString source=dir.filePath("video.mp4");put(source);

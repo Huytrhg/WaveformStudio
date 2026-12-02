@@ -6,6 +6,8 @@
 #include <QVector>
 #include <QJsonObject>
 #include <QHash>
+#include <QStringList>
+#include "mediaimportbatch.h"
 #include "timelineanimation.h"
 #include "timelinespectrumstate.h"
 #include "timelineoverlaystate.h"
@@ -63,6 +65,14 @@ private:
     TimelineAudio *timelineAudio = nullptr;
     bool timelineExportRunning=false;
     void importMedia();
+    bool mediaImportBusy() const;
+    void scheduleMediaImport();
+    void pumpMediaImport();
+    void finishMediaImport(const QString &path,bool success,const QString &reason={});
+    void cancelMediaImports();
+    WfsImport::Batch<QString> mediaImports_;
+    QStringList mediaImportErrors_;
+    bool mediaImportPaused_=false;
     void importAudioFile(const QString &path);
     void showTimelineSpectrum(const QVector<float> &bands);
     void applyTimelineVideoFrame(const WfsAnimation::VideoFrame &frame);
