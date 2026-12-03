@@ -76,6 +76,7 @@ void writeAll(QIODevice &device,const QByteArray &data){
     }
 }
 using Process = WfsExportIo::Process<Control, Cancelled>;
+using EncoderWorker = WfsExportIo::EncoderWorker<Control, Cancelled>;
 
 struct Source {
     int video=-1,audio=-1;QSize fit;QString pcmPath;std::unique_ptr<QFile> pcm;
@@ -91,7 +92,7 @@ struct Payload {
 };
 QString detailedProfile(const WfsExportProfile::Recorder &profile,const Payload &bytes,
                         const std::map<QString,Source> &sources,const Options &o,
-                        qint64 frames,qint64 outputBytes)
+                        qint64 frames,qint64 outputBytes,bool dedicatedEncoder)
 {
     const auto ms=[](WfsExportProfile::Ns ns){return QString::number(double(ns)/WfsExportProfile::NsPerMs,'f',3);};
     const auto avg=[&](WfsExportProfile::Ns ns,quint64 n){return n?QString::number(double(ns)/n/WfsExportProfile::NsPerMs,'f',3):QStringLiteral("-");};
@@ -111,6 +112,9 @@ QString detailedProfile(const WfsExportProfile::Recorder &profile,const Payload 
         .arg(bytes.segments).arg(bytes.gapSegments).arg(bytes.decoderStarts).arg(bytes.recoveryStarts)
         .arg(bytes.decodedFrames).arg(bytes.decoderBytes).arg(bytes.encoderBytes)
         .arg(bytes.pcmReads).arg(bytes.pcmBytes).arg(outputBytes);
+    if(dedicatedEncoder)out+=QStringLiteral(
+        "\nProducer profile only: encoder-enqueue replaces encoder-send; encoder-drain is the producer join.\n"
+        "The separate encoder worker profile overlaps this wall time; do not add the two.\n");
     out+=QStringLiteral(
         "\nWall time on export worker, not subprocess CPU/GPU execution time.\n"
         "Total includes nested calls; self excludes them. Do not sum Total rows.\n"
@@ -125,7 +129,8 @@ QString detailedProfile(const WfsExportProfile::Recorder &profile,const Payload 
         if(!s.calls)continue;
         const int p95=s.p95UpperMs();
         out+=QStringLiteral("%1 | %2 | %3 | %4 | %5 | %6 | %7\n")
-            .arg(QString::fromLatin1(WfsExportProfile::Names[i])).arg(qulonglong(s.calls))
+            .arg(dedicatedEncoder && i==std::size_t(Stage::EncoderSend)?
+                 QStringLiteral("encoder-enqueue"):QString::fromLatin1(WfsExportProfile::Names[i])).arg(qulonglong(s.calls))
             .arg(ms(s.total),ms(s.self),avg(s.total,s.calls),
                  p95>int(WfsExportProfile::HistogramLimit)?QStringLiteral(">=128"):QString::number(p95),ms(s.max));
     }
@@ -157,6 +162,38 @@ QString detailedProfile(const WfsExportProfile::Recorder &profile,const Payload 
             .arg(s.profileId).arg(s.codec).arg(s.originalSize.width()).arg(s.originalSize.height())
             .arg(s.pixelFormat,s.rate).arg(s.fit.width()).arg(s.fit.height()).arg(s.outputFrames)
             .arg(s.rawFrames).arg(s.rawBytes).arg(avg(s.inputNs,s.outputFrames),avg(s.composeNs,s.outputFrames),avg(s.sendNs,s.outputFrames));
+    }
+    if(dedicatedEncoder)out.replace(QStringLiteral("mean input/compose/send ms"),QStringLiteral("mean input/compose/enqueue ms"));
+    return out;
+}
+QString encoderWorkerProfile(const EncoderWorker &worker,qint64 count,qint64 frameBytes,quint64 expectedBytes)
+{
+    const auto &p=worker.profile();const auto &q=worker.stats();
+    const auto ms=[](WfsExportProfile::Ns ns){return QString::number(double(ns)/WfsExportProfile::NsPerMs,'f',3);};
+    const bool consistent=q.submittedFrames==quint64(count) && q.sentFrames==q.submittedFrames &&
+        q.submittedBytes==expectedBytes && q.sentBytes==q.submittedBytes &&
+        q.peakOccupied>0 && q.peakOccupied<=EncoderWorker::Capacity &&
+        q.atDrain>=0 && q.atDrain<=q.peakOccupied &&
+        p.at(Stage::EncoderSend).calls==q.sentFrames &&
+        p.at(Stage::EncoderStart).calls==1 && p.at(Stage::EncoderDrain).calls==1 &&
+        p.at(Stage::EncoderWorker).calls==1 &&
+        p.selfTotal()==p.at(Stage::EncoderWorker).total;
+    QString out=QStringLiteral(
+        "\nOPT-3.4b | Encoder mode: dedicated worker | owned slots: %1 | slot payload limit bytes: %2 | peak occupied slots: %3 | occupied at drain: %4"
+        "\nEncoder worker frames submitted/sent: %5/%6 | bytes submitted/sent: %7/%8"
+        "\nEncoder worker accounting: %9"
+        "\n\nEncoder worker profile (overlaps producer; do not add wall times)"
+        "\nStage | calls | total ms | self ms | mean ms | P95 upper ms | max ms\n")
+        .arg(EncoderWorker::Capacity).arg(frameBytes*EncoderWorker::Capacity)
+        .arg(q.peakOccupied).arg(q.atDrain).arg(q.submittedFrames).arg(q.sentFrames)
+        .arg(q.submittedBytes).arg(q.sentBytes).arg(consistent?QStringLiteral("PASS"):QStringLiteral("CHECK COUNTERS"));
+    for(std::size_t i=0;i<WfsExportProfile::Names.size();++i){
+        const auto &s=p.at(static_cast<Stage>(i));if(!s.calls)continue;
+        const int p95=s.p95UpperMs();
+        out+=QStringLiteral("%1 | %2 | %3 | %4 | %5 | %6 | %7\n")
+            .arg(QString::fromLatin1(WfsExportProfile::Names[i])).arg(qulonglong(s.calls))
+            .arg(ms(s.total),ms(s.self),QString::number(double(s.total)/s.calls/WfsExportProfile::NsPerMs,'f',3),
+                 p95>int(WfsExportProfile::HistogramLimit)?QStringLiteral(">=128"):QString::number(p95),ms(s.max));
     }
     return out;
 }
@@ -339,14 +376,25 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         const qint64 renderStartMs=wall.elapsed();
         Scope renderTiming(&detail,Stage::Render);
         const QString staged=tmp.filePath("result.mp4");
-        Process encoder(control,60000,&detail);
+        const qint64 encoderFrameBytes=qint64(o.size.width())*o.size.height()*4;
+        const bool dedicatedEncoder=qEnvironmentVariableIntValue("WFS_EXPORT_ENCODER_SYNC")!=1;
+        std::unique_ptr<Process> syncEncoder;
+        std::unique_ptr<EncoderWorker> encoderWorker;
         QStringList args={"-hide_banner","-loglevel","error","-nostdin","-y","-f","rawvideo","-pixel_format","rgba",
             "-video_size",QString("%1x%2").arg(o.size.width()).arg(o.size.height()),"-framerate",QString::number(o.fps),"-i","pipe:0",
             "-f","s16le","-ar","48000","-ac","2","-i",mixedPath,"-map","0:v:0","-map","1:a:0"};
         if(o.qsv)args<< "-c:v" << "h264_qsv" << "-global_quality" << QString::number(o.crf) << "-pix_fmt" << "nv12";
         else args<< "-c:v" << "libx264" << "-preset" << o.preset << "-crf" << QString::number(o.crf) << "-pix_fmt" << "yuv420p";
         args<< "-c:a" << "aac" << "-b:a" << "192k" << "-movflags" << "+faststart" << "-f" << "mp4" << staged;
-        timed(&detail,Stage::EncoderStart,[&]{encoder.start(o.ffmpeg,args,true);});
+        timed(&detail,Stage::EncoderStart,[&]{
+            if(dedicatedEncoder){
+                encoderWorker=std::make_unique<EncoderWorker>(control,encoderFrameBytes,&detail);
+                encoderWorker->start(o.ffmpeg,args);
+            }else{
+                syncEncoder=std::make_unique<Process>(control,60000,&detail);
+                syncEncoder->start(o.ffmpeg,args,true);
+            }
+        });
         qint64 index=0,heldFrames=0;
         qint64 freshReceiveFrames=0,reusedReceiveFrames=0;
         for(const auto &segment:plan.segments){
@@ -399,7 +447,8 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
             }
             while(index<last){
                 Scope frameTiming(&detail,Stage::Frame);
-                check(control);const qint64 position=frameTime(index,o.fps);
+                check(control);if(encoderWorker)encoderWorker->checkHealth();
+                const qint64 position=frameTime(index,o.fps);
                 step.start();
                 Scope inputTiming(&detail,Stage::Input);
                 QImage input;
@@ -431,8 +480,8 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
                         }
                     }
                     if(hold)++heldFrames;
-                    // This view remains valid through compose and synchronous encoder.send().
-                    // No subsequent receive/swap occurs until both images leave scope.
+                    // This view is valid through compose and either the synchronous
+                    // send or the copy into an owned encoder slot. Never enqueue a view.
                     input=QImage(reinterpret_cast<const uchar*>(lastGoodFrame.constData()),fitted.width(),fitted.height(),fitted.width()*4,QImage::Format_RGBA8888);
                 }
                 inputTiming.finish();
@@ -447,8 +496,10 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
                 composeNs+=step.nsecsElapsed();step.restart();
                 {
                     Scope timing(&detail,Stage::EncoderSend);
-                    if(output.bytesPerLine()!=o.size.width()*4)throw QStringLiteral("Invalid output frame stride.");
-                    encoder.send(output.constBits(),output.sizeInBytes());
+                    if(output.isNull() || output.bytesPerLine()!=o.size.width()*4 ||
+                        output.sizeInBytes()!=encoderFrameBytes)throw QStringLiteral("Invalid output frame size or stride.");
+                    if(encoderWorker)encoderWorker->send(output.constBits(),output.sizeInBytes());
+                    else syncEncoder->send(output.constBits(),output.sizeInBytes());
                     payload.encoderBytes+=quint64(output.sizeInBytes());
                     if(source)++payload.videoFrames;
                 }
@@ -475,7 +526,9 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         const qint64 finalizeStartMs=wall.elapsed();
         {
             Scope timing(&detail,Stage::EncoderDrain);
-            encoder.closeInput();progress(control,4,950);encoder.finish(1200000);
+            progress(control,4,950);
+            if(encoderWorker)encoderWorker->finish();
+            else{syncEncoder->closeInput();syncEncoder->finish(1200000);}
         }
         mixed.close();
         check(control);
@@ -542,7 +595,11 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
             .arg(count-composer.directFrames()-composer.fastBackgroundFrames());
         profile+=QStringLiteral("\nOPT-3.3a | Receive buffers: fresh complete frames %1 | reused complete frames %2 | child poll interval %3 ms")
             .arg(freshReceiveFrames).arg(reusedReceiveFrames).arg(Process::RawChildPollMs);
-        profile+=detailedProfile(detail,payload,sources,o,count,result.size());
+        if(encoderWorker){
+            profile.replace(QStringLiteral("encoder pipe "),QStringLiteral("encoder enqueue "));
+            profile+=encoderWorkerProfile(*encoderWorker,count,encoderFrameBytes,payload.encoderBytes);
+        }else profile+=QStringLiteral("\nOPT-3.4b | Encoder mode: synchronous reference");
+        profile+=detailedProfile(detail,payload,sources,o,count,result.size(),dedicatedEncoder);
         progress(control,5,1000);return {true,false,{},heldFrames,profile};
     }catch(const Cancelled &){return {false,true,{}};}
     catch(const QString &error){return {false,false,error};}
