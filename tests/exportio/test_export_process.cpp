@@ -7,10 +7,15 @@
 #include <cstdio>
 #include <functional>
 #include <thread>
+#ifdef Q_OS_WIN
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 struct Control { std::atomic_bool cancel{false}; };
 struct Cancelled {};
 using Process = WfsExportIo::Process<Control, Cancelled>;
+using EncoderWorker = WfsExportIo::EncoderWorker<Control, Cancelled>;
 static constexpr qint64 FrameBytes = 4099;
 
 void require(bool ok, const QString &message)
@@ -55,6 +60,42 @@ int writer(const QString &endpoint, const QString &mode)
     return 0;
 }
 
+static constexpr int EncoderFrameBytes=256*1024+3;
+static constexpr int EncoderFrameCount=12;
+
+// Verify binary FIFO bytes even when the producer overwrites its source.
+int reader(const QString &mode)
+{
+#ifdef Q_OS_WIN
+    if(_setmode(_fileno(stdin),_O_BINARY)==-1)return 30;
+#endif
+    if(mode=="stall"){QThread::msleep(10000);return 31;}
+    if(mode=="failure"){std::fputs("fixture-encoder-error\n",stderr);return 32;}
+    if(mode=="fail-after-read"){
+        char data[1024];
+        std::fread(data,1,sizeof(data),stdin);
+        std::fputs("fixture-encoder-error\n",stderr);return 33;
+    }
+    QThread::msleep(200);
+    QByteArray block(16384,Qt::Uninitialized);
+    const qint64 expected=qint64(EncoderFrameBytes)*EncoderFrameCount;
+    qint64 offset=0;
+    for(;;){
+        const auto n=std::fread(block.data(),1,std::size_t(block.size()),stdin);
+        if(n==0)break;
+        if(offset+qint64(n)>expected ||
+            QByteArray(block.constData(),qsizetype(n))!=pattern(offset,int(n)))return 34;
+        offset+=qint64(n);
+        QThread::msleep(1);
+    }
+    return std::ferror(stdin) || offset!=expected ? 35 : 0;
+}
+
+void startEncoder(EncoderWorker &worker,const QString &mode)
+{
+    worker.start(QCoreApplication::applicationFilePath(),{"--reader",mode});
+}
+
 void startWriter(Process &process, const QString &mode)
 {
     const auto endpoint = process.rawVideoOutput();
@@ -69,6 +110,102 @@ void expectError(const std::function<void()> &fn, const QString &text)
         return;
     }
     throw QStringLiteral("Expected error containing: ") + text;
+}
+
+void encoderWorkerTests()
+{
+    using namespace WfsExportProfile;
+    {
+        Control control;
+        Recorder producer;
+        EncoderWorker worker(control,EncoderFrameBytes,&producer);
+        startEncoder(worker,"normal");
+        for(int i=0;i<EncoderFrameCount;++i){
+            auto frame=pattern(qint64(i)*EncoderFrameBytes,EncoderFrameBytes);
+            timed(&producer,Stage::EncoderSend,[&]{
+                worker.send(reinterpret_cast<const uchar*>(frame.constData()),frame.size());
+            });
+            frame.fill(char(0));
+        }
+        worker.finish();
+        const auto &stats=worker.stats();
+        const auto &profile=worker.profile();
+        require(stats.submittedFrames==EncoderFrameCount &&
+                stats.sentFrames==stats.submittedFrames &&
+                stats.submittedBytes==quint64(EncoderFrameBytes)*EncoderFrameCount &&
+                stats.sentBytes==stats.submittedBytes,
+                QStringLiteral("Encoder worker frame/byte conservation failed"));
+        require(stats.peakOccupied==EncoderWorker::Capacity &&
+                stats.atDrain<=stats.peakOccupied,QStringLiteral("Encoder slot budget mismatch"));
+        require(producer.at(Stage::EncoderQueueCopy).calls==EncoderFrameCount &&
+                producer.at(Stage::EncoderQueueWait).calls>0 &&
+                producer.selfTotal()==producer.at(Stage::EncoderSend).total,
+                QStringLiteral("Producer queue profile mismatch"));
+        require(profile.at(Stage::EncoderSend).calls==EncoderFrameCount &&
+                profile.at(Stage::EncoderWorker).calls==1 &&
+                profile.selfTotal()==profile.at(Stage::EncoderWorker).total,
+                QStringLiteral("Encoder worker profile mismatch"));
+    }
+    {
+        Control control;
+        EncoderWorker worker(control,EncoderFrameBytes);
+        expectError([&]{
+            worker.start(QCoreApplication::applicationFilePath()+QStringLiteral(".missing"),{});
+        },"Cannot start");
+        require(!control.cancel.load(),QStringLiteral("Startup failure changed UI cancellation"));
+    }
+    for(const QString mode:{QString("failure"),QString("fail-after-read")}){
+        Control control;
+        bool failed=false;
+        try{
+            EncoderWorker worker(control,EncoderFrameBytes);
+            startEncoder(worker,mode);
+            const auto frame=pattern(0,EncoderFrameBytes);
+            for(int i=0;i<EncoderFrameCount;++i)
+                worker.send(reinterpret_cast<const uchar*>(frame.constData()),frame.size());
+            worker.finish();
+        }catch(const QString &){failed=true;}
+        require(failed && !control.cancel.load(),QStringLiteral("Encoder worker failure was ignored or converted to Cancel"));
+    }
+    for(bool cancelDuringDrain:{false,true}){
+        Control control;
+        bool cancelled=false;
+        QElapsedTimer elapsed;elapsed.start();
+        std::thread timer([&]{
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            control.cancel.store(true);
+        });
+        try{
+            constexpr int StallFrameBytes=8*1024*1024;
+            EncoderWorker worker(control,StallFrameBytes);
+            startEncoder(worker,"stall");
+            const QByteArray frame(StallFrameBytes,'x');
+            worker.send(reinterpret_cast<const uchar*>(frame.constData()),frame.size());
+            if(cancelDuringDrain)worker.finish();
+            else for(int i=1;i<EncoderFrameCount;++i)
+                worker.send(reinterpret_cast<const uchar*>(frame.constData()),frame.size());
+        }catch(const Cancelled &){cancelled=true;}
+        catch(...){timer.join();throw;}
+        timer.join();
+        require(cancelled,QStringLiteral("Encoder worker cancellation was not propagated"));
+        require(elapsed.elapsed()<8000,QStringLiteral("Encoder worker cancellation took too long"));
+    }
+    // Producer failure/early scope exit must abort and join the worker
+    // without mutating the caller's UI cancellation flag.
+    {
+        Control control;
+        QElapsedTimer elapsed;elapsed.start();
+        {
+            constexpr int StallFrameBytes=8*1024*1024;
+            EncoderWorker worker(control,StallFrameBytes);
+            startEncoder(worker,"stall");
+            const QByteArray frame(StallFrameBytes,'x');
+            worker.send(reinterpret_cast<const uchar*>(frame.constData()),frame.size());
+        }
+        require(!control.cancel.load() && elapsed.elapsed()<8000,
+                QStringLiteral("Encoder worker unwind did not abort/join cleanly"));
+    }
+    std::puts("PASS: dedicated encoder FIFO, slot ownership, accounting, startup/child failure, cancel and unwind");
 }
 
 void basicTests()
@@ -183,6 +320,7 @@ void basicTests()
     std::puts("PASS: fragmented frames, post-exit drain, empty EOF, partial EOF,");
     std::puts("      failed decoder, idle timeout, two cancellation paths, invalid size,");
     std::puts("      reusable receive, shared storage protection, clean/partial EOF last-good data");
+    encoderWorkerTests();
 }
 
 void ffmpegTests(const QString &ffmpeg, bool large)
@@ -231,6 +369,7 @@ int main(int argc, char **argv)
     const auto args = app.arguments();
     try {
         if (args.size() == 4 && args[1] == "--writer") return writer(args[2], args[3]);
+        if (args.size() == 3 && args[1] == "--reader") return reader(args[2]);
         if (args.size() == 3 && (args[1] == "--ffmpeg" || args[1] == "--large"))
             ffmpegTests(args[2], args[1] == "--large");
         else basicTests();
