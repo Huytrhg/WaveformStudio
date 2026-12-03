@@ -13,6 +13,7 @@
 #include "timelineaudio.h"
 #include "timelineexport.h"
 #include <QScopedValueRollback>
+#include <QJsonDocument>
 #include "timelineeffectplan.h"
 #include "timelinevisualsettings.h"
 #include "timelinespectrumframes.h"
@@ -44,6 +45,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <psapi.h>
 #endif
 
 #ifdef Q_OS_WIN
@@ -5120,6 +5122,68 @@ MainWindow::MainWindow(QWidget *parent)
             ? "Direct3D 11 hardware device ready | Spectrum Bars: GPU test (Phase 2)"
             : "GPU diagnostics available in Help > GPU Renderer Diagnostics", 9000);
     });
+    // OPT-4.1: explicit diagnostic session, off by default. All snapshots
+    // read GUI-thread state; never touch decoder/encoder workers, copy
+    // image/PCM payloads, or walk cache directories. No retained sample log.
+    auto *resourceAction=helpMenu->addAction(tr("Long Project Profiling (5 s)"));
+    resourceAction->setCheckable(true);
+    longProjectProfileTimer_=new QTimer(this);
+    longProjectProfileTimer_->setTimerType(Qt::PreciseTimer);
+    longProjectProfileTimer_->setInterval(5000);
+    struct ResourceSession {QElapsedTimer clock;qint64 lastMs=-1,sequence=0;};
+    const auto session=std::make_shared<ResourceSession>();
+    const auto sample=[this,projectMediaList,session](const char *event){
+        QElapsedTimer cost;cost.start();
+        const qint64 elapsed=session->clock.elapsed();
+        const qint64 gap=session->lastMs<0?0:elapsed-session->lastMs;
+        session->lastMs=elapsed;
+        QJsonObject snapshot{
+            {"version",1},{"event",QString::fromLatin1(event)},
+            {"seq",++session->sequence},{"elapsedMs",elapsed},{"sampleGapMs",gap},
+            {"exportRunning",timelineExportRunning},{"importBusy",mediaImportBusy()},
+            {"playerPlaying",player && player->playbackState()==QMediaPlayer::PlayingState}};
+        qint64 mediaCount=0;
+        for(int i=0;i<projectMediaList->count();++i)
+            if(projectMediaList->item(i)->flags()!=Qt::NoItemFlags)++mediaCount;
+        snapshot.insert("mediaCount",mediaCount);
+        QJsonObject process;
+#ifdef Q_OS_WIN
+        PROCESS_MEMORY_COUNTERS_EX pm{};
+        pm.cb=sizeof(pm);
+        if(GetProcessMemoryInfo(GetCurrentProcess(),
+            reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pm),sizeof(pm))){
+            process.insert("workingSetBytes",qint64(pm.WorkingSetSize));
+            process.insert("peakWorkingSetBytes",qint64(pm.PeakWorkingSetSize));
+            process.insert("privateCommitBytes",qint64(pm.PrivateUsage));
+        }
+        DWORD handles=0;
+        if(GetProcessHandleCount(GetCurrentProcess(),&handles))
+            process.insert("handleCount",qint64(handles));
+        MEMORYSTATUSEX memory{};memory.dwLength=sizeof(memory);
+        if(GlobalMemoryStatusEx(&memory)){
+            process.insert("systemPhysicalBytes",qint64(memory.ullTotalPhys));
+            process.insert("systemAvailablePhysicalBytes",qint64(memory.ullAvailPhys));
+        }
+#endif
+        snapshot.insert("process",process); // Empty/absent fields mean unavailable, not zero.
+        if(timelineWidget)snapshot.insert("timeline",timelineWidget->resourceSnapshot());
+        if(timelinePlayback)snapshot.insert("playback",timelinePlayback->resourceSnapshot());
+        if(timelineAudio)snapshot.insert("timelineAudio",timelineAudio->resourceSnapshot());
+        if(spectrumAnalyzer)snapshot.insert("sourceAnalyzer",spectrumAnalyzer->resourceSnapshot());
+        snapshot.insert("sampleBuildMs",double(cost.nsecsElapsed())/1000000.0);
+        qInfo().noquote()<<"WFS-OPT4.1"<<QString::fromUtf8(QJsonDocument(snapshot).toJson(QJsonDocument::Compact));
+    };
+    connect(longProjectProfileTimer_,&QTimer::timeout,this,[sample]{sample("sample");});
+    connect(resourceAction,&QAction::toggled,this,[this,session,sample](bool enabled){
+        if(enabled){
+            session->clock.start();session->lastMs=-1;session->sequence=0;
+            sample("start");longProjectProfileTimer_->start();
+            statusBar()->showMessage(tr("Long Project Profiling enabled. Copy WFS-OPT4.1 lines from Application Output."),6000);
+        }else{
+            longProjectProfileTimer_->stop();sample("stop");
+            statusBar()->showMessage(tr("Long Project Profiling stopped."),3000);
+        }
+    });
     Q_UNUSED(helpMenu);
     // Catch workspace shortcuts even when a Timeline/Media/Properties child
     // has focus. Modal dialogs and editable controls keep their own keys.
@@ -5170,6 +5234,7 @@ bool MainWindow::eventFilter(QObject *watched,QEvent *event)
 
 MainWindow::~MainWindow()
 {
+    if(longProjectProfileTimer_)longProjectProfileTimer_->stop();
     qApp->removeEventFilter(this);
     if(timelinePlayback)timelinePlayback->stopProxyPreparation();
     cancelMediaImports();
