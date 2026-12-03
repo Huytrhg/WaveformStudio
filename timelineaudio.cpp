@@ -225,6 +225,26 @@ TimelineAudio::ClockSnapshot TimelineAudio::clockSnapshot() const
     out.state=int(sink_->state());out.error=int(sink_->error());
     return out;
 }
+QJsonObject TimelineAudio::resourceSnapshot() const
+{
+    qint64 ready=0,failed=0,peaks=0,readAhead=0;
+    for(const auto &pair:cache_){
+        const auto &entry=*pair.second;
+        ready+=entry.ready;failed+=entry.failed;
+        peaks+=qint64(entry.peaks.size())*qint64(sizeof(float));
+        readAhead+=entry.readAhead.size();
+    }
+    // totalBytes_ counts successfully published PCM files on disk, not RAM
+    // or a staging decode. Peak vectors may share storage with TimelineWidget.
+    return {{"sources",qint64(cache_.size())},{"ready",ready},{"failed",failed},
+        {"queued",qint64(queue_.size())},{"decodingOrScanning",!decoding_.isEmpty()},
+        {"scanning",scanner_!=nullptr},{"regions",qint64(regions_.size())},
+        {"readyPcmDiskBytes",totalBytes_},{"perSourceLimitBytes",PerSourceLimit},
+        {"cacheLimitBytes",CacheLimit},{"peakPayloadBytes",peaks},
+        {"readAheadPayloadBytes",readAhead},{"pendingPayloadBytes",qint64(pending_.size())},
+        {"sinkActive",sink_!=nullptr},{"deviceFailed",deviceFailed_}};
+}
+
 bool TimelineAudio::startSink(qint64 position,float volume)
 {
     if(deviceFailed_)return false;
