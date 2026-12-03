@@ -15,7 +15,8 @@ enum class Stage:std::size_t {
     DecoderWait,DecoderCopy,DecoderFinish,Bands,PcmRead,Fft,LinesActivity,
     Compose,EffectState,Canvas,Video,Bokeh,Rain,Particles,Exposure,Glow,
     SpectrumState,Bars,Lines,Circular,Filled,Dancing,OtherSpectrum,PainterEnd,
-    EncoderSend,EncoderWrite,EncoderWait,EncoderDrain,Verify,Count
+    EncoderSend,EncoderWrite,EncoderWait,EncoderDrain,Verify,
+    CanvasStorage,CanvasCopy,CanvasFill,PainterBegin,CanvasAnalysis,Count
 };
 inline constexpr std::array<const char*,std::size_t(Stage::Count)> Names={
     "render","frame","encoder-start","decoder-start","frame-input","decoder-read",
@@ -24,7 +25,8 @@ inline constexpr std::array<const char*,std::size_t(Stage::Count)> Names={
     "canvas-setup","video-draw","bokeh","rain","particles","exposure","edge-glow",
     "spectrum-state","spectrum-bars","spectrum-lines","spectrum-circular","spectrum-filled",
     "spectrum-dancing","spectrum-other","painter-end","encoder-send","encoder-write",
-    "encoder-pipe-wait","encoder-drain","output-verify"
+    "encoder-pipe-wait","encoder-drain","output-verify",
+    "canvas-storage","canvas-row-copy","canvas-fill","painter-begin-setup","canvas-format-analysis"
 };
 inline Stage spectrumStage(int mode){
     switch(mode){case 0:return Stage::Bars;case 1:return Stage::Lines;case 2:return Stage::Circular;
