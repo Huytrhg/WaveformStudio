@@ -31,6 +31,40 @@ QJsonObject firstClip(const QJsonObject &r){return r["timeline"].toObject()["tra
 class ProjectPersistenceTest : public QObject {
     Q_OBJECT
 private slots:
+    void resourceSnapshotIsReadOnly(){
+        QTemporaryDir dir;QVERIFY(dir.isValid());auto doc=sample(dir.path());QString error;
+        auto &clip=doc.timeline.tracks[0].clips[0];
+        clip.animation.curves["VideoScale"]={{0,100,0},{10000,120,0}};
+        TimelineWidget timeline;
+        QVERIFY2(timeline.restoreProjectTimeline(doc.timeline,&error),qPrintable(error));
+        timeline.setWaveform(QString::fromStdString(clip.path),QVector<float>(40,0.5f));
+        auto initial=timeline.resourceSnapshot();
+        QCOMPARE(initial.value("tracks").toInteger(),qint64(doc.timeline.tracks.size()));
+        QCOMPARE(initial.value("clips").toInteger(),qint64(1));
+        QCOMPARE(initial.value("keyframes").toInteger(),qint64(2));
+        QCOMPARE(initial.value("clipEndMs").toInteger(),qint64(25000));
+        QCOMPARE(initial.value("waveformSources").toInteger(),qint64(1));
+        QCOMPARE(initial.value("waveformPayloadBytes").toInteger(),qint64(40*sizeof(float)));
+        QCOMPARE(initial.value("historyStates").toInteger(),qint64(1));
+        QCOMPARE(initial.value("historyClipRefs").toInteger(),qint64(1));
+        QVERIFY(!timeline.canUndo());
+        QVERIFY2(timeline.setSelectedClipTiming(6000,19000,&error),qPrintable(error));
+        const auto changed=timeline.resourceSnapshot();
+        QCOMPARE(changed.value("historyStates").toInteger(),qint64(2));
+        QCOMPARE(changed.value("historyClipRefs").toInteger(),qint64(2));
+        QCOMPARE(changed.value("clips").toInteger(),qint64(1));
+        QCOMPARE(changed.value("keyframes").toInteger(),qint64(2));
+        for(int i=0;i<3;++i)QCOMPARE(timeline.resourceSnapshot(),changed);
+        QVERIFY(timeline.canUndo());QVERIFY(!timeline.canRedo());
+        timeline.undo();QVERIFY(timeline.canRedo());
+        const auto undone=timeline.resourceSnapshot();
+        QCOMPARE(undone.value("historyStates").toInteger(),qint64(2));
+        QCOMPARE(undone.value("historyIndex").toInteger(),qint64(0));
+        QCOMPARE(timeline.selectedClipProperties().start,qint64(5000));
+        timeline.clearWaveforms();
+        QCOMPARE(timeline.resourceSnapshot().value("waveformPayloadBytes").toInteger(),qint64(0));
+        QVERIFY(timeline.canRedo());
+    }
     void linesOptionalProperties(){
         auto old=WfsEffects::propertiesForStorage(WfsEffects::defaultProperties());
         QVERIFY(!old.contains("LinesPoints"));QVERIFY(!old.contains("LinesColorA"));
