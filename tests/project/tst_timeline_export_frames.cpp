@@ -123,6 +123,93 @@ private slots:
             recorder.at(Stage::CanvasFill).total+recorder.at(Stage::PainterBegin).total);
         QCOMPARE(recorder.selfTotal(),recorder.at(Stage::Compose).total);
     }
+    void contiguousCopyParityAndFallback(){
+        using namespace WfsExportProfile;
+        const QSize size(160,90);
+        const qsizetype rowBytes=qsizetype(size.width())*4;
+        const qsizetype stride=rowBytes+32;
+        QImage original(size,QImage::Format_RGBA8888);
+        for(int y=0;y<size.height();++y)
+            for(int x=0;x<size.width();++x)
+                original.setPixelColor(x,y,QColor((x*7+y)%256,(y*11+x)%256,(x*3+y*5)%256));
+        const QImage originalSnapshot=original.copy();
+        // Use the same read-only borrowed view as the decoder.
+        const QImage source(original.constBits(),size.width(),size.height(),
+                            original.bytesPerLine(),QImage::Format_RGBA8888);
+        QByteArray paddedBytes(stride*size.height(),char(0x6b));
+        for(int y=0;y<size.height();++y)
+            std::memcpy(paddedBytes.data()+y*stride,source.constScanLine(y),std::size_t(rowBytes));
+        const QByteArray paddedSnapshot(paddedBytes.constData(),paddedBytes.size());
+        const QImage padded(reinterpret_cast<const uchar*>(paddedBytes.constData()),
+                           size.width(),size.height(),stride,QImage::Format_RGBA8888);
+        QVERIFY(!padded.isNull());QCOMPARE(padded.bytesPerLine(),stride);
+        QImage next(size,QImage::Format_RGBA8888);next.fill(QColor(201,37,8));
+        QImage alpha=source.copy();alpha.setPixelColor(10,10,QColor(200,80,30,128));
+        const QImage small=source.scaled(80,45);
+        const QVector<float> bands(64,0.65f);
+        for(int mode=0;mode<5;++mode){
+            auto doc=WfsProject::emptyDocument();
+            doc.timeline.tracks[2].clips={spectrum(1,0,1000,mode)};
+            Recorder recorder;
+            FrameComposer rows(size,30,doc.timeline),
+                contiguous(size,30,doc.timeline,&recorder,true,false,true);
+            const auto first=contiguous.compose(source,0,100,bands,true);
+            QCOMPARE(first,rows.compose(source,0,100,bands,true));
+            QVERIFY(first.constBits()!=source.constBits());
+            const auto saved=first.copy();
+            // Repeat the decoder view as a held frame; effect state advances
+            // normally, and the retained output must not be modified.
+            for(qint64 at:{200,300})
+                QCOMPARE(contiguous.compose(source,0,at,bands,true),
+                         rows.compose(source,0,at,bands,true));
+            QCOMPARE(contiguous.compose(padded,0,400,bands,true),
+                     rows.compose(padded,0,400,bands,true));
+            QCOMPARE(contiguous.compose(next,0,500,bands,true),
+                     rows.compose(next,0,500,bands,true));
+            QCOMPARE(first,saved);QCOMPARE(original,originalSnapshot);
+            QCOMPARE(paddedBytes,paddedSnapshot);
+            QCOMPARE(contiguous.compose(QImage(),0,600,bands,false),
+                     rows.compose(QImage(),0,600,bands,false));
+            QCOMPARE(contiguous.compose(alpha,0,700,bands,false),
+                     rows.compose(alpha,0,700,bands,false));
+            QCOMPARE(contiguous.compose(small,0,800,bands,true),
+                     rows.compose(small,0,800,bands,true));
+            const auto direct=contiguous.compose(source,0,1200,{},true);
+            QCOMPARE(direct,rows.compose(source,0,1200,{},true));
+            QVERIFY(direct.constBits()==source.constBits());
+            const quint64 bytes=quint64(rowBytes)*quint64(size.height());
+            QCOMPARE(rows.contiguousCopyFrames(),qint64(0));
+            QCOMPARE(rows.rowCopyFrames(),qint64(5));
+            QCOMPARE(contiguous.fastBackgroundFrames(),qint64(5));
+            QCOMPARE(contiguous.contiguousCopyFrames(),qint64(4));
+            QCOMPARE(contiguous.rowCopyFrames(),qint64(1));
+            QCOMPARE(contiguous.contiguousCopyBytes(),bytes*4);
+            QCOMPARE(contiguous.rowCopyBytes(),bytes);
+            QCOMPARE(contiguous.canvasCopyBytes(),bytes*5);
+            QCOMPARE(contiguous.directFrames(),qint64(1));
+            QCOMPARE(contiguous.canvasAllocations()+contiguous.canvasReuses(),qint64(8));
+            QCOMPARE(recorder.at(Stage::CanvasCopy).calls,Ns(5));
+            QCOMPARE(recorder.at(Stage::CanvasCopyContiguous).calls,Ns(4));
+            QCOMPARE(recorder.at(Stage::CanvasCopyRows).calls,Ns(1));
+            QCOMPARE(recorder.at(Stage::CanvasFill).calls,Ns(3));
+            QCOMPARE(recorder.at(Stage::CanvasCopy).total,recorder.at(Stage::CanvasCopy).self+
+                recorder.at(Stage::CanvasCopyContiguous).total+recorder.at(Stage::CanvasCopyRows).total);
+            QCOMPARE(recorder.selfTotal(),recorder.at(Stage::Compose).total);
+        }
+        // Animated geometry must still use the original QPainter path.
+        auto transformed=WfsProject::emptyDocument();
+        WfsProject::Clip video;video.id=2;video.name="Video";video.path="test.mp4";
+        video.color="#ff9988aa";video.timing={0,1000,0,1000};
+        video.animation.curves["VideoScale"]={{0,100,0},{10000,50,0}};
+        transformed.timeline.tracks[0].clips={video};
+        transformed.timeline.tracks[2].clips={spectrum(1,0,1000,0)};
+        FrameComposer normal(size,30,transformed.timeline),
+            candidate(size,30,transformed.timeline,nullptr,true,false,true);
+        QCOMPARE(candidate.compose(source,2,500,bands,true),normal.compose(source,2,500,bands,true));
+        QCOMPARE(candidate.fastBackgroundFrames(),qint64(0));
+        QCOMPARE(candidate.contiguousCopyFrames(),qint64(0));
+        QCOMPARE(candidate.rowCopyFrames(),qint64(0));
+    }
     void canvasFormatProbeDoesNotChangeOutput(){
         using namespace WfsExportProfile;
         const QSize size(96,54);
