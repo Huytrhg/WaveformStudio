@@ -88,6 +88,104 @@ private slots:
             QCOMPARE(fast.fastBackgroundFrames(),qint64(4));
         }
     }
+    void canvasBreakdownAndOwnership(){
+        using namespace WfsExportProfile;
+        const QSize size(160,90);
+        auto doc=WfsProject::emptyDocument();
+        doc.timeline.tracks[2].clips={spectrum(1,0,1000,0)};
+        QImage source(size,QImage::Format_RGBA8888);source.fill(QColor(13,67,193));
+        Recorder recorder;
+        FrameComposer composer(size,30,doc.timeline,&recorder);
+        const QVector<float> bands(64,0.6f);
+        const auto first=composer.compose(source,0,0,bands,true);
+        const auto saved=first.copy();
+        // Retaining the first image forces a fresh canvas, but the third
+        // render can reuse the second allocation after its result is released.
+        composer.compose(source,0,100,bands,true);
+        composer.compose(source,0,200,bands,true);
+        QCOMPARE(first,saved);
+        QCOMPARE(composer.canvasAllocations(),qint64(2));
+        QCOMPARE(composer.canvasReuses(),qint64(1));
+        QCOMPARE(composer.canvasCopyBytes(),quint64(size.width())*size.height()*4*3);
+        composer.compose(QImage(),0,300,bands,false);
+        composer.compose(source,0,1200,{},true); // direct bypass
+        QCOMPARE(composer.canvasAllocations()+composer.canvasReuses(),qint64(4));
+        QCOMPARE(composer.directFrames(),qint64(1));
+        QCOMPARE(recorder.at(Stage::Canvas).calls,Ns(4));
+        QCOMPARE(recorder.at(Stage::CanvasStorage).calls,Ns(4));
+        QCOMPARE(recorder.at(Stage::CanvasCopy).calls,Ns(3));
+        QCOMPARE(recorder.at(Stage::CanvasFill).calls,Ns(1));
+        QCOMPARE(recorder.at(Stage::PainterBegin).calls,Ns(4));
+        QCOMPARE(recorder.at(Stage::PainterEnd).calls,Ns(4));
+        QCOMPARE(recorder.at(Stage::CanvasAnalysis).calls,Ns(0));
+        QCOMPARE(recorder.at(Stage::Canvas).total,recorder.at(Stage::Canvas).self+
+            recorder.at(Stage::CanvasStorage).total+recorder.at(Stage::CanvasCopy).total+
+            recorder.at(Stage::CanvasFill).total+recorder.at(Stage::PainterBegin).total);
+        QCOMPARE(recorder.selfTotal(),recorder.at(Stage::Compose).total);
+    }
+    void canvasFormatProbeDoesNotChangeOutput(){
+        using namespace WfsExportProfile;
+        const QSize size(96,54);
+        auto doc=WfsProject::emptyDocument();
+        auto clip=spectrum(1,0,10000,0);
+        auto props=QJsonDocument::fromJson(QByteArray::fromStdString(clip.effectJson)).object();
+        props["OpacityPercent"]=73;props["PeakHoldEnabled"]=1;
+        clip.effectJson=QJsonDocument(props).toJson(QJsonDocument::Compact).toStdString();
+        doc.timeline.tracks[2].clips={clip};
+        QImage original(size,QImage::Format_RGBA8888);
+        for(int y=0;y<size.height();++y)
+            for(int x=0;x<size.width();++x)
+                original.setPixelColor(x,y,QColor((x*7+y)%256,(y*11+x)%256,(x*3+y*5)%256));
+        const auto snapshot=original.copy();
+        const QImage source(original.constBits(),size.width(),size.height(),
+                            original.bytesPerLine(),QImage::Format_RGBA8888);
+        const QVector<float> bands(64,0.6f);
+        const FrameComposer::SampleAt sample=[](qint64 at){
+            QVector<float> b(64);
+            for(int i=0;i<b.size();++i)b[i]=float((at/31+i*17)%101)/100;
+            return b;
+        };
+        Recorder recorder;
+        FrameComposer cpu(size,30,doc.timeline),probe(size,30,doc.timeline,&recorder,true,true);
+        // 121 eligible frames => first warm-up and one timed sample.
+        for(int i=0;i<121;++i){
+            const qint64 at=qint64(i)*33;
+            QCOMPARE(probe.compose(source,0,at,bands,true,sample),
+                     cpu.compose(source,0,at,bands,true,sample));
+        }
+        QCOMPARE(original,snapshot);
+        const auto &analysis=probe.canvasAnalysis();
+        QCOMPARE(analysis.eligible(),quint64(121));
+        QCOMPARE(analysis.selected(),quint64(2));
+        QCOMPARE(analysis.valid(),quint64(2));
+        QCOMPARE(analysis.skipped(),quint64(0));
+        for(int i=0;i<CanvasFormatAnalysis::Variants;++i){
+            const auto &s=analysis.result(i);
+            QCOMPARE(s.completed,quint64(2));
+            QCOMPARE(s.failed,quint64(0));
+            QCOMPARE(s.timed,quint64(1));
+            QCOMPARE(s.alphaMismatch,quint64(0));
+            QCOMPARE(s.pixels,quint64(size.width())*size.height()*2);
+            if(i==0)QCOMPARE(s.different,quint64(0));
+        }
+        QVERIFY(analysis.summary().contains("Canvas analysis control: PASS"));
+        QCOMPARE(recorder.at(Stage::CanvasAnalysis).calls,Ns(2));
+        QCOMPARE(recorder.at(Stage::SpectrumState).calls,Ns(121));
+        QCOMPARE(recorder.selfTotal(),recorder.at(Stage::Compose).total);
+
+        // Even a wrong opaque metadata hint may not authorize the probe's
+        // byte-compatible premultiplied/RGBX reinterpretation.
+        CanvasFormatAnalysis unsafe(true);
+        WfsTimelineSpectrum::Layer layer;
+        layer.settings.mode=0;layer.bands=bands;
+        QImage alpha=original.copy();alpha.setPixelColor(0,0,QColor(13,67,193,128));
+        QVERIFY(unsafe.select());
+        unsafe.sample(alpha,original,layer);
+        QCOMPARE(unsafe.selected(),quint64(1));
+        QCOMPARE(unsafe.skipped(),quint64(1));
+        QCOMPARE(unsafe.valid(),quint64(0));
+        for(int i=0;i<CanvasFormatAnalysis::Variants;++i)QCOMPARE(unsafe.result(i).completed,quint64(0));
+    }
     void defaultNoSpectrum(){
         auto doc=WfsProject::emptyDocument();const QSize size(160,90);
         FrameComposer composer(size,30,doc.timeline);QImage source(size,QImage::Format_RGBA8888);source.fill(Qt::red);
