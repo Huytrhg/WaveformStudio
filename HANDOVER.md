@@ -1,6 +1,6 @@
 # WaveformStudio — Hồ sơ bàn giao dự án
 
-Cập nhật: 02/12/2026. OPT-3.2 đã nghiệm thu runtime; OPT-3.3a đã triển khai ứng viên kiểm thử, chưa nghiệm thu. Đây là hồ sơ tiếp nối chính thức trên nhánh tài liệu cố định `docs/project-handover`. Khi mở chat mới, đọc hồ sơ này trước, đối chiếu commit runtime và nhánh được ghi nhận; không dùng nhánh tài liệu làm nền build hoặc thay thế nhánh runtime.
+Cập nhật: 03/12/2026. OPT-3.2 đã nghiệm thu runtime; OPT-3.3a đạt toàn bộ mục tiêu benchmark hiệu năng A/B/C, chờ kiểm thử chức năng D–G. Đây là hồ sơ tiếp nối chính thức trên nhánh tài liệu cố định `docs/project-handover`. Khi mở chat mới, đọc hồ sơ này trước, đối chiếu commit runtime và nhánh được ghi nhận; không dùng nhánh tài liệu làm nền build hoặc thay thế nhánh runtime.
 
 ## 1. Quy trình làm việc bắt buộc
 - Tiếp tục trên đúng commit/nhánh GitHub đã được kiểm chứng. Không dùng file nguồn cũ trong Project làm nền thay thế.
@@ -104,20 +104,53 @@ Người dùng đồng ý bắt đầu OPT-3.3 sau nghiệm thu OPT-3.2. Baselin
 
 ### 7.2. Cơ sở và mục tiêu đo
 OPT-3.2 B/C: khoảng 110 nghìn socket read/wait cho 851 raw frame; frame input 18,183/18,721 ms, tổng 30,29/31,93 s. Chi phí gồm decoder và producer/consumer stall, không phải riêng codec CPU. Việc tăng buffer/throttle child polling chưa bảo đảm số lần đọc socket giảm; cần profile thực tế. Hai receive buffer full HD khoảng 15,82 MiB tổng cộng; giới hạn Qt socket buffer 2 MiB, chưa bao gồm OS/process/canvas.
-Mục tiêu cả OPT-3.3: B frame-input <=13 ms; B <=27 s; C <=28 s; B/C >1x real-time; A không regression đáng kể. Vòng 3.3a là một bước đo, chưa khẳng định đạt mục tiêu.
+Mục tiêu cả OPT-3.3: B frame-input <=13 ms; B <=27 s; C <=28 s; B/C >1x real-time; A không regression đáng kể. Vòng 3.3a đã đạt tất cả mục tiêu định lượng trên bộ benchmark A/B/C do người dùng gửi ngày 03/12/2026; chưa nghiệm thu chức năng.
 
-### 7.3. Kiểm thử người dùng — đang chờ
-- Build trên nền OPT-3.2 đã nghiệm thu; chỉ thay 2 file runtime.
-- A/B/C: chạy lại đúng project/nguồn AV1 855 frame, 1920x1080 @30, quality 23; A QSV Direct, B QSV Spectrum, C libx264 veryfast Spectrum; gửi toàn bộ 3 profile để đo.
-- Profile phải ghi `Decoder transport: bounded loopback TCP (2 MiB Qt read buffer)` và dòng `OPT-3.3a | Receive buffers: fresh complete frames ... | reused complete frames ... | child poll interval 10 ms`.
-- Với 1 segment và 851 raw frames, kỳ vọng fresh complete frames 2, reused 849 (tổng bằng raw frames 851; không đếm EOF/partial attempt). Direct A 855, Fast B/C 855, Held 4, Recovery 0, raw bytes/encoder bytes giữ nguyên và accounting PASS.
-- Đối chiếu frame-input, decoder-read, decoder-read-wait/calls, decoder-socket-read/calls, frame P95, total; không cộng trùng stage lồng nhau.
-- D: Export timeline nhiều clip/trim, khác kích thước hoặc gap; kiểm tra thứ tự, đủ frame, held frame không bóng dư. E: video biến đổi (Reference fallback) và hiệu ứng; F: hình ảnh/âm thanh/A-V sync; G: Cancel khi Export và Export lại. Chỉ cần PASS/FAIL, nếu FAIL gửi log/ảnh; không yêu cầu file MP4 khi bình thường.
-- Test tự động ở GitHub: basic transport, FFmpeg byte parity small, >4 GiB stress (large), partial EOF, process error, timeout, cancel. Chưa xác nhận chạy.
+### 7.3. Benchmark runtime OPT-3.3a — PASS (03/12/2026)
 
-### 7.4. Bước tiếp theo
-Chờ profile A/B/C và kiểm thử chức năng ứng viên OPT-3.3a. Nếu đạt, nghiệm thu hoặc cân nhắc bước tiếp theo dựa trên số liệu; nếu chưa đạt, phân tích transport/codec, xem xét bounded prefetch song song với compose/encode sau khi đánh giá dữ liệu và rủi ro cancellation/tail recovery. Không đổi encoder, pixel format hoặc hardware decode trong vòng a.
+Người dùng gửi ba profile của ứng viên bàn giao `50c6db8` (profile xác nhận dòng OPT-3.3a, không in SHA độc lập). Cùng cấu hình báo cáo: AV1 yuv420p 1920x1080 @30/1, xuất 1920x1080 @30 FPS, quality 23, 855 frame/28,5 s, Qt 6.12.0. Lưu ý OS trong profile mới là Windows 11 Version 26H2, còn baseline OPT-3.2 báo 25H2. Do điều kiện môi trường không hoàn toàn đồng nhất và chỉ một lượt đo mỗi trường hợp, không quy toàn bộ cải thiện cho riêng mã nguồn; nếu cần cô lập hiệu quả, đo lại cả hai commit trên cùng môi trường (nhiều lượt, median).
+
+| Chỉ số | A OPT-3.2 → 3.3a | B OPT-3.2 → 3.3a | C OPT-3.2 → 3.3a |
+|---|---:|---:|---:|
+| Total (s) | 25,82 → 21,92 | 30,29 → 25,80 | 31,93 → 25,68 |
+| Giảm total | 15,10% | 14,82% | 19,57% |
+| Overall FPS | 33,11 → 39,00 | 28,22 → 33,13 | 26,78 → 33,29 |
+| Real-time | 1,10x → 1,30x | 0,94x → 1,10x | 0,89x → 1,11x |
+| Frame input (ms/frame) | 18,342 → 10,672 | 18,183 → 8,406 | 18,721 → 8,804 |
+| Frame input self (total ms) | 3.534,671 → 49,002 | 3.678,098 → 30,341 | 3.462,592 → 27,276 |
+| Decoder-read (ms/call) | 14,258 → 10,652 | 13,930 → 8,400 | 14,723 → 8,803 |
+| Decoder-read self (total ms) | 4.728,478 → 471,925 | 4.336,113 → 342,216 | 4.726,614 → 399,770 |
+| Decoder-read-wait calls | 114.006 → 159.741 | 109.884 → 162.620 | 111.208 → 160.662 |
+| Decoder-read-wait total (ms) | 6.143,275 → 6.810,694 | 6.367,430 → 5.363,323 | 6.777,132 → 5.555,126 |
+| Decoder-socket-read calls | 114.010 → 159.740 | 109.884 → 162.619 | 111.217 → 160.662 |
+| Decoder-socket-read total (ms) | 1.226,789 → 1.745,118 | 1.121,576 → 1.410,012 | 997,434 → 1.503,039 |
+| Compose (ms/frame) | 0,079 → 0,038 | 8,270 → 12,031 | 9,260 → 11,473 |
+| Canvas setup (ms/frame) | không áp dụng | 3,200 → 6,510 | 3,748 → 5,633 |
+| Spectrum bars (ms/frame) | không áp dụng | 4,643 → 4,752 | 5,013 → 5,107 |
+| Encoder send (ms/frame) | 11,021 → 14,174 | 6,825 → 8,038 | 7,058 → 7,984 |
+| Frame mean (ms) | 29,611 → 24,983 | 34,926 → 29,647 | 36,793 → 29,486 |
+| P95 frame upper (ms) | 44 → 30 | 51 → 35 | 54 → 36 |
+| Output MP4 bytes | 4.152.606 → 4.152.606 | 5.061.951 → 5.061.951 | 4.334.511 → 4.334.511 |
+
+- Cả A/B/C: bounded TCP Qt read buffer 2 MiB, child poll 10 ms; fresh complete frames 2, reused 849 (99,76% trên 851 raw frames); held 4, regular decoder starts 1, recovery 0, scheduled/video frames 855, gap 0, decoder logical bytes 7.058.534.400, encoder bytes 7.091.712.000; accounting PASS.
+- A Direct 855/855, Fast 0, Reference 0; B/C Direct 0, Fast 855/855, Reference 0. Các bộ đếm đúng kỳ vọng; dung lượng MP4 giữ nguyên từng trường hợp nhưng không chứng minh bit-exact.
+- Tất cả mục tiêu định lượng OPT-3.3 đạt: B <=27 s, C <=28 s, B frame-input <=13 ms, B/C >1x real-time, A nhanh hơn. Frame input giảm 41,82%/53,77%/52,97% A/B/C.
+- Số lần đọc socket tăng 40–48%, không giảm. Cải thiện lớn nằm ở frame-input self và decoder-read self; phù hợp với reuse và giảm polling, không chứng minh riêng đóng góp của từng thay đổi. Wait/copy tăng hoặc giảm tùy đường xử lý; đây là worker wall time, không phải codec CPU/GPU time.
+- Compose B tăng 45,48%, C tăng 23,90%, chủ yếu canvas-setup; encoder-send tăng cả ba. Không thay đổi compositor/encoder ở 3.3a; có thể do tranh chấp tài nguyên/cách pipeline chờ hoặc môi trường, chưa xác định nguyên nhân. B hiện compose 12,031 ms/frame là stage lớn nhất; A encoder-send 14,174 ms/frame lớn nhất. C compose 11,473 ms/frame lớn nhất. Giữ theo dõi trước khi tối ưu thêm.
+- Kết quả A/B/C cho thấy ứng dụng đã chạy Export thành công; chưa có báo cáo chạy bộ test tự động hoặc D–G. Baseline nghiệm thu vẫn `38c95ed`.
+
+### 7.4. Kiểm thử chức năng — đang chờ
+Người dùng chỉ cần trả PASS/FAIL, gửi log/ảnh nếu lỗi; không cần gửi lại profile A/B/C.
+- D1: timeline nhiều clip (có thể khác kích thước/FPS), Trim, đúng thứ tự và không mất frame; D2: khoảng trống timeline, nền đen đúng thời lượng; D3: đoạn cuối clip/held-frame và trim sát cuối, không hiện frame cũ, không tích lũy hiệu ứng.
+- E: Video Transform/Reference fallback và Spectrum hoặc Audio Zoom/Shake/Exposure Pulse, hiệu ứng đúng.
+- F: hình ảnh, âm thanh, A/V Sync tại đầu/giữa/cuối và chỗ nối clip.
+- G1: Cancel trong khi Export có hiệu ứng; G2: Export lại ngay sau Cancel, file đầu ra phát bình thường.
+- Có thể bổ sung dòng OPT-3.3a từ một Export nhiều segment để đối chiếu tổng fresh + reused complete frames = complete raw frames read; không bắt buộc gửi toàn bộ profile nếu PASS.
+- Test tự động tại GitHub: basic transport, FFmpeg byte parity small, >4 GiB stress (large), partial EOF, process error, timeout, cancel. Chưa xác nhận chạy.
+
+### 7.5. Bước tiếp theo
+Chờ D–G để nghiệm thu OPT-3.3a. Nếu PASS, đề xuất kết thúc OPT-3.3 trên ứng viên 50c6db8 do mục tiêu định lượng đã đạt, không bắt buộc triển khai 3.3b hoặc bounded prefetch. Giữ theo dõi chi phí compose/canvas và encoder-send, và kiểm tra môi trường benchmark khi cần; đề xuất chuyển OPT-3.4 — Encoder Pipeline Optimization sau nghiệm thu và thống nhất. Nếu D–G FAIL, xử lý hồi quy trên nhánh OPT-3.3a trước.
 Tiếp theo (đề xuất): OPT-3.4 Encoder Pipeline; OPT-3.5 GPU Export Compositor nếu cần; OPT-3.6 Export Regression & Final Acceptance.
 
 ## 8. Tiếp nhận khi mở chat mới
-Đọc hồ sơ tại https://github.com/Huytrhg/WaveformStudio/blob/docs/project-handover/HANDOVER.md và đối chiếu nhánh/commit runtime. OPT-3.2 ACCEPTED/PASS: A/B/C, D1–D3, E1–E3, F1–F3, G1–G2, fallback và accounting đã PASS qua kiểm tra runtime; test pixel parity tự động chưa có kết quả xác nhận riêng. Baseline nghiệm thu `38c95ed`; ứng viên OPT-3.3a `50c6db8` trên nhánh `delivery/opt3.3-frame-transport` đang chờ build/profile A/B/C và D–G. Đọc mục 7 trước khi tiếp tục, không coi ứng viên là đã nghiệm thu. Giữ quy trình chỉ bàn giao file runtime thay đổi, cập nhật hồ sơ GitHub sau mỗi bước, không bắt đầu sửa OPT-3.3 trên baseline cũ hoặc nhánh chưa xác minh.
+Đọc hồ sơ tại https://github.com/Huytrhg/WaveformStudio/blob/docs/project-handover/HANDOVER.md và đối chiếu nhánh/commit runtime. OPT-3.2 ACCEPTED/PASS: A/B/C, D1–D3, E1–E3, F1–F3, G1–G2, fallback và accounting đã PASS qua kiểm tra runtime; test pixel parity tự động chưa có kết quả xác nhận riêng. Baseline nghiệm thu `38c95ed`; ứng viên OPT-3.3a `50c6db8` trên nhánh `delivery/opt3.3-frame-transport` đã PASS toàn bộ mục tiêu benchmark A/B/C ngày 03/12/2026, đang chờ D–G. Đọc mục 7 trước khi tiếp tục, không coi ứng viên là đã nghiệm thu. Chú ý khác biệt OS 25H2 → 26H2, canvas-setup/encoder-send tăng dù tổng thời gian giảm. Giữ quy trình chỉ bàn giao file runtime thay đổi, cập nhật hồ sơ GitHub sau mỗi bước, không bắt đầu sửa OPT-3.3 trên baseline cũ hoặc nhánh chưa xác minh.
