@@ -32,6 +32,11 @@ public:
     static constexpr qint64 RawReadBufferBytes = 2 * 1024 * 1024;
     static constexpr int RawChildPollMs = 10;
     static constexpr int PollMs = 100;
+    static constexpr qint64 EncoderQueueMaxBytes = 64 * 1024 * 1024;
+    struct EncoderStats {
+        qint64 limit=0,peakPending=0,pendingAtDrain=0;
+        quint64 frames=0,bytes=0,returnedPending=0;
+    };
 
     explicit Process(Control &control, int rawIdleTimeoutMs = 60000,
                      WfsExportProfile::Recorder *profile=nullptr)
@@ -39,6 +44,9 @@ public:
     {
         p_.setProcessChannelMode(QProcess::SeparateChannels);
         p_.setReadChannel(QProcess::StandardOutput);
+        QObject::connect(&p_,&QProcess::errorOccurred,&p_,[this](QProcess::ProcessError error){
+            if(error==QProcess::WriteError) encoderWriteFailed_=true;
+        });
     }
 
     ~Process()
@@ -177,34 +185,61 @@ public:
         return true;
     }
 
-    // Encoder input path intentionally unchanged from the branch's exporter.
+    // Opt in before starting the encoder. The bound covers Qt pending bytes,
+    // not OS pipe memory or codec buffers. Zero retains per-frame draining.
+    void configureEncoderQueue(qint64 frameBytes, bool buffered)
+    {
+        if (p_.state()!=QProcess::NotRunning || frameBytes<=0 ||
+            frameBytes>EncoderQueueMaxBytes)
+            fail(QStringLiteral("Invalid encoder queue configuration."));
+        encoderFrameBytes_=frameBytes;
+        encoderStats_.limit=buffered?qMin(2*frameBytes,EncoderQueueMaxBytes):0;
+    }
+
+    const EncoderStats &encoderStats() const {return encoderStats_;}
+
+    // QProcess::write copies the caller's bytes into Qt-owned storage. Once
+    // send returns, borrowed decoder/compose storage may safely be reused.
+    // With buffering enabled, leave at most the configured pending budget
+    // across calls; never queue an extra frame outside QProcess.
     void send(const uchar *data, qint64 bytes)
     {
+        if (!data || bytes<=0 || (encoderFrameBytes_ && bytes!=encoderFrameBytes_))
+            fail(QStringLiteral("Invalid encoder frame size."));
+        if (encoderStats_.limit>0)
+            waitEncoderPendingAtMost(encoderStats_.limit-bytes);
         qint64 offset = 0;
-        QElapsedTimer idle;
-        idle.start();
         while (offset < bytes) {
-            checkCancellation();
-            drainError();
-            if (p_.state() != QProcess::Running)
-                fail(QStringLiteral("Video encoder stopped early."));
+            checkEncoder();
             const auto n = WfsExportProfile::timed(profile_,WfsExportProfile::Stage::EncoderWrite,[&]{
                 return p_.write(reinterpret_cast<const char *>(data) + offset, bytes - offset);
             });
-            if (n <= 0) fail(QStringLiteral("Cannot send frame to encoder."));
+            if (n <= 0 || n > bytes-offset)
+                fail(QStringLiteral("Cannot send frame to encoder."));
             offset += n;
-            while (p_.bytesToWrite() > 0) {
-                checkCancellation();
-                drainError();
-                if (p_.state() != QProcess::Running)
-                    fail(QStringLiteral("Video encoder stopped early."));
-                if (WfsExportProfile::timed(profile_,WfsExportProfile::Stage::EncoderWait,[&]{
-                    return p_.waitForBytesWritten(PollMs);
-                })) idle.restart();
-                else if (idle.elapsed() > 60000)
-                    fail(QStringLiteral("Video encoder timed out."));
-            }
+            observeEncoderPending();
+            if (!encoderStats_.limit) waitEncoderPendingAtMost(0);
         }
+        if (encoderStats_.limit && p_.bytesToWrite()>0) {
+            // Service synchronous Qt I/O even on a worker without an event
+            // loop. A zero-time poll is not an idle timeout or a write error.
+            WfsExportProfile::timed(profile_,WfsExportProfile::Stage::EncoderWait,[&]{
+                p_.waitForBytesWritten(0);
+            });
+        }
+        checkEncoder();
+        observeEncoderPending();
+        ++encoderStats_.frames;
+        encoderStats_.bytes+=quint64(bytes);
+        if (p_.bytesToWrite()>0) ++encoderStats_.returnedPending;
+    }
+
+    // Explicitly drain before signaling EOF; failures and Cancel propagate
+    // instead of silently dropping pending bytes on a stopped process.
+    void flushEncoder()
+    {
+        encoderStats_.pendingAtDrain=p_.bytesToWrite();
+        waitEncoderPendingAtMost(0);
     }
 
     void closeInput() { p_.closeWriteChannel(); }
@@ -243,6 +278,42 @@ public:
     }
 
 private:
+    void checkEncoder()
+    {
+        checkCancellation();
+        drainError();
+        if (encoderWriteFailed_ || p_.error()==QProcess::WriteError)
+            fail(QStringLiteral("Cannot send frame to encoder: ")+p_.errorString());
+        if (p_.state()!=QProcess::Running)
+            fail(QStringLiteral("Video encoder stopped early."));
+    }
+
+    void observeEncoderPending()
+    {
+        const qint64 pending=p_.bytesToWrite();
+        encoderStats_.peakPending=qMax(encoderStats_.peakPending,pending);
+        if (encoderStats_.limit && pending>encoderStats_.limit)
+            fail(QStringLiteral("Encoder pending buffer exceeded its limit."));
+    }
+
+    void waitEncoderPendingAtMost(qint64 threshold)
+    {
+        QElapsedTimer idle;
+        idle.start();
+        checkEncoder();
+        while (p_.bytesToWrite()>threshold) {
+            checkEncoder();
+            const qint64 before=p_.bytesToWrite();
+            WfsExportProfile::timed(profile_,WfsExportProfile::Stage::EncoderWait,[&]{
+                p_.waitForBytesWritten(PollMs);
+            });
+            checkEncoder();
+            if (p_.bytesToWrite()<before) idle.restart();
+            else if (idle.elapsed()>=60000)
+                fail(QStringLiteral("Video encoder timed out."));
+        }
+    }
+
     void checkCancellation() const
     {
         if (control_.cancel.load()) throw Cancelled{};
@@ -316,6 +387,9 @@ private:
     qint64 rawBytes_ = 0;
     qint64 rawFrames_ = 0;
     bool rawEof_ = false;
+    bool encoderWriteFailed_=false;
+    qint64 encoderFrameBytes_=0;
+    EncoderStats encoderStats_;
 };
 
 } // namespace WfsExportIo
