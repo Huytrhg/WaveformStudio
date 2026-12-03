@@ -5,6 +5,7 @@
 #include "timelineproxypolicy.h"
 #include <QFuture>
 #include <QImage>
+#include <QJsonObject>
 #include <QString>
 #include <atomic>
 #include <memory>
@@ -24,6 +25,22 @@ public:
     void cancelWork();
     QString status(const WfsFrameCache::Source &source) const;
     QString summary() const;
+    // GUI-thread metadata only: no filesystem walk, future wait or pack read.
+    QJsonObject resourceSnapshot() const {
+        qint64 packBytes=0,indexEntries=0;
+        for(const auto &r:ready_){
+            packBytes+=r.bytes;
+            if(r.index)indexEntries+=qint64(r.index->size());
+        }
+        return {{"desired",qint64(desired_.size())},{"ready",qint64(ready_.size())},
+            {"failed",qint64(failed_.size())},{"attempted",qint64(attempted_.size())},
+            {"jobActive",jobActive_},{"readyPackDiskBytes",packBytes},
+            {"residentIndexEntries",indexEntries},
+            {"residentIndexPayloadBytes",indexEntries*qint64(sizeof(WfsProxy::Entry))},
+            {"perSourceLimitBytes",qint64(WfsProxy::sourceBytes)},
+            {"diskBudgetBytes",qint64(WfsProxy::diskBytes)},
+            {"residentSourceLimit",qint64(WfsProxy::maxResidentSources)}};
+    }
     // Idle-only metadata check; never read/decode a full pack here.
     void refreshReady();
     // Harvest an asynchronous result and start at most one idle job.
