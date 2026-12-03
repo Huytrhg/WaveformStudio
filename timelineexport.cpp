@@ -1,5 +1,6 @@
 #include "timelineexport.h"
 #include "timelineexportframes.h"
+#include "timelineexportgpu.h"
 #include "timelineexportrules.h"
 #include "timelineexportprocess.h"
 #include "timelineexportprofile.h"
@@ -91,13 +92,13 @@ struct Payload {
 };
 QString detailedProfile(const WfsExportProfile::Recorder &profile,const Payload &bytes,
                         const std::map<QString,Source> &sources,const Options &o,
-                        qint64 frames,qint64 outputBytes)
+                        qint64 frames,qint64 outputBytes,bool gpuUsed)
 {
     const auto ms=[](WfsExportProfile::Ns ns){return QString::number(double(ns)/WfsExportProfile::NsPerMs,'f',3);};
     const auto avg=[&](WfsExportProfile::Ns ns,quint64 n){return n?QString::number(double(ns)/n/WfsExportProfile::NsPerMs,'f',3):QStringLiteral("-");};
     QString out=QStringLiteral(
         "\n\nOPT-3.1 detailed profile v1 | baseline 21fdc73\n"
-        "Compositor: CPU QPainter | Decoder: FFmpeg software RGBA\n"
+        "Compositor: CPU QPainter%18 | Decoder: FFmpeg software RGBA\n"
         "Encoder input: RGBA | output pixel format requested: %1 | quality: %2\n"
         "System: %3 | architecture: %4\n"
         "Scheduled frames: %5 | video frames: %6 | gap frames: %7\n"
@@ -110,7 +111,8 @@ QString detailedProfile(const WfsExportProfile::Recorder &profile,const Payload 
         .arg(frames).arg(bytes.videoFrames).arg(quint64(frames)-bytes.videoFrames)
         .arg(bytes.segments).arg(bytes.gapSegments).arg(bytes.decoderStarts).arg(bytes.recoveryStarts)
         .arg(bytes.decodedFrames).arg(bytes.decoderBytes).arg(bytes.encoderBytes)
-        .arg(bytes.pcmReads).arg(bytes.pcmBytes).arg(outputBytes);
+        .arg(bytes.pcmReads).arg(bytes.pcmBytes).arg(outputBytes)
+        .arg(gpuUsed?QStringLiteral(" / D3D11 Bars prototype"):QString());
     out+=QStringLiteral(
         "\nWall time on export worker, not subprocess CPU/GPU execution time.\n"
         "Total includes nested calls; self excludes them. Do not sum Total rows.\n"
@@ -243,7 +245,19 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         const qint64 count=frameCount(plan.end,o.fps),samples=sampleCount(count,o.fps);
         if(count<=0)throw QStringLiteral("The Timeline is empty.");
         control.totalFrames.store(count);
-        FrameComposer composer(o.size,o.fps,timeline,&detail);
+        // CPU remains the production default. The GPU experiment uses its
+        // own offscreen device on this worker, never the Preview singleton.
+        const bool gpuRequested=qEnvironmentVariableIntValue("WFS_EXPORT_GPU_BARS")==1;
+        const bool gpuValidate=gpuRequested && qEnvironmentVariableIntValue("WFS_EXPORT_GPU_VALIDATE")==1;
+        GpuBarsCompositor gpu(&detail,gpuValidate);
+        FrameComposer::GpuBars gpuCallback;
+        if(gpuRequested)gpuCallback=[&](const QImage &source,const WfsTimelineSpectrum::Layer &layer){
+            check(control);
+            auto output=gpu.render(source,layer);
+            check(control);
+            return output;
+        };
+        FrameComposer composer(o.size,o.fps,timeline,&detail,true,std::move(gpuCallback));
         QTemporaryDir tmp(QDir(QFileInfo(o.output).absolutePath()).filePath(".wfs-export-XXXXXX"));
         if(!tmp.isValid())throw QStringLiteral("Cannot create an export workspace in the destination folder.");
         std::map<QString,Source> sources;
@@ -539,10 +553,42 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
             .arg(QString::fromLatin1(qVersion()));
         profile+=QStringLiteral("\nOPT-3.2 | Fast background frames: %1 / %2 | Reference canvas frames: %3")
             .arg(composer.fastBackgroundFrames()).arg(count)
-            .arg(count-composer.directFrames()-composer.fastBackgroundFrames());
+            .arg(count-composer.directFrames()-composer.fastBackgroundFrames()-composer.gpuFrames());
         profile+=QStringLiteral("\nOPT-3.3a | Receive buffers: fresh complete frames %1 | reused complete frames %2 | child poll interval %3 ms")
             .arg(freshReceiveFrames).arg(reusedReceiveFrames).arg(Process::RawChildPollMs);
-        profile+=detailedProfile(detail,payload,sources,o,count,result.size());
+        const auto &g=gpu.stats();
+        const qint64 referenceFrames=count-composer.directFrames()-composer.fastBackgroundFrames()-composer.gpuFrames();
+        const bool gpuOk=referenceFrames>=0 && g.success==quint64(composer.gpuFrames()) &&
+            g.failed==quint64(composer.gpuFailedFrames()) &&
+            g.attempts==g.success+g.failed &&
+            detail.at(Stage::GpuCompose).calls==g.attempts &&
+            composer.gpuCandidates()==composer.gpuFrames()+composer.gpuFailedFrames()+composer.gpuSkippedAfterFailure() &&
+            (!gpuRequested || composer.gpuCandidates()+composer.gpuIneligibleFrames()+composer.directFrames()==count) &&
+            (gpuRequested || (g.attempts==0 && composer.gpuCandidates()==0 && composer.gpuIneligibleFrames()==0));
+        profile+=QStringLiteral(
+            "\nOPT-3.5b | GPU Bars mode: %1 | validation: %2 | adapter: %3"
+            "\nGPU candidates: %4 | attempted: %5 | GPU frames: %6 | failed: %7 | skipped after failure: %8 | ineligible non-direct: %9"
+            "\nCompositor partition: direct %10 | CPU fast %11 | CPU reference %12 | GPU %13 | total %14"
+            "\nGPU resources builds/reuses: %15/%16 | logical upload/readback bytes: %17/%18"
+            "\nGPU accounting: %19")
+            .arg(gpuRequested?QStringLiteral("opt-in"):QStringLiteral("CPU default"))
+            .arg(gpuValidate?QStringLiteral("sampled"):QStringLiteral("off")).arg(gpu.adapter())
+            .arg(composer.gpuCandidates()).arg(g.attempts).arg(composer.gpuFrames())
+            .arg(g.failed).arg(composer.gpuSkippedAfterFailure()).arg(composer.gpuIneligibleFrames())
+            .arg(composer.directFrames()).arg(composer.fastBackgroundFrames()).arg(referenceFrames)
+            .arg(composer.gpuFrames()).arg(count).arg(g.resourceBuilds).arg(g.resourceReuses)
+            .arg(g.uploadBytes).arg(g.readbackBytes)
+            .arg(gpuOk?QStringLiteral("PASS"):QStringLiteral("CHECK COUNTERS"));
+        if(!gpu.error().isEmpty())profile+=QStringLiteral("\nGPU disabled for this export: ")+gpu.error();
+        if(gpuValidate){
+            const double mean=g.validationPixels?double(g.rgbAbsSum)/(3.0*g.validationPixels):0;
+            profile+=QStringLiteral(
+                "\nGPU validation: sampled frames %1 | pixels %2 | RGB MAE %3 | max channel error %4"
+                " | pixels over 8 %5 | over 32 %6 | alpha mismatch %7 | outside bounds mismatch %8")
+                .arg(g.validationFrames).arg(g.validationPixels).arg(mean,0,'f',6).arg(g.maxRgbError)
+                .arg(g.pixelsOver8).arg(g.pixelsOver32).arg(g.alphaMismatch).arg(g.outsideMismatch);
+        }
+        profile+=detailedProfile(detail,payload,sources,o,count,result.size(),composer.gpuFrames()>0);
         progress(control,5,1000);return {true,false,{},heldFrames,profile};
     }catch(const Cancelled &){return {false,true,{}};}
     catch(const QString &error){return {false,false,error};}
