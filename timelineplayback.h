@@ -28,6 +28,21 @@ class TimelinePlayback final : public QObject
 public:
     explicit TimelinePlayback(MainWindow *window);
     bool active() const { return active_; }
+    QJsonObject resourceSnapshot() const {
+        return {{"active",active_},{"running",running_},
+            {"positionMs",position_},{"planEndMs",qint64(plan_.end)},
+            {"videoSegments",qint64(plan_.segments.size())},
+            {"effectItems",qint64(effectPlan_.items.size())},
+            {"videoAnimationClips",qint64(videoAnimations_.size())},
+            {"frameCacheImages",qint64(frameCache_.size())},
+            {"frameCachePayloadBytes",qint64(frameCache_.bytes())},
+            {"frameCacheLimitBytes",qint64(WfsFrameCache::maxImageBytes)},
+            {"frameCacheImageLimit",qint64(WfsFrameCache::maxImages)},
+            {"preloaderBusy",preloader_.busy()},
+            {"preparedBoundaryPayloadBytes",preparedBoundary_?
+                qint64(preparedBoundary_->image.sizeInBytes()):qint64(0)},
+            {"proxy",proxyStore_.resourceSnapshot()}};
+    }
     void enter();
     void leave(bool restoreSource=true);
     void seek(qint64 position,bool coalesce=false);
