@@ -17,6 +17,7 @@
 #include <complex>
 #include <cstring>
 #include <map>
+#include <limits>
 #include <optional>
 namespace WfsTimelineExport {
 using WfsTimelineFft::FftSize;
@@ -61,9 +62,10 @@ inline EffectOverlaySettings overlaySettings(const QJsonObject &o,const std::str
 class FrameComposer {
 public:
     FrameComposer(const QSize &size,int fps,const WfsProject::Timeline &t,
-                  WfsExportProfile::Recorder *profile=nullptr,bool enableFastPath=true,bool analyzeCanvas=false)
+                  WfsExportProfile::Recorder *profile=nullptr,bool enableFastPath=true,bool analyzeCanvas=false,
+                  bool enableContiguousCopy=false)
         :size_(size),effects_(WfsEffectPlan::build(t)),bokeh_(nullptr,{},size,fps),profile_(profile),
-         enableFastPath_(enableFastPath),canvasAnalysis_(analyzeCanvas)
+         enableFastPath_(enableFastPath),canvasAnalysis_(analyzeCanvas),enableContiguousCopy_(enableContiguousCopy)
     {
         for(const auto &item:effects_.items){
             const auto props=QJsonDocument::fromJson(QByteArray::fromStdString(item.properties)).object();
@@ -86,6 +88,11 @@ public:
     qint64 canvasAllocations() const{return canvasAllocations_;}
     qint64 canvasReuses() const{return canvasReuses_;}
     quint64 canvasCopyBytes() const{return canvasCopyBytes_;}
+    bool contiguousCopyEnabled() const{return enableContiguousCopy_;}
+    qint64 contiguousCopyFrames() const{return contiguousCopyFrames_;}
+    qint64 rowCopyFrames() const{return rowCopyFrames_;}
+    quint64 contiguousCopyBytes() const{return contiguousCopyBytes_;}
+    quint64 rowCopyBytes() const{return rowCopyBytes_;}
     const CanvasFormatAnalysis &canvasAnalysis()const{return canvasAnalysis_;}
     using SampleAt=std::function<QVector<float>(qint64)>;
     QImage compose(const QImage &source,std::uint64_t videoId,qint64 pos,const QVector<float> &bands,
@@ -152,10 +159,39 @@ public:
         }
         if(fastBackground){
             Scope copy(profile_,Stage::CanvasCopy);
-            const auto rowBytes=std::size_t(size_.width())*4;
-            for(int y=0;y<size_.height();++y)
-                std::memcpy(canvasBuffer_.scanLine(y),source.constScanLine(y),rowBytes);
-            ++fastBackgroundFrames_;canvasCopyBytes_+=quint64(rowBytes)*quint64(size_.height());
+            // Existing fastBackground eligibility and exclusive owned storage
+            // are unchanged. Contiguous copy additionally requires tightly
+            // packed, exact-size storage on BOTH sides. Never copy padding or
+            // paint into borrowed source/held decoder bytes.
+            constexpr qsizetype maxBytes=(std::numeric_limits<qsizetype>::max)();
+            const qsizetype width=size_.width(),height=size_.height();
+            if(width<=0 || height<=0 || width>maxBytes/4)
+                throw QStringLiteral("Invalid export canvas row size.");
+            const qsizetype rowBytes=width*4;
+            if(height>maxBytes/rowBytes)
+                throw QStringLiteral("Export canvas byte count overflow.");
+            const qsizetype frameBytes=rowBytes*height;
+            const qsizetype srcStride=source.bytesPerLine(),dstStride=canvasBuffer_.bytesPerLine();
+            if(srcStride<rowBytes || dstStride<rowBytes ||
+               source.sizeInBytes()/height<srcStride || canvasBuffer_.sizeInBytes()/height<dstStride)
+                throw QStringLiteral("Invalid export canvas storage layout.");
+            const bool contiguous=enableContiguousCopy_ &&
+                srcStride==rowBytes && dstStride==rowBytes &&
+                source.sizeInBytes()==frameBytes && canvasBuffer_.sizeInBytes()==frameBytes;
+            if(contiguous){
+                Scope method(profile_,Stage::CanvasCopyContiguous);
+                auto *dst=canvasBuffer_.bits();
+                const auto *src=source.constBits();
+                if(!dst || !src)throw QStringLiteral("Missing export canvas data.");
+                std::memcpy(dst,src,std::size_t(frameBytes));
+                ++contiguousCopyFrames_;contiguousCopyBytes_+=quint64(frameBytes);
+            }else{
+                Scope method(profile_,Stage::CanvasCopyRows);
+                for(int y=0;y<size_.height();++y)
+                    std::memcpy(canvasBuffer_.scanLine(y),source.constScanLine(y),std::size_t(rowBytes));
+                ++rowCopyFrames_;rowCopyBytes_+=quint64(frameBytes);
+            }
+            ++fastBackgroundFrames_;canvasCopyBytes_+=quint64(frameBytes);
         }else{
             Scope fill(profile_,Stage::CanvasFill);
             canvasBuffer_.fill(Qt::black);
@@ -262,6 +298,9 @@ private:
     qint64 canvasAllocations_=0,canvasReuses_=0;
     quint64 canvasCopyBytes_=0;
     CanvasFormatAnalysis canvasAnalysis_;
+    bool enableContiguousCopy_=false;
+    qint64 contiguousCopyFrames_=0,rowCopyFrames_=0;
+    quint64 contiguousCopyBytes_=0,rowCopyBytes_=0;
 
 };
 }
