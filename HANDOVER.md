@@ -1,6 +1,6 @@
 # WaveformStudio — Hồ sơ bàn giao dự án
 
-Cập nhật: 03/12/2026. OPT-3.3 ACCEPTED/PASS tại vòng 3.3a; baseline nghiệm thu `50c6db8`. OPT-3.4a đã đo A/B/C: accounting PASS nhưng không đạt mục tiêu tốc độ; không nghiệm thu tối ưu. Baseline vẫn 50c6db8; OPT-3.4b đã đo A/B/C, accounting PASS nhưng tốc độ thấp hơn cả 3.3a và 3.4a. Không nghiệm thu hai ứng viên OPT-3.4; đề xuất dừng thử nghiệm encoder queue. Người dùng đã gửi profile C sau cập nhật driver trên đường xử lý OPT-3.3a; đang chờ A/B và xác nhận phiên bản driver thực tế trước khi đánh giá OPT-3.5a. Đây là hồ sơ tiếp nối chính thức trên nhánh tài liệu cố định `docs/project-handover`. Khi mở chat mới, đọc hồ sơ này trước, đối chiếu commit runtime và nhánh được ghi nhận; không dùng nhánh tài liệu làm nền build hoặc thay thế nhánh runtime.
+Cập nhật: 03/12/2026. OPT-3.3 ACCEPTED/PASS tại vòng 3.3a; baseline nghiệm thu `50c6db8`. OPT-3.4a đã đo A/B/C: accounting PASS nhưng không đạt mục tiêu tốc độ; không nghiệm thu tối ưu. Baseline vẫn 50c6db8; OPT-3.4b đã đo A/B/C, accounting PASS nhưng tốc độ thấp hơn cả 3.3a và 3.4a. Không nghiệm thu hai ứng viên OPT-3.4; đề xuất dừng thử nghiệm encoder queue. Người dùng đã gửi đủ A/B/C sau cập nhật driver trên đường xử lý OPT-3.3a; A/B QSV ổn định trong mẫu đo, C chậm hơn 8,14%, accounting PASS cả ba. Khuyến nghị giữ driver mới; chờ xác nhận phiên bản thực tế và kiểm tra nhanh Preview/Playback trước OPT-3.5a. Đây là hồ sơ tiếp nối chính thức trên nhánh tài liệu cố định `docs/project-handover`. Khi mở chat mới, đọc hồ sơ này trước, đối chiếu commit runtime và nhánh được ghi nhận; không dùng nhánh tài liệu làm nền build hoặc thay thế nhánh runtime.
 
 ## 1. Quy trình làm việc bắt buộc
 - Tiếp tục trên đúng commit/nhánh GitHub đã được kiểm chứng. Không dùng file nguồn cũ trong Project làm nền thay thế.
@@ -310,12 +310,46 @@ So sánh C OPT-3.3a trước cập nhật với C sau cập nhật (người dù
 
 - C total tăng 2,09 s (+8,14%), vẫn >1x real-time; encoder-send tăng 2,019 ms/frame (~1,73 s/855 frame), chủ yếu encoder-write; frame-input và compose tăng nhẹ. Không phải kết quả đo riêng phần codec hay GPU. C dùng software decoder, CPU compositor và libx264; một lượt đo trước/sau không chứng minh driver gây chậm. Có thể do tải CPU/tiến trình nền/điều kiện hệ thống. Không đề xuất rollback driver chỉ vì C.
 - Marker OPT-3.3a present, không có OPT-3.4a/b; direct 0, fast 855, reference 0; raw 851, held 4, recovery 0, fresh 2/reused 849; decoder bytes 7.058.534.400, encoder bytes 7.091.712.000, output MP4 4.334.511 bytes (giữ nguyên dung lượng, không chứng minh bit-exact), accounting PASS.
-- C sau cập nhật: encoder-send 8.552,210 ms, encoder-write 8.431,339 ms, frame-input 7.644,944 ms, compose 10.103,879 ms. Mốc trước cập nhật giữ nguyên để đối chiếu; chưa chốt baseline hiệu năng môi trường mới.
+- C sau cập nhật: encoder-send 8.552,210 ms, encoder-write 8.431,339 ms, frame-input 7.644,944 ms, compose 10.103,879 ms. Mốc trước cập nhật giữ nguyên để đối chiếu; bộ A/B/C sau cập nhật là mốc đo tham chiếu tạm thời cho môi trường mới, không phải median nhiều lượt.
 
-### 9.2. Đang chờ
-- A Intel QSV Direct và B Intel QSV + Spectrum sau cập nhật; so với OPT-3.3a trước cập nhật A 21,92 s/39,00 FPS, B 25,80 s/33,13 FPS. Nếu kết quả biến động, đo lặp 3 lượt mỗi cấu hình, dùng median, cùng nguồn/project/cấu hình, máy không có tải nền bất thường. C đã nhận, không cần gửi lại trừ khi đo lặp.
-- Xác nhận Driver Version sau cài đặt bằng dxdiag Display; kiểm tra Preview/Playback, QSV Export và hình ảnh/A-V sync. Không cần gửi lại ảnh System.
-- Chưa triển khai OPT-3.5a. Đánh giá GPU compositor sau khi ghi nhận môi trường và có kết quả QSV. Không thay đổi runtime trong lượt này.
+### 9.2. Profile A/B sau cập nhật — đã nhận (03/12/2026)
+
+Người dùng gửi A/B sau cập nhật, cùng marker OPT-3.3a, không có OPT-3.4a/b. Windows 11 26H2 x86_64, Qt 6.12.0, AV1 1920x1080 yuv420p @30/1, xuất Full HD @30 FPS, Intel QSV H.264/nv12 quality 23. A Direct, B Spectrum. SHA runtime và driver version không in độc lập trong profile; phù hợp với bản khôi phục 50c6db8 và lời xác nhận đã cập nhật driver.
+
+| Chỉ số | A trước → sau | B trước → sau |
+|---|---:|---:|
+| Total (s) | 21,92 → 21,92 | 25,80 → 25,58 |
+| Overall FPS | 39,00 → 39,00 | 33,13 → 33,42 |
+| Real-time | 1,30x → 1,30x | 1,10x → 1,11x |
+| Frame mean (ms) | 24,983 → 25,146 | 29,647 → 29,422 |
+| P95 frame upper (ms) | 30 → 29 | 35 → 34 |
+| Frame input (ms/frame) | 10,672 → 9,400 | 8,406 → 8,490 |
+| Compose (ms/frame) | 0,038 → 0,031 | 12,031 → 12,012 |
+| Canvas setup (ms/frame) | n/a | 6,510 → 6,471 |
+| Spectrum bars (ms/frame) | n/a | 4,752 → 4,824 |
+| Encoder send (ms/frame) | 14,174 → 15,644 | 8,038 → 7,716 |
+| Encoder write (ms/call) | 13,210 → 15,135 | 7,599 → 7,233 |
+| Decoder-read self (total ms) | 471,925 → 376,705 | 342,216 → 346,023 |
+| Decoder-read-wait total (ms) | 6.810,694 → 6.017,762 | 5.363,323 → 5.351,390 |
+| Decoder-socket-read total (ms) | 1.745,118 → 1.564,844 | 1.410,012 → 1.488,003 |
+| Output MP4 bytes | 4.152.606 → 4.152.606 | 5.061.951 → 5.061.951 |
+
+- A tổng thời gian bằng nhau ở độ chính xác hiển thị 0,01 s; frame-input giảm 1,272 ms/frame nhưng encoder-send tăng 1,470 ms/frame. B nhanh hơn 0,22 s (0,85%), compose gần như không đổi, encoder-send giảm 0,322 ms/frame. P95 frame cải thiện 1 ms cả hai; chưa có căn cứ xác định thay đổi có ý nghĩa thống kê.
+- A sau cập nhật: render 21.516,047 ms, frame-input 8.037,006 ms, compose 26,469 ms, encoder-send 13.375,719 ms, encoder-write 12.940,821 ms, encoder-drain 53,015 ms. B: render 25.169,161 ms, frame-input 7.259,340 ms, compose 10.270,081 ms, canvas-setup 5.532,632 ms, spectrum-bars 4.124,298 ms, encoder-send 6.596,799 ms, encoder-write 6.184,431 ms, encoder-drain 53,075 ms.
+- A/B/C sau cập nhật: scheduled/video 855, raw 851, held 4, recovery 0, decoder starts 1, receive fresh 2/reused 849, raw bytes 7.058.534.400, encoder bytes 7.091.712.000, accounting PASS. A direct 855, B/C fast 855, reference 0. Kích thước MP4 từng bài không đổi, không khẳng định bit-exact. QSV Export A/B thành công; chưa có xác nhận riêng chất lượng hình ảnh, A/V Sync và Preview/Playback sau cập nhật.
+
+### 9.3. Mốc tham chiếu môi trường mới và quyết định đề xuất
+
+| Profile | Trước cập nhật (s) | Sau cập nhật (s) | Sau cập nhật FPS | Sau cập nhật realtime |
+|---|---:|---:|---:|---:|
+| A QSV Direct | 21,92 | 21,92 | 39,00 | 1,30x |
+| B QSV Spectrum | 25,80 | 25,58 | 33,42 | 1,11x |
+| C CPU H.264 veryfast Spectrum | 25,68 | 27,77 | 30,79 | 1,03x |
+
+- A/B QSV ổn định trong mẫu đo hiện tại, C chậm hơn 2,09 s (+8,14%); cả ba vẫn vượt real-time. Khuyến nghị giữ driver mới, không rollback chỉ vì C. Không suy diễn driver gây tăng/giảm tốc độ từ một lượt đo mỗi cấu hình trước và sau. C có thể đo thêm 2 lượt trên môi trường mới để lấy median 3 lượt khi cần baseline ổn định hơn; nếu cần đánh giá nhân quả driver, phải có nhiều lượt đối chứng ở cả hai môi trường.
+- Baseline mã nguồn vẫn 50c6db8; lưu bộ kết quả sau cập nhật làm tham chiếu tạm thời cho OPT-3.5a, giữ nguyên dữ liệu lịch sử. Không thay đổi runtime trong lượt này.
+- Với B/C mới, canvas-setup 6,471/5,705 ms/frame, spectrum-bars 4,824/5,383 ms/frame, tổng compose 12,012/11,817 ms/frame. Đây là ngân sách CPU cần đối chiếu với GPU upload + draw + synchronization + readback nếu thử GPU compositor. A đi Direct Path, không cần compositor GPU; không giả định GPU nhanh hơn, nhất là UHD 730 dùng RAM chia sẻ và máy có 8 GB.
+- Còn chờ xác nhận driver thực tế từ dxdiag Display (dự kiến 32.0.101.7092) và kiểm tra nhanh GPU Preview, Playback, QSV chất lượng hình ảnh/A-V sync. Không cần gửi lại A/B/C trừ khi đo lặp. Chưa triển khai OPT-3.5a; khi người dùng đồng ý, đánh giá feasibility trên baseline nghiệm thu và môi trường mới, không tự thay kiến trúc.
 
 ## 10. Tiếp nhận khi mở chat mới
-Đọc hồ sơ tại https://github.com/Huytrhg/WaveformStudio/blob/docs/project-handover/HANDOVER.md và đối chiếu nhánh/commit runtime. OPT-3.2 ACCEPTED/PASS: A/B/C, D1–D3, E1–E3, F1–F3, G1–G2, fallback và accounting đã PASS qua kiểm tra runtime; test pixel parity tự động chưa có kết quả xác nhận riêng. OPT-3.3 ACCEPTED/PASS: A/B/C, D1–D3, E, F1–F2, G1–G2 và accounting đã PASS qua runtime; test tự động chưa có xác nhận riêng. Baseline nghiệm thu mới `50c6db8` trên `delivery/opt3.3-frame-transport`. Đọc mục 7 trước khi tiếp tục. OPT-3.4a `41539b6` trên `delivery/opt3.4-encoder-pipeline` đã đo A/B/C: accounting PASS, tốc độ không đạt mục tiêu, không nghiệm thu; D–G chưa báo cáo. Baseline vẫn `50c6db8`. OPT-3.4b `c8c8972` trên `delivery/opt3.4b-dedicated-encoder-worker` đã đo A/B/C: accounting PASS nhưng không đạt hiệu năng, không nghiệm thu; D–G chưa báo cáo. Xem mục 8.7–8.8. Baseline nghiệm thu vẫn `50c6db8`, đề xuất khôi phục đúng ba file runtime từ baseline (đã xác minh link), không trộn với 3.4a/b. Đề xuất OPT-3.5a đánh giá GPU compositor trước khi sửa, chưa triển khai. Người dùng đã cập nhật driver Intel UHD (installer đề xuất 32.0.101.7092, cần xác nhận phiên bản thực tế); profile C sau cập nhật đã nhận, A/B và xác nhận driver đang chờ, xem mục 9. Chưa có căn cứ rollback driver. Chờ kết quả trước khi triển khai OPT-3.5a. Chú ý khác biệt OS 25H2 → 26H2, canvas-setup/encoder-send tăng dù tổng thời gian giảm. Giữ quy trình chỉ bàn giao file runtime thay đổi, cập nhật hồ sơ GitHub sau mỗi bước, không bắt đầu sửa OPT-3.4 trên baseline cũ hoặc nhánh chưa xác minh.
+Đọc hồ sơ tại https://github.com/Huytrhg/WaveformStudio/blob/docs/project-handover/HANDOVER.md và đối chiếu nhánh/commit runtime. OPT-3.2 ACCEPTED/PASS: A/B/C, D1–D3, E1–E3, F1–F3, G1–G2, fallback và accounting đã PASS qua kiểm tra runtime; test pixel parity tự động chưa có kết quả xác nhận riêng. OPT-3.3 ACCEPTED/PASS: A/B/C, D1–D3, E, F1–F2, G1–G2 và accounting đã PASS qua runtime; test tự động chưa có xác nhận riêng. Baseline nghiệm thu mới `50c6db8` trên `delivery/opt3.3-frame-transport`. Đọc mục 7 trước khi tiếp tục. OPT-3.4a `41539b6` trên `delivery/opt3.4-encoder-pipeline` đã đo A/B/C: accounting PASS, tốc độ không đạt mục tiêu, không nghiệm thu; D–G chưa báo cáo. Baseline vẫn `50c6db8`. OPT-3.4b `c8c8972` trên `delivery/opt3.4b-dedicated-encoder-worker` đã đo A/B/C: accounting PASS nhưng không đạt hiệu năng, không nghiệm thu; D–G chưa báo cáo. Xem mục 8.7–8.8. Baseline nghiệm thu vẫn `50c6db8`, đề xuất khôi phục đúng ba file runtime từ baseline (đã xác minh link), không trộn với 3.4a/b. Đề xuất OPT-3.5a đánh giá GPU compositor trước khi sửa, chưa triển khai. Người dùng đã cập nhật driver Intel UHD (installer đề xuất 32.0.101.7092, cần xác nhận phiên bản thực tế); đủ profile A/B/C sau cập nhật: 21,92/25,58/27,77 s, 39,00/33,42/30,79 FPS, accounting PASS; A/B QSV ổn định, C chậm hơn 8,14% trong mẫu đo. Khuyến nghị giữ driver; chờ xác nhận driver thực tế và kiểm tra nhanh Preview/Playback/A-V sync, xem mục 9. Mốc tham chiếu môi trường mới là tạm thời (một lượt đo mỗi bài); chưa triển khai OPT-3.5a. Chú ý khác biệt OS 25H2 → 26H2, canvas-setup/encoder-send tăng dù tổng thời gian giảm. Giữ quy trình chỉ bàn giao file runtime thay đổi, cập nhật hồ sơ GitHub sau mỗi bước, không bắt đầu sửa OPT-3.4 trên baseline cũ hoặc nhánh chưa xác minh.
