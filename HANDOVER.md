@@ -1,6 +1,6 @@
 # WaveformStudio — Hồ sơ bàn giao dự án
 
-Cập nhật: 03/12/2026. OPT-3.3 ACCEPTED/PASS tại vòng 3.3a; baseline nghiệm thu `50c6db8`. OPT-3.4a đã đo A/B/C: accounting PASS nhưng không đạt mục tiêu tốc độ; không nghiệm thu tối ưu. Baseline vẫn 50c6db8; OPT-3.4b đã triển khai ứng viên, chờ benchmark. Đây là hồ sơ tiếp nối chính thức trên nhánh tài liệu cố định `docs/project-handover`. Khi mở chat mới, đọc hồ sơ này trước, đối chiếu commit runtime và nhánh được ghi nhận; không dùng nhánh tài liệu làm nền build hoặc thay thế nhánh runtime.
+Cập nhật: 03/12/2026. OPT-3.3 ACCEPTED/PASS tại vòng 3.3a; baseline nghiệm thu `50c6db8`. OPT-3.4a đã đo A/B/C: accounting PASS nhưng không đạt mục tiêu tốc độ; không nghiệm thu tối ưu. Baseline vẫn 50c6db8; OPT-3.4b đã đo A/B/C, accounting PASS nhưng tốc độ thấp hơn cả 3.3a và 3.4a. Không nghiệm thu hai ứng viên OPT-3.4; đề xuất dừng thử nghiệm encoder queue và quay về baseline. Đây là hồ sơ tiếp nối chính thức trên nhánh tài liệu cố định `docs/project-handover`. Khi mở chat mới, đọc hồ sơ này trước, đối chiếu commit runtime và nhánh được ghi nhận; không dùng nhánh tài liệu làm nền build hoặc thay thế nhánh runtime.
 
 ## 1. Quy trình làm việc bắt buộc
 - Tiếp tục trên đúng commit/nhánh GitHub đã được kiểm chứng. Không dùng file nguồn cũ trong Project làm nền thay thế.
@@ -223,14 +223,61 @@ Người dùng gửi đủ profile A/B/C: Win 11 26H2 x86_64, Qt 6.12.0, AV1 192
   - [timelineexportprofile.h](https://github.com/Huytrhg/WaveformStudio/raw/c8c8972975adb36733b4d13917e48b4ef3858eab/timelineexportprofile.h)
   - File tests/exportio/test_export_process.cpp chỉ lưu GitHub, không cần chép để chạy ứng dụng; nếu build test, dùng đúng phiên bản cùng commit. Không đổi CMakeLists.txt.
 - Bộ nhớ slot payload tối đa 2 x raw frame (Full HD 16.588.800 B, 4K 66.355.200 B), gồm frame in-flight và slot đang chép; ngoài ra QProcess có thể copy một frame vào bộ nhớ riêng và OS/FFmpeg có buffer riêng. Không zero-copy; chi phí copy đo riêng. Worker không đụng source/decoder buffer mượn. Lỗi worker đánh thức queue waiter và được kiểm tra trước mỗi frame/enqueue; nếu producer đang chờ decoder, nhận lỗi khi quay lại kiểm tra, không cam kết ngắt ngay blocking decode. Destructor abort/join; không tự retry, không sửa UI Cancel flag khi lỗi.
-- Mục tiêu toàn OPT-3.4 giữ nguyên: A <=19 s, B/C <=23 s, >=37 FPS (B/C), ~1,24x, accounting/chất lượng PASS; chưa có số đo 3.4b.
+- Mục tiêu toàn OPT-3.4: A <=19 s, B/C <=23 s, >=37 FPS (B/C), ~1,24x, accounting/chất lượng PASS. 3.4b đã có benchmark, không đạt mục tiêu; xem mục 8.7.
 
-### 8.6. Kiểm thử ứng viên 3.4b — đang chờ
+### 8.6. Kế hoạch kiểm thử ứng viên 3.4b (lịch sử)
 - Build sau ghi đè 3 file. Chạy lại A/B/C (cùng project/nguồn, 1920x1080, 30 FPS, quality 23, A QSV Direct, B QSV Spectrum, C libx264 veryfast Spectrum). Gửi nguyên profile cả 3; không đặt WFS_EXPORT_ENCODER_SYNC=1 cho lượt mặc định.
 - Marker OPT-3.4b | Encoder mode: dedicated worker | owned slots: 2 | slot payload limit bytes: 16588800 | peak occupied slots: 1 hoặc 2 | occupied at drain: 0..2.
 - Encoder worker frames submitted/sent: 855/855 | bytes submitted/sent: 7091712000/7091712000. Encoder worker accounting PASS và Profile accounting PASS. Giữ các counter 851 raw, held 4, fresh 2/reused 849, recovery 0, Direct A 855, Fast B/C 855. Worker encoder-send 855 call; producer encoder-enqueue 855 call, queue-copy 855 call. Peak 2 có nghĩa có lúc hai slot bận, không tự chứng minh tăng tốc. So sánh Total và Finalize/verify, queue-copy/wait, worker send/idle, không cộng 2 profile song song.
 - Sau A/B/C, nếu đạt mục tiêu, kiểm thử D1 nhiều clip/trim, D2 gap, D3 trim cuối/held, E transforms/effects, F1 hình ảnh, F2 audio/A-V sync, G1 cancel, G2 export lại, G3 cancel lúc finalize (N/A nếu quá nhanh); nếu FAIL gửi ảnh/log. Có thể kiểm tra reference mode cùng build bằng env WFS_EXPORT_ENCODER_SYNC=1, khởi động lại app; marker synchronous reference; bỏ biến để quay lại dedicated. Nếu gần ngưỡng hoặc kết quả mâu thuẫn, đo lặp A/B/C trên cùng môi trường, so median; không yêu cầu test toàn bộ nếu phương án không đạt tốc độ.
 - Không coi 3.4b đã nghiệm thu trước kết quả. Baseline ổn định vẫn 50c6db8.
 
+### 8.7. Kết quả benchmark OPT-3.4b — không đạt mục tiêu hiệu năng (03/12/2026)
+
+Người dùng gửi A/B/C: Windows 11 Version 26H2 x86_64, Qt 6.12.0, AV1 1920x1080 yuv420p @30/1, xuất 1920x1080 30 FPS, quality 23, 855 frame/28,5 s. Marker dedicated worker xác nhận chế độ 3.4b, không in SHA độc lập; commit bàn giao c8c8972. D–G chưa báo cáo; test tự động chưa chạy. Không khẳng định hồi quy thống kê từ một lượt đo mỗi trường hợp.
+
+| Chỉ số | A 3.3a → 3.4b | B 3.3a → 3.4b | C 3.3a → 3.4b |
+|---|---:|---:|---:|
+| Total (s) | 21,92 → 23,75 | 25,80 → 26,11 | 25,68 → 27,11 |
+| Total 3.4a (s) | 22,20 | 25,92 | 26,22 |
+| Thay đổi total so với 3.3a | +8,35% | +1,20% | +5,57% |
+| Render (s) | 21,40 → 23,21 | 25,36 → 25,67 | 25,23 → 26,64 |
+| Overall FPS | 39,00 → 36,00 | 33,13 → 32,75 | 33,29 → 31,54 |
+| Real-time | 1,30x → 1,20x | 1,10x → 1,09x | 1,11x → 1,05x |
+| Frame mean (ms) | 24,983 → 27,130 | 29,647 → 30,004 | 29,486 → 31,136 |
+| Frame P95 upper (ms) | 30 → 39 | 35 → 35 | 36 → 42 |
+| Frame input (ms/frame) | 10,672 → 22,191 | 8,406 → 13,588 | 8,804 → 14,841 |
+| Decoder-read self (total ms) | 471,925 → 3.469,103 | 342,216 → 1.823,214 | 399,770 → 2.002,020 |
+| Decoder-read-wait total (ms) | 6.810,694 → 12.257,621 | 5.363,323 → 6.981,662 | 5.555,126 → 7.703,866 |
+| Decoder-socket-read total (ms) | 1.745,118 → 3.145,979 | 1.410,012 → 2.733,477 | 1.503,039 → 2.900,974 |
+| Compose (ms/frame) | 0,038 → 0,053 | 12,031 → 12,977 | 11,473 → 12,977 |
+| Canvas setup (ms/frame) | n/a | 6,510 → 7,176 | 5,633 → 6,741 |
+| Encoder send baseline → worker send (ms/frame) | 14,174 → 15,633 | 8,038 → 9,984 | 7,984 → 10,653 |
+| Producer enqueue 3.4b (ms/frame) | 4,763 | 2,216 | 2,055 |
+| Producer queue copy (ms/frame) | 4,304 | 1,870 | 2,035 |
+| Producer queue copy total (ms) | 3.679,859 | 1.598,572 | 1.740,297 |
+| Queue wait calls/total (ms) | 3 / 353,460 | 1 / 282,259 | 0 / 0 |
+| Worker lifetime (ms) | 23.290,771 | 25.735,495 | 26.743,566 |
+| Worker idle total (ms) | 9.844,755 | 17.124,129 | 17.520,650 |
+| Worker idle share | 42,27% | 66,54% | 65,51% |
+| Peak occupied slots / at drain | 2 / 2 | 2 / 1 | 1 / 1 |
+| Producer join (ms) | 77,285 | 68,415 | 108,301 |
+| Worker drain (ms) | 56,839 | 58,866 | 99,445 |
+
+- Cả A/B/C: encoder mode dedicated worker, owned slots 2, limit payload 16.588.800 B, submitted/sent 855/855, bytes 7.091.712.000/7.091.712.000; worker accounting PASS và producer profile accounting PASS. Raw 851, held 4, recovery 0, fresh 2/reused 849; A direct 855, B/C fast 855; decoder bytes 7.058.534.400. MP4 size A/B/C giữ nguyên 4.152.606 / 5.061.951 / 4.334.511 B; không chứng minh bit-exact hoặc chất lượng hình ảnh/âm thanh.
+- Không đạt A <=19 s, B/C <=23 s, B/C >=37 FPS/~1,24x. Tất cả total chậm hơn cả 3.3a và 3.4a trong mẫu đo hiện tại. 3.4b hoạt động về mặt frame/byte accounting, nhưng không nghiệm thu hiệu năng; không cần D–G cho ứng viên không được chọn.
+- Producer frame-input tăng 107,94% / 61,65% / 68,57%. Riêng A, giảm chi phí producer encoder-send → enqueue 9,411 ms/frame, nhưng frame-input tăng 11,519 ms/frame. B/C cũng mất lợi ích overlap vì frame-input và compose tăng. Worker send tự nó tăng so với baseline; worker idle lớn, queue đầy hiếm. Không cộng profile hai thread; worker idle không phải GPU/codec idle.
+- Thêm một lần copy 855 frame RGBA (~7,09 GB payload) cho FIFO. Tranh chấp CPU/bộ nhớ/cache, đổi nhịp producer/consumer và đo wall time wait là các giả thuyết, chưa cô lập nguyên nhân. Không khẳng định decoder codec chậm gấp đôi hay RAM bandwidth là nguyên nhân duy nhất. Queue lớn hơn không có cơ sở từ số liệu hiện tại.
+
+### 8.8. Quyết định đề xuất và khôi phục baseline
+- Giữ nguyên baseline đã nghiệm thu `50c6db8` (OPT-3.3a); 3.4a/3.4b là thử nghiệm không đạt mục tiêu, lưu lịch sử nhánh, không merge main. Đề xuất dừng tăng queue/thread ở giai đoạn này, không tự mở 3.4c khi chưa có bằng chứng. Người dùng chưa xác nhận rollback hay triển khai OPT-3.5.
+- Để quay từ runtime 3.4b về 3.3a, tải và ghi đè đúng ba file đã xác minh tồn tại tại commit 50c6db8:
+  - [timelineexportprocess.h](https://github.com/Huytrhg/WaveformStudio/raw/50c6db8c5b0f4d81e21f1730217873de918e8a9f/timelineexportprocess.h)
+  - [timelineexport.cpp](https://github.com/Huytrhg/WaveformStudio/raw/50c6db8c5b0f4d81e21f1730217873de918e8a9f/timelineexport.cpp)
+  - [timelineexportprofile.h](https://github.com/Huytrhg/WaveformStudio/raw/50c6db8c5b0f4d81e21f1730217873de918e8a9f/timelineexportprofile.h)
+  - Không cần tải toàn bộ repository hay đổi CMakeLists.txt. Clean/rebuild; profile có OPT-3.3a, không có OPT-3.4a/b. Nếu build test, khôi phục tests/exportio/test_export_process.cpp theo baseline, không cần file này để build ứng dụng. Đây là file cũ đã nghiệm thu, không phải commit runtime mới; chưa thực hiện rollback trên máy người dùng.
+- Nếu cần cô lập ảnh hưởng của threading: tùy chọn chạy cùng build 3.4b ở WFS_EXPORT_ENCODER_SYNC=1 và dedicated mặc định, lặp 3 lượt mỗi cấu hình, lấy median trên cùng máy/project; không bắt buộc để tiếp tục dùng baseline. Reference trong 3.4b có thay đổi kiểm tra lỗi, không đồng nhất hoàn toàn mã nguồn baseline. 
+- Định hướng đề xuất tiếp theo: OPT-3.5a — đánh giá tính khả thi GPU Export Compositor trên baseline 50c6db8 trước khi thay kiến trúc; rà soát renderer hiện có, CPU canvas/Spectrum, upload/readback, đồng bộ GPU, pixel parity và bảo toàn fallback. CPU Direct A không hưởng lợi trực tiếp từ GPU compositor. Chỉ triển khai prototype nếu có đường giảm chi phí end-to-end, không giả định GPU nhanh hơn do chi phí truyền frame. Nếu không khả thi, cân nhắc tối ưu CPU/transport giảm copy có đo kiểm hoặc chuyển OPT-3.6 nghiệm thu cuối. Chưa sửa mã nguồn mới, chờ người dùng đồng ý.
+
 ## 9. Tiếp nhận khi mở chat mới
-Đọc hồ sơ tại https://github.com/Huytrhg/WaveformStudio/blob/docs/project-handover/HANDOVER.md và đối chiếu nhánh/commit runtime. OPT-3.2 ACCEPTED/PASS: A/B/C, D1–D3, E1–E3, F1–F3, G1–G2, fallback và accounting đã PASS qua kiểm tra runtime; test pixel parity tự động chưa có kết quả xác nhận riêng. OPT-3.3 ACCEPTED/PASS: A/B/C, D1–D3, E, F1–F2, G1–G2 và accounting đã PASS qua runtime; test tự động chưa có xác nhận riêng. Baseline nghiệm thu mới `50c6db8` trên `delivery/opt3.3-frame-transport`. Đọc mục 7 trước khi tiếp tục. OPT-3.4a `41539b6` trên `delivery/opt3.4-encoder-pipeline` đã đo A/B/C: accounting PASS, tốc độ không đạt mục tiêu, không nghiệm thu; D–G chưa báo cáo. Baseline vẫn `50c6db8`. OPT-3.4b đã có ứng viên `c8c8972` trên `delivery/opt3.4b-dedicated-encoder-worker`, đang chờ A/B/C và D–G; xem mục 8.5–8.6. Chỉ cập nhật ba file runtime đúng commit; không trộn 3.4a. Baseline nghiệm thu vẫn `50c6db8`. Chú ý khác biệt OS 25H2 → 26H2, canvas-setup/encoder-send tăng dù tổng thời gian giảm. Giữ quy trình chỉ bàn giao file runtime thay đổi, cập nhật hồ sơ GitHub sau mỗi bước, không bắt đầu sửa OPT-3.4 trên baseline cũ hoặc nhánh chưa xác minh.
+Đọc hồ sơ tại https://github.com/Huytrhg/WaveformStudio/blob/docs/project-handover/HANDOVER.md và đối chiếu nhánh/commit runtime. OPT-3.2 ACCEPTED/PASS: A/B/C, D1–D3, E1–E3, F1–F3, G1–G2, fallback và accounting đã PASS qua kiểm tra runtime; test pixel parity tự động chưa có kết quả xác nhận riêng. OPT-3.3 ACCEPTED/PASS: A/B/C, D1–D3, E, F1–F2, G1–G2 và accounting đã PASS qua runtime; test tự động chưa có xác nhận riêng. Baseline nghiệm thu mới `50c6db8` trên `delivery/opt3.3-frame-transport`. Đọc mục 7 trước khi tiếp tục. OPT-3.4a `41539b6` trên `delivery/opt3.4-encoder-pipeline` đã đo A/B/C: accounting PASS, tốc độ không đạt mục tiêu, không nghiệm thu; D–G chưa báo cáo. Baseline vẫn `50c6db8`. OPT-3.4b `c8c8972` trên `delivery/opt3.4b-dedicated-encoder-worker` đã đo A/B/C: accounting PASS nhưng không đạt hiệu năng, không nghiệm thu; D–G chưa báo cáo. Xem mục 8.7–8.8. Baseline nghiệm thu vẫn `50c6db8`, đề xuất khôi phục đúng ba file runtime từ baseline (đã xác minh link), không trộn với 3.4a/b. Đề xuất OPT-3.5a đánh giá GPU compositor trước khi sửa, chưa triển khai. Chờ người dùng đồng ý. Chú ý khác biệt OS 25H2 → 26H2, canvas-setup/encoder-send tăng dù tổng thời gian giảm. Giữ quy trình chỉ bàn giao file runtime thay đổi, cập nhật hồ sơ GitHub sau mỗi bước, không bắt đầu sửa OPT-3.4 trên baseline cũ hoặc nhánh chưa xác minh.
