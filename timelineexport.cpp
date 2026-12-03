@@ -246,7 +246,12 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         // Optional analysis does not change the production RGBA canvas.
         // Never use its instrumented export time for a speed comparison.
         const bool canvasAnalysis=qEnvironmentVariableIntValue("WFS_EXPORT_CANVAS_ANALYSIS")==1;
-        const bool contiguousCopy=qEnvironmentVariableIntValue("WFS_EXPORT_CANVAS_CONTIGUOUS_COPY")==1;
+        // OPT-3 Final: use the regression-tested contiguous path by default.
+        // Keep the previous explicit override semantics: 1 enables it;
+        // 0 (or an invalid/empty value) selects the row reference path.
+        const bool contiguousDefault=!qEnvironmentVariableIsSet("WFS_EXPORT_CANVAS_CONTIGUOUS_COPY");
+        const bool contiguousCopy=contiguousDefault ||
+            qEnvironmentVariableIntValue("WFS_EXPORT_CANVAS_CONTIGUOUS_COPY")==1;
         FrameComposer composer(o.size,o.fps,timeline,&detail,true,canvasAnalysis,contiguousCopy);
         QTemporaryDir tmp(QDir(QFileInfo(o.output).absolutePath()).filePath(".wfs-export-XXXXXX"));
         if(!tmp.isValid())throw QStringLiteral("Cannot create an export workspace in the destination folder.");
@@ -580,12 +585,15 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
             "\nCanvas accounting: %4")
             .arg(composer.canvasAllocations()).arg(composer.canvasReuses()).arg(composer.canvasCopyBytes())
             .arg(canvasOk?QStringLiteral("PASS"):QStringLiteral("CHECK COUNTERS"));
+        profile+=QStringLiteral("\nOPT-3 Final | Canvas copy selection: %1")
+            .arg(contiguousDefault?QStringLiteral("default"):QStringLiteral("environment override"));
         profile+=QStringLiteral(
             "\nOPT-3.5d | Canvas copy mode: %1"
             "\nContiguous frames: %2 | row-copy frames: %3 | row fallback frames: %4"
             "\nContiguous logical bytes: %5 | row-copy logical bytes: %6"
             "\nLogical memcpy calls: %7 | copy accounting: %8")
-            .arg(contiguousCopy?QStringLiteral("contiguous opt-in"):QStringLiteral("row reference"))
+            .arg(contiguousCopy?(contiguousDefault?QStringLiteral("contiguous default"):
+                QStringLiteral("contiguous opt-in")):QStringLiteral("row reference"))
             .arg(contiguousFrames).arg(rowFrames).arg(contiguousCopy?rowFrames:0)
             .arg(composer.contiguousCopyBytes()).arg(composer.rowCopyBytes())
             .arg(quint64(contiguousFrames)+quint64(rowFrames)*quint64(o.size.height()))
