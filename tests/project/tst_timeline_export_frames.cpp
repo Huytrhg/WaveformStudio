@@ -1,4 +1,5 @@
 #include "timelineexportframes.h"
+#include "timelineexportgpu.h"
 #include "spectrumlinesaudio.h" // reference algorithm fixtures
 #include <QtTest/QtTest>
 #include <QImage>
@@ -87,6 +88,116 @@ private slots:
                      reference.compose(QImage(),0,700,bands,false));
             QCOMPARE(fast.fastBackgroundFrames(),qint64(4));
         }
+    }
+    void gpuBarsRoutingAndFallback(){
+        using namespace WfsExportProfile;
+        const QSize size(160,90);
+        QImage original(size,QImage::Format_RGBA8888);original.fill(QColor(17,49,193));
+        const QImage snapshot=original.copy();
+        const QImage source(original.constBits(),size.width(),size.height(),
+                            original.bytesPerLine(),QImage::Format_RGBA8888);
+        const QVector<float> bands(64,0.7f);
+        const FrameComposer::SampleAt sample=[](qint64 at){
+            QVector<float> result(64);
+            for(int i=0;i<64;++i)result[i]=float((at/37+i*13)%101)/100;
+            return result;
+        };
+        auto doc=WfsProject::emptyDocument();
+        doc.timeline.tracks[2].clips={spectrum(1,0,1000,0),spectrum(2,1000,1000,1)};
+        Recorder recorder;int attempts=0;
+        FrameComposer::GpuBars fake=[&](const QImage &input,const WfsTimelineSpectrum::Layer &layer)->QImage{
+            if(++attempts==2)return {}; // fail after one successful frame
+            QImage result=input.copy();QPainter p(&result);
+            p.setRenderHint(QPainter::Antialiasing);p.setRenderHint(QPainter::SmoothPixmapTransform);
+            SpectrumRenderer::paint(p,QRectF(result.rect()),layer.bands,layer.settings,
+                                    layer.settings.peakHold?layer.peaks:QVector<float>{});
+            p.end();return result;
+        };
+        FrameComposer candidate(size,30,doc.timeline,&recorder,true,fake);
+        FrameComposer cpu(size,30,doc.timeline);
+        const auto first=candidate.compose(source,0,100,bands,true,sample);
+        QCOMPARE(first,cpu.compose(source,0,100,bands,true,sample));
+        const auto retained=first.copy();
+        // Failure must fall back using the same layer, and disable future GPU
+        // attempts without altering FFT state, source, or retained output.
+        for(qint64 at:{200,300,1200,2200}){
+            QCOMPARE(candidate.compose(source,0,at,bands,true,sample),
+                     cpu.compose(source,0,at,bands,true,sample));
+            QCOMPARE(first,retained);QCOMPARE(original,snapshot);
+        }
+        QCOMPARE(attempts,2);
+        QCOMPARE(candidate.gpuCandidates(),qint64(3));
+        QCOMPARE(candidate.gpuFrames(),qint64(1));
+        QCOMPARE(candidate.gpuFailedFrames(),qint64(1));
+        QCOMPARE(candidate.gpuSkippedAfterFailure(),qint64(1));
+        QCOMPARE(candidate.gpuIneligibleFrames(),qint64(1));
+        QCOMPARE(candidate.fastBackgroundFrames(),qint64(3));
+        QCOMPARE(candidate.directFrames(),qint64(1));
+        QCOMPARE(recorder.at(Stage::GpuCompose).calls,Ns(2));
+        QCOMPARE(recorder.at(Stage::SpectrumState).calls,Ns(4));
+        QCOMPARE(recorder.selfTotal(),recorder.at(Stage::Compose).total);
+
+        // An otherwise eligible Bars clip on a gap, non-opaque source or
+        // different size must not attempt the GPU.
+        Recorder bypassProfile;int bypassAttempts=0;
+        FrameComposer bypass(size,30,doc.timeline,&bypassProfile,true,
+            [&](const QImage &,const WfsTimelineSpectrum::Layer &)->QImage{++bypassAttempts;return {};});
+        FrameComposer bypassCpu(size,30,doc.timeline);
+        const QImage smaller=source.scaled(80,45);
+        QCOMPARE(bypass.compose(QImage(),0,100,bands,false,sample),
+                 bypassCpu.compose(QImage(),0,100,bands,false,sample));
+        QCOMPARE(bypass.compose(source,0,200,bands,false,sample),
+                 bypassCpu.compose(source,0,200,bands,false,sample));
+        QCOMPARE(bypass.compose(smaller,0,300,bands,true,sample),
+                 bypassCpu.compose(smaller,0,300,bands,true,sample));
+        QCOMPARE(bypassAttempts,0);QCOMPARE(bypass.gpuIneligibleFrames(),qint64(3));
+        QCOMPARE(bypassProfile.at(Stage::GpuCompose).calls,Ns(0));
+    }
+    void gpuBarsHardwareReadback(){
+#ifndef Q_OS_WIN
+        QSKIP("D3D11 hardware test is Windows only.");
+#else
+        using namespace WfsExportProfile;
+        Recorder recorder;
+        GpuBarsCompositor gpu(&recorder,true);
+        const QSize size(160,90);
+        const QColor background(17,49,193);
+        QImage source(size,QImage::Format_RGBA8888);source.fill(background);
+        const auto snapshot=source.copy();
+        WfsTimelineSpectrum::Layer layer;
+        layer.settings.mode=0;layer.settings.columns=8;layer.settings.scale=80;
+        layer.settings.positionY=75;layer.settings.opacity=100;layer.settings.gradient=false;
+        layer.settings.solidColor=QColor(0,255,0);layer.settings.glow=0;layer.settings.peakHold=false;
+        layer.bands=QVector<float>(64,0.7f);
+        const auto first=timed(&recorder,Stage::GpuCompose,[&]{return gpu.render(source,layer);});
+        if(!gpu.hardwareDevice())QSKIP(qPrintable(gpu.error()));
+        QVERIFY2(!first.isNull(),qPrintable(gpu.error()));
+        QCOMPARE(first.format(),QImage::Format_RGBA8888);
+        QCOMPARE(first.size(),size);QCOMPARE(first.pixelColor(0,0),background);
+        QCOMPARE(source,snapshot);QVERIFY(first.constBits()!=source.constBits());
+        QPoint center;
+        bool found=false;
+        SpectrumRenderer::forEachShape(QRectF(source.rect()),layer.bands,layer.settings,{},
+            [&](const QRectF &bounds,const QColor &,qreal,WfsSpectrumShapes::Role role){
+                if(!found && role==WfsSpectrumShapes::Role::Bar){center=bounds.center().toPoint();found=true;}
+            });
+        QVERIFY(found);QCOMPARE(first.pixelColor(center),QColor(0,255,0));
+        QCOMPARE(gpu.stats().validationFrames,quint64(1));
+        QCOMPARE(gpu.stats().alphaMismatch,quint64(0));
+        QCOMPARE(gpu.stats().outsideMismatch,quint64(0));
+        QVERIFY(gpu.stats().validationPixels>0);
+        QVERIFY(double(gpu.stats().rgbAbsSum)/(3.0*gpu.stats().validationPixels)<2.0);
+        const auto saved=first.copy();
+        source.fill(QColor(201,37,8));
+        const auto second=timed(&recorder,Stage::GpuCompose,[&]{return gpu.render(source,layer);});
+        QVERIFY2(!second.isNull(),qPrintable(gpu.error()));
+        QCOMPARE(second.pixelColor(0,0),QColor(201,37,8));
+        QCOMPARE(first,saved);QCOMPARE(gpu.stats().success,quint64(2));
+        QCOMPARE(gpu.stats().resourceBuilds,quint64(1));QCOMPARE(gpu.stats().resourceReuses,quint64(1));
+        QCOMPARE(gpu.stats().uploadBytes,quint64(size.width())*size.height()*4*2);
+        QCOMPARE(gpu.stats().readbackBytes,gpu.stats().uploadBytes);
+        QCOMPARE(recorder.selfTotal(),recorder.at(Stage::GpuCompose).total);
+#endif
     }
     void defaultNoSpectrum(){
         auto doc=WfsProject::emptyDocument();const QSize size(160,90);
