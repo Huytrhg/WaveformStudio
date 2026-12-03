@@ -2,6 +2,7 @@
 #define WFS_TIMELINE_EXPORT_FRAMES_H
 #include "timelineeffectplan.h"
 #include "timelineexportprofile.h"
+#include "timelineexportcanvasanalysis.h"
 #include "timelinevisualsettings.h"
 #include "timelinespectrumframes.h"
 #include "timelineoverlayframes.h"
@@ -16,6 +17,7 @@
 #include <complex>
 #include <cstring>
 #include <map>
+#include <optional>
 namespace WfsTimelineExport {
 using WfsTimelineFft::FftSize;
 using WfsTimelineFft::Pi;
@@ -59,8 +61,9 @@ inline EffectOverlaySettings overlaySettings(const QJsonObject &o,const std::str
 class FrameComposer {
 public:
     FrameComposer(const QSize &size,int fps,const WfsProject::Timeline &t,
-                  WfsExportProfile::Recorder *profile=nullptr,bool enableFastPath=true)
-        :size_(size),effects_(WfsEffectPlan::build(t)),bokeh_(nullptr,{},size,fps),profile_(profile),enableFastPath_(enableFastPath)
+                  WfsExportProfile::Recorder *profile=nullptr,bool enableFastPath=true,bool analyzeCanvas=false)
+        :size_(size),effects_(WfsEffectPlan::build(t)),bokeh_(nullptr,{},size,fps),profile_(profile),
+         enableFastPath_(enableFastPath),canvasAnalysis_(analyzeCanvas)
     {
         for(const auto &item:effects_.items){
             const auto props=QJsonDocument::fromJson(QByteArray::fromStdString(item.properties)).object();
@@ -80,6 +83,10 @@ public:
     bool needsBands(qint64 pos) const {return !effects_.at(pos).empty();}
     qint64 directFrames() const{return directFrames_;}
     qint64 fastBackgroundFrames() const{return fastBackgroundFrames_;}
+    qint64 canvasAllocations() const{return canvasAllocations_;}
+    qint64 canvasReuses() const{return canvasReuses_;}
+    quint64 canvasCopyBytes() const{return canvasCopyBytes_;}
+    const CanvasFormatAnalysis &canvasAnalysis()const{return canvasAnalysis_;}
     using SampleAt=std::function<QVector<float>(qint64)>;
     QImage compose(const QImage &source,std::uint64_t videoId,qint64 pos,const QVector<float> &bands,
                    bool knownOpaque=false,const SampleAt &sampleAt={},
@@ -126,23 +133,40 @@ public:
             source.size()==size_ && source.format()==QImage::Format_RGBA8888 &&
             source.devicePixelRatio()==1.0 && transform==WfsAnimation::VideoFrame{} &&
             !zoom && !shake && !pulse;
+        const bool probeFrame=canvasAnalysis_.enabled() && fastBackground && active.size()==1 &&
+            active.front().item->type=="Spectrum" && number(active.front().properties,"VisualMode")==0 &&
+            size_.width()>=2 && size_.height()>=2 && size_.width()<=1920 && size_.height()<=1080 &&
+            canvasAnalysis_.select();
         stateTiming.finish();
         Scope canvasTiming(profile_,Stage::Canvas);
-        // Reuse an owned canvas when no prior output still references it.
-        // Never paint on borrowed decoder bytes (including held frames).
-        if(canvasBuffer_.isNull() || !canvasBuffer_.isDetached())
-            canvasBuffer_=QImage(size_,QImage::Format_RGBA8888);
-        if(canvasBuffer_.isNull())throw QStringLiteral("Cannot allocate export frame.");
+        // Preserve the same owned RGBA canvas and reference drawing path.
+        // Separate storage, data preparation and QPainter setup in the
+        // profile; do not conflate them with the nested Canvas total.
+        {
+            Scope storage(profile_,Stage::CanvasStorage);
+            if(canvasBuffer_.isNull() || !canvasBuffer_.isDetached()){
+                canvasBuffer_=QImage(size_,QImage::Format_RGBA8888);
+                ++canvasAllocations_;
+            }else ++canvasReuses_;
+            if(canvasBuffer_.isNull())throw QStringLiteral("Cannot allocate export frame.");
+        }
         if(fastBackground){
+            Scope copy(profile_,Stage::CanvasCopy);
             const auto rowBytes=std::size_t(size_.width())*4;
             for(int y=0;y<size_.height();++y)
                 std::memcpy(canvasBuffer_.scanLine(y),source.constScanLine(y),rowBytes);
-            ++fastBackgroundFrames_;
-        }else canvasBuffer_.fill(Qt::black);
+            ++fastBackgroundFrames_;canvasCopyBytes_+=quint64(rowBytes)*quint64(size_.height());
+        }else{
+            Scope fill(profile_,Stage::CanvasFill);
+            canvasBuffer_.fill(Qt::black);
+        }
         QImage &image=canvasBuffer_;
+        Scope painterBegin(profile_,Stage::PainterBegin);
         QPainter p(&image);p.setRenderHint(QPainter::Antialiasing);p.setRenderHint(QPainter::SmoothPixmapTransform);
         const QRectF canvas(QPointF(0,0),QSizeF(size_));
         QRectF target=canvas;
+        if(!p.isActive())throw QStringLiteral("Cannot begin export painter.");
+        painterBegin.finish();
         canvasTiming.finish();
         if(!source.isNull() && !fastBackground){
             Scope timing(profile_,Stage::Video);
@@ -199,6 +223,7 @@ public:
         // history FFT windows; synthetic callers without a sampler supply a
         // constant target for the current compose call.
 
+        std::optional<WfsTimelineSpectrum::Layer> analysisLayer;
         std::set<std::uint64_t> present;
         for(auto it=active.rbegin();it!=active.rend();++it)if(it->item->type=="Spectrum"){
             present.insert(it->item->id);
@@ -209,9 +234,16 @@ public:
             Scope paint(profile_,WfsExportProfile::spectrumStage(layer.settings.mode));
             SpectrumRenderer::paint(p,canvas,layer.bands,layer.settings,
                 layer.settings.peakHold?layer.peaks:QVector<float>{});
+            paint.finish();
+            if(probeFrame)analysisLayer=layer;
         }
         spectra_.retain(present);
-        WfsExportProfile::timed(profile_,Stage::PainterEnd,[&]{p.end();});return image;
+        WfsExportProfile::timed(profile_,Stage::PainterEnd,[&]{p.end();});
+        if(analysisLayer){
+            Scope probe(profile_,Stage::CanvasAnalysis);
+            canvasAnalysis_.sample(source,image,*analysisLayer);
+        }
+        return image;
     }
 private:
     QSize size_;
@@ -227,6 +259,9 @@ private:
     bool enableFastPath_=true;
     qint64 fastBackgroundFrames_=0;
     QImage canvasBuffer_;
+    qint64 canvasAllocations_=0,canvasReuses_=0;
+    quint64 canvasCopyBytes_=0;
+    CanvasFormatAnalysis canvasAnalysis_;
 
 };
 }
