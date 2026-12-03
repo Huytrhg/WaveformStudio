@@ -19,7 +19,7 @@
 #include <cstring>
 #include <exception>
 #include <mutex>
-#include <thread>
+#include <QThread>
 
 namespace WfsExportIo {
 
@@ -362,13 +362,16 @@ public:
         // error must stay an error, not turn into a successful cancellation.
         abort_.store(true);
         changed_.notify_all();
-        if(thread_.joinable())thread_.join();
+        if(thread_)thread_->wait();
     }
 
     void start(const QString &program,const QStringList &args)
     {
-        if(thread_.joinable())throw QStringLiteral("Encoder worker already started.");
-        thread_=std::thread([this,program,args]{run(program,args);});
+        if(thread_)throw QStringLiteral("Encoder worker already started.");
+        // Use a Qt-managed thread so QProcess has its normal thread context.
+        // The worker uses blocking QProcess APIs; it does not need exec().
+        thread_.reset(QThread::create([this,program,args]{run(program,args);}));
+        thread_->start();
         std::unique_lock<std::mutex> lock(mutex_);
         while(!ready_){
             checkLocked();
@@ -434,7 +437,7 @@ public:
             closing_=true;
         }
         changed_.notify_all();
-        if(thread_.joinable())thread_.join();
+        thread_->wait();
         std::lock_guard<std::mutex> lock(mutex_);
         checkLocked();
         if(!finished_ || occupied_!=0 || stats_.sentFrames!=stats_.submittedFrames ||
@@ -528,7 +531,7 @@ private:
     std::atomic_bool abort_{false};
     std::mutex mutex_;
     std::condition_variable changed_;
-    std::thread thread_;
+    std::unique_ptr<QThread> thread_;
     int read_=0,write_=0,occupied_=0;
     bool ready_=false,closing_=false,finished_=false;
     std::exception_ptr error_;
