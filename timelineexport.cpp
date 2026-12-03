@@ -340,6 +340,10 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         Scope renderTiming(&detail,Stage::Render);
         const QString staged=tmp.filePath("result.mp4");
         Process encoder(control,60000,&detail);
+        const qint64 encoderFrameBytes=qint64(o.size.width())*o.size.height()*4;
+        // Diagnostic/reference mode: preserve the original per-frame drain.
+        const bool bufferedEncoder=qEnvironmentVariableIntValue("WFS_EXPORT_ENCODER_SYNC")!=1;
+        encoder.configureEncoderQueue(encoderFrameBytes,bufferedEncoder);
         QStringList args={"-hide_banner","-loglevel","error","-nostdin","-y","-f","rawvideo","-pixel_format","rgba",
             "-video_size",QString("%1x%2").arg(o.size.width()).arg(o.size.height()),"-framerate",QString::number(o.fps),"-i","pipe:0",
             "-f","s16le","-ar","48000","-ac","2","-i",mixedPath,"-map","0:v:0","-map","1:a:0"};
@@ -431,7 +435,8 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
                         }
                     }
                     if(hold)++heldFrames;
-                    // This view remains valid through compose and synchronous encoder.send().
+                    // The view remains valid until encoder.send() has copied its bytes
+                    // into QProcess-owned storage, even when pipe writes are pending.
                     // No subsequent receive/swap occurs until both images leave scope.
                     input=QImage(reinterpret_cast<const uchar*>(lastGoodFrame.constData()),fitted.width(),fitted.height(),fitted.width()*4,QImage::Format_RGBA8888);
                 }
@@ -475,7 +480,8 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         const qint64 finalizeStartMs=wall.elapsed();
         {
             Scope timing(&detail,Stage::EncoderDrain);
-            encoder.closeInput();progress(control,4,950);encoder.finish(1200000);
+            progress(control,4,950);
+            encoder.flushEncoder();encoder.closeInput();encoder.finish(1200000);
         }
         mixed.close();
         check(control);
@@ -542,6 +548,18 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
             .arg(count-composer.directFrames()-composer.fastBackgroundFrames());
         profile+=QStringLiteral("\nOPT-3.3a | Receive buffers: fresh complete frames %1 | reused complete frames %2 | child poll interval %3 ms")
             .arg(freshReceiveFrames).arg(reusedReceiveFrames).arg(Process::RawChildPollMs);
+        const auto &queue=encoder.encoderStats();
+        const bool queueOk=queue.frames==quint64(count) && queue.bytes==payload.encoderBytes &&
+            queue.returnedPending<=queue.frames && (bufferedEncoder?
+                queue.limit>0 && queue.peakPending<=queue.limit:
+                queue.limit==0 && queue.returnedPending==0 && queue.pendingAtDrain==0);
+        profile+=QStringLiteral("\nOPT-3.4a | Encoder mode: %1 | Qt pending limit bytes: %2 | observed peak pending bytes: %3"
+                               "\nEncoder queue frames: %4 | submitted bytes: %5 | returns with pending: %6 | pending at drain: %7"
+                               "\nEncoder queue accounting: %8")
+            .arg(bufferedEncoder?QStringLiteral("bounded"):QStringLiteral("synchronous reference"))
+            .arg(queue.limit).arg(queue.peakPending).arg(queue.frames).arg(queue.bytes)
+            .arg(queue.returnedPending).arg(queue.pendingAtDrain)
+            .arg(queueOk?QStringLiteral("PASS"):QStringLiteral("CHECK COUNTERS"));
         profile+=detailedProfile(detail,payload,sources,o,count,result.size());
         progress(control,5,1000);return {true,false,{},heldFrames,profile};
     }catch(const Cancelled &){return {false,true,{}};}
