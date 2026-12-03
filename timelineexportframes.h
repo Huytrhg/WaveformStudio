@@ -16,6 +16,8 @@
 #include <complex>
 #include <cstring>
 #include <map>
+#include <optional>
+#include <utility>
 namespace WfsTimelineExport {
 using WfsTimelineFft::FftSize;
 using WfsTimelineFft::Pi;
@@ -58,9 +60,11 @@ inline EffectOverlaySettings overlaySettings(const QJsonObject &o,const std::str
 }
 class FrameComposer {
 public:
+    using GpuBars=std::function<QImage(const QImage &,const WfsTimelineSpectrum::Layer &)>;
     FrameComposer(const QSize &size,int fps,const WfsProject::Timeline &t,
-                  WfsExportProfile::Recorder *profile=nullptr,bool enableFastPath=true)
-        :size_(size),effects_(WfsEffectPlan::build(t)),bokeh_(nullptr,{},size,fps),profile_(profile),enableFastPath_(enableFastPath)
+                  WfsExportProfile::Recorder *profile=nullptr,bool enableFastPath=true,GpuBars gpuBars={})
+        :size_(size),effects_(WfsEffectPlan::build(t)),bokeh_(nullptr,{},size,fps),profile_(profile),
+         enableFastPath_(enableFastPath),gpuBars_(std::move(gpuBars))
     {
         for(const auto &item:effects_.items){
             const auto props=QJsonDocument::fromJson(QByteArray::fromStdString(item.properties)).object();
@@ -80,6 +84,11 @@ public:
     bool needsBands(qint64 pos) const {return !effects_.at(pos).empty();}
     qint64 directFrames() const{return directFrames_;}
     qint64 fastBackgroundFrames() const{return fastBackgroundFrames_;}
+    qint64 gpuFrames() const{return gpuFrames_;}
+    qint64 gpuCandidates() const{return gpuCandidates_;}
+    qint64 gpuFailedFrames() const{return gpuFailedFrames_;}
+    qint64 gpuSkippedAfterFailure() const{return gpuSkippedAfterFailure_;}
+    qint64 gpuIneligibleFrames() const{return gpuIneligibleFrames_;}
     using SampleAt=std::function<QVector<float>(qint64)>;
     QImage compose(const QImage &source,std::uint64_t videoId,qint64 pos,const QVector<float> &bands,
                    bool knownOpaque=false,const SampleAt &sampleAt={},
@@ -126,7 +135,42 @@ public:
             source.size()==size_ && source.format()==QImage::Format_RGBA8888 &&
             source.devicePixelRatio()==1.0 && transform==WfsAnimation::VideoFrame{} &&
             !zoom && !shake && !pulse;
+        // Only one Bars layer over an exact-size opaque frame. No other
+        // effect, transform or gap is eligible in this prototype. Direct
+        // video-only frames return above without invoking the GPU.
+        const bool gpuCandidate=gpuBars_ && fastBackground && active.size()==1 &&
+            active.front().item->type=="Spectrum" &&
+            number(active.front().properties,"VisualMode")==0 &&
+            size_.width()>=2 && size_.height()>=2 && size_.width()<=1920 && size_.height()<=1080;
         stateTiming.finish();
+        std::optional<WfsTimelineSpectrum::Layer> preparedSpectrum;
+        if(gpuBars_){
+            if(gpuCandidate){
+                ++gpuCandidates_;
+                if(gpuDisabled_)++gpuSkippedAfterFailure_;
+                else{
+                    const auto &a=active.front();
+                    {
+                        Scope state(profile_,Stage::SpectrumState);
+                        preparedSpectrum=WfsTimelineSpectrum::layerAt(spectra_,*a.item,
+                            snapshots_.at(a.item->id),pos,sample,true,linesLevelAt);
+                    }
+                    QImage output;
+                    {
+                        Scope gpuTiming(profile_,Stage::GpuCompose);
+                        output=gpuBars_(source,*preparedSpectrum);
+                    }
+                    if(!output.isNull() && output.size()==size_ &&
+                       output.format()==QImage::Format_RGBA8888 && output.bytesPerLine()==size_.width()*4 &&
+                       output.devicePixelRatio()==1.0){
+                        ++gpuFrames_;bokehId_=0;spectra_.retain({a.item->id});return output;
+                    }
+                    ++gpuFailedFrames_;gpuDisabled_=true;
+                    // CPU below uses this same evaluated layer; don't advance
+                    // spectrum envelopes or peak history a second time.
+                }
+            }else ++gpuIneligibleFrames_;
+        }
         Scope canvasTiming(profile_,Stage::Canvas);
         // Reuse an owned canvas when no prior output still references it.
         // Never paint on borrowed decoder bytes (including held frames).
@@ -202,10 +246,13 @@ public:
         std::set<std::uint64_t> present;
         for(auto it=active.rbegin();it!=active.rend();++it)if(it->item->type=="Spectrum"){
             present.insert(it->item->id);
-            Scope state(profile_,Stage::SpectrumState);
-            const auto layer=WfsTimelineSpectrum::layerAt(spectra_,*it->item,
-                snapshots_.at(it->item->id),pos,sample,true,linesLevelAt);
-            state.finish();
+            WfsTimelineSpectrum::Layer layer;
+            if(preparedSpectrum)layer=std::move(*preparedSpectrum);
+            else{
+                Scope state(profile_,Stage::SpectrumState);
+                layer=WfsTimelineSpectrum::layerAt(spectra_,*it->item,
+                    snapshots_.at(it->item->id),pos,sample,true,linesLevelAt);
+            }
             Scope paint(profile_,WfsExportProfile::spectrumStage(layer.settings.mode));
             SpectrumRenderer::paint(p,canvas,layer.bands,layer.settings,
                 layer.settings.peakHold?layer.peaks:QVector<float>{});
@@ -227,6 +274,9 @@ private:
     bool enableFastPath_=true;
     qint64 fastBackgroundFrames_=0;
     QImage canvasBuffer_;
+    GpuBars gpuBars_;
+    bool gpuDisabled_=false;
+    qint64 gpuFrames_=0,gpuCandidates_=0,gpuFailedFrames_=0,gpuSkippedAfterFailure_=0,gpuIneligibleFrames_=0;
 
 };
 }
