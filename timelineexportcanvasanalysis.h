@@ -6,7 +6,9 @@
 #include <QImage>
 #include <QPainter>
 #include <QString>
+#include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <cstring>
 #include <new>
 
@@ -70,7 +72,7 @@ public:
         if(!enabled_)return out;
         out+=QStringLiteral(
             "\nProbe only; production RGBA output unchanged. First valid sample is warm-up (quality counted, timing excluded)."
-            "\nTiming excludes pixel comparison; ARGB32 premultiplied includes both Qt conversions/allocations."
+            "\nTiming excludes pixel comparison and final temporary destruction; ARGB32 premultiplied includes both Qt conversions/allocations."
             "\nFormat | complete | failed | timed | storage | input copy/convert | begin | paint | end | output retag/convert | total (mean ms)"
             "\n");
         for(int i=0;i<Variants;++i){
