@@ -121,5 +121,5 @@ install(SCRIPT ${deploy_script})
 
 # Native Direct3D 11 runtime (Windows only).
 if(WIN32)
-    target_link_libraries(WaveformStudio PRIVATE d3d11 dxgi d3dcompiler)
+    target_link_libraries(WaveformStudio PRIVATE d3d11 dxgi d3dcompiler psapi)
 endif()
