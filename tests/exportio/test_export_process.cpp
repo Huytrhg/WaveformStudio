@@ -7,6 +7,10 @@
 #include <cstdio>
 #include <functional>
 #include <thread>
+#ifdef Q_OS_WIN
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 struct Control { std::atomic_bool cancel{false}; };
 struct Cancelled {};
@@ -55,6 +59,42 @@ int writer(const QString &endpoint, const QString &mode)
     return 0;
 }
 
+static constexpr int EncoderFrameBytes=256*1024+3;
+static constexpr int EncoderFrameCount=12;
+
+// Consume exact bytes in order; intentionally slow enough to exercise
+// backpressure. Use binary stdin on Windows, including CR/LF and Ctrl-Z.
+int reader(const QString &mode)
+{
+#ifdef Q_OS_WIN
+    if (_setmode(_fileno(stdin),_O_BINARY)==-1) return 30;
+#endif
+    if(mode=="stall"){QThread::msleep(5000);return 31;}
+    if(mode=="failure"){
+        std::fputs("fixture-encoder-error\n",stderr);
+        return 32;
+    }
+    QByteArray block(16384,Qt::Uninitialized);
+    const qint64 expected=qint64(EncoderFrameBytes)*EncoderFrameCount;
+    qint64 offset=0;
+    for(;;){
+        const auto n=std::fread(block.data(),1,std::size_t(block.size()),stdin);
+        if(n==0)break;
+        if(offset+qint64(n)>expected ||
+            QByteArray(block.constData(),qsizetype(n))!=pattern(offset,int(n)))
+            return 33;
+        offset+=qint64(n);
+        QThread::msleep(1);
+    }
+    return std::ferror(stdin) || offset!=expected ? 34 : 0;
+}
+
+void startReader(Process &process,const QString &mode,bool buffered)
+{
+    process.configureEncoderQueue(EncoderFrameBytes,buffered);
+    process.start(QCoreApplication::applicationFilePath(),{"--reader",mode},true);
+}
+
 void startWriter(Process &process, const QString &mode)
 {
     const auto endpoint = process.rawVideoOutput();
@@ -69,6 +109,69 @@ void expectError(const std::function<void()> &fn, const QString &text)
         return;
     }
     throw QStringLiteral("Expected error containing: ") + text;
+}
+
+void encoderTests()
+{
+    for(bool buffered:{false,true}){
+        Control control;
+        Process process(control);
+        startReader(process,"normal",buffered);
+        for(int i=0;i<EncoderFrameCount;++i){
+            auto frame=pattern(qint64(i)*EncoderFrameBytes,EncoderFrameBytes);
+            process.send(reinterpret_cast<const uchar*>(frame.constData()),frame.size());
+            // The asynchronous transport must own the submitted bytes.
+            frame.fill(char(0));
+        }
+        process.flushEncoder();process.closeInput();process.finish(30000);
+        const auto &stats=process.encoderStats();
+        require(stats.frames==EncoderFrameCount &&
+                stats.bytes==quint64(EncoderFrameBytes)*EncoderFrameCount,
+                QStringLiteral("Encoder byte/frame accounting mismatch"));
+        require(buffered ? stats.limit==2*EncoderFrameBytes &&
+                    stats.peakPending<=stats.limit :
+                    stats.limit==0 && stats.returnedPending==0 && stats.pendingAtDrain==0,
+                QStringLiteral("Encoder pending budget mismatch"));
+    }
+    {
+        Control control;
+        Process process(control);
+        startReader(process,"failure",true);
+        bool failed=false;
+        try{
+            const auto frame=pattern(0,EncoderFrameBytes);
+            for(int i=0;i<EncoderFrameCount;++i)
+                process.send(reinterpret_cast<const uchar*>(frame.constData()),frame.size());
+            process.flushEncoder();process.closeInput();process.finish(5000);
+        }catch(const QString &){failed=true;}
+        require(failed,QStringLiteral("Early encoder failure was ignored"));
+    }
+    for(bool cancelDuringDrain:{false,true}){
+        Control control;
+        bool cancelled=false;
+        QElapsedTimer elapsed;elapsed.start();
+        std::thread timer([&]{
+            std::this_thread::sleep_for(std::chrono::milliseconds(150));
+            control.cancel.store(true);
+        });
+        try{
+            Process process(control);
+            startReader(process,"stall",true);
+            const auto frame=pattern(0,EncoderFrameBytes);
+            if(cancelDuringDrain){
+                process.send(reinterpret_cast<const uchar*>(frame.constData()),frame.size());
+                process.flushEncoder();
+            }else{
+                for(int i=0;i<EncoderFrameCount;++i)
+                    process.send(reinterpret_cast<const uchar*>(frame.constData()),frame.size());
+            }
+        }catch(const Cancelled &){cancelled=true;}
+        catch(...){timer.join();throw;}
+        timer.join();
+        require(cancelled,QStringLiteral("Encoder cancellation was not propagated"));
+        require(elapsed.elapsed()<4000,QStringLiteral("Encoder cancellation took too long"));
+    }
+    std::puts("PASS: encoder byte order, ownership, bounded queue, reference drain, failure and cancellation");
 }
 
 void basicTests()
@@ -183,6 +286,7 @@ void basicTests()
     std::puts("PASS: fragmented frames, post-exit drain, empty EOF, partial EOF,");
     std::puts("      failed decoder, idle timeout, two cancellation paths, invalid size,");
     std::puts("      reusable receive, shared storage protection, clean/partial EOF last-good data");
+    encoderTests();
 }
 
 void ffmpegTests(const QString &ffmpeg, bool large)
@@ -231,6 +335,7 @@ int main(int argc, char **argv)
     const auto args = app.arguments();
     try {
         if (args.size() == 4 && args[1] == "--writer") return writer(args[2], args[3]);
+        if (args.size() == 3 && args[1] == "--reader") return reader(args[2]);
         if (args.size() == 3 && (args[1] == "--ffmpeg" || args[1] == "--large"))
             ffmpegTests(args[2], args[1] == "--large");
         else basicTests();
