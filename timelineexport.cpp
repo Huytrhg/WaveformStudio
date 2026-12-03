@@ -243,7 +243,10 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         const qint64 count=frameCount(plan.end,o.fps),samples=sampleCount(count,o.fps);
         if(count<=0)throw QStringLiteral("The Timeline is empty.");
         control.totalFrames.store(count);
-        FrameComposer composer(o.size,o.fps,timeline,&detail);
+        // Optional analysis does not change the production RGBA canvas.
+        // Never use its instrumented export time for a speed comparison.
+        const bool canvasAnalysis=qEnvironmentVariableIntValue("WFS_EXPORT_CANVAS_ANALYSIS")==1;
+        FrameComposer composer(o.size,o.fps,timeline,&detail,true,canvasAnalysis);
         QTemporaryDir tmp(QDir(QFileInfo(o.output).absolutePath()).filePath(".wfs-export-XXXXXX"));
         if(!tmp.isValid())throw QStringLiteral("Cannot create an export workspace in the destination folder.");
         std::map<QString,Source> sources;
@@ -542,6 +545,33 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
             .arg(count-composer.directFrames()-composer.fastBackgroundFrames());
         profile+=QStringLiteral("\nOPT-3.3a | Receive buffers: fresh complete frames %1 | reused complete frames %2 | child poll interval %3 ms")
             .arg(freshReceiveFrames).arg(reusedReceiveFrames).arg(Process::RawChildPollMs);
+        const auto canvasFrames=count-composer.directFrames();
+        const auto fast=composer.fastBackgroundFrames();
+        const auto &analysis=composer.canvasAnalysis();
+        const bool canvasOk=canvasFrames>=0 && fast>=0 && fast<=canvasFrames &&
+            composer.canvasAllocations()+composer.canvasReuses()==canvasFrames &&
+            detail.at(Stage::Canvas).calls==quint64(canvasFrames) &&
+            detail.at(Stage::CanvasStorage).calls==quint64(canvasFrames) &&
+            detail.at(Stage::CanvasCopy).calls==quint64(fast) &&
+            detail.at(Stage::CanvasFill).calls==quint64(canvasFrames-fast) &&
+            detail.at(Stage::PainterBegin).calls==quint64(canvasFrames) &&
+            detail.at(Stage::PainterEnd).calls==quint64(canvasFrames) &&
+            detail.at(Stage::CanvasAnalysis).calls==analysis.selected() &&
+            analysis.selected()<=analysis.eligible() && analysis.eligible()<=quint64(fast) &&
+            composer.canvasCopyBytes()==quint64(fast)*quint64(o.size.width())*quint64(o.size.height())*4 &&
+            detail.at(Stage::Canvas).total==detail.at(Stage::Canvas).self+
+                detail.at(Stage::CanvasStorage).total+detail.at(Stage::CanvasCopy).total+
+                detail.at(Stage::CanvasFill).total+detail.at(Stage::PainterBegin).total;
+        profile+=QStringLiteral(
+            "\nOPT-3.5c | Canvas allocations: %1 | reused: %2 | row copy logical bytes: %3"
+            "\nCanvas accounting: %4")
+            .arg(composer.canvasAllocations()).arg(composer.canvasReuses()).arg(composer.canvasCopyBytes())
+            .arg(canvasOk?QStringLiteral("PASS"):QStringLiteral("CHECK COUNTERS"));
+        profile+=analysis.summary();
+        if(analysis.enabled())profile+=QStringLiteral(
+            "\nAnalysis overhead included in compose and total export time: %1 ms."
+            " Do not use this diagnostic export as a performance benchmark.")
+            .arg(double(detail.at(Stage::CanvasAnalysis).total)/WfsExportProfile::NsPerMs,0,'f',3);
         profile+=detailedProfile(detail,payload,sources,o,count,result.size());
         progress(control,5,1000);return {true,false,{},heldFrames,profile};
     }catch(const Cancelled &){return {false,true,{}};}
