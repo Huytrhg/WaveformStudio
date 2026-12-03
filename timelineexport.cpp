@@ -246,7 +246,8 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         // Optional analysis does not change the production RGBA canvas.
         // Never use its instrumented export time for a speed comparison.
         const bool canvasAnalysis=qEnvironmentVariableIntValue("WFS_EXPORT_CANVAS_ANALYSIS")==1;
-        FrameComposer composer(o.size,o.fps,timeline,&detail,true,canvasAnalysis);
+        const bool contiguousCopy=qEnvironmentVariableIntValue("WFS_EXPORT_CANVAS_CONTIGUOUS_COPY")==1;
+        FrameComposer composer(o.size,o.fps,timeline,&detail,true,canvasAnalysis,contiguousCopy);
         QTemporaryDir tmp(QDir(QFileInfo(o.output).absolutePath()).filePath(".wfs-export-XXXXXX"));
         if(!tmp.isValid())throw QStringLiteral("Cannot create an export workspace in the destination folder.");
         std::map<QString,Source> sources;
@@ -562,11 +563,33 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
             detail.at(Stage::Canvas).total==detail.at(Stage::Canvas).self+
                 detail.at(Stage::CanvasStorage).total+detail.at(Stage::CanvasCopy).total+
                 detail.at(Stage::CanvasFill).total+detail.at(Stage::PainterBegin).total;
+        const auto contiguousFrames=composer.contiguousCopyFrames(),rowFrames=composer.rowCopyFrames();
+        const quint64 frameBytes=quint64(o.size.width())*quint64(o.size.height())*4;
+        const bool copyOk=canvasOk && contiguousFrames>=0 && rowFrames>=0 &&
+            contiguousFrames+rowFrames==fast &&
+            (contiguousCopy || contiguousFrames==0) &&
+            composer.contiguousCopyBytes()==quint64(contiguousFrames)*frameBytes &&
+            composer.rowCopyBytes()==quint64(rowFrames)*frameBytes &&
+            composer.contiguousCopyBytes()+composer.rowCopyBytes()==composer.canvasCopyBytes() &&
+            detail.at(Stage::CanvasCopyContiguous).calls==quint64(contiguousFrames) &&
+            detail.at(Stage::CanvasCopyRows).calls==quint64(rowFrames) &&
+            detail.at(Stage::CanvasCopy).total==detail.at(Stage::CanvasCopy).self+
+                detail.at(Stage::CanvasCopyContiguous).total+detail.at(Stage::CanvasCopyRows).total;
         profile+=QStringLiteral(
-            "\nOPT-3.5c | Canvas allocations: %1 | reused: %2 | row copy logical bytes: %3"
+            "\nOPT-3.5c | Canvas allocations: %1 | reused: %2 | background copy logical bytes: %3"
             "\nCanvas accounting: %4")
             .arg(composer.canvasAllocations()).arg(composer.canvasReuses()).arg(composer.canvasCopyBytes())
             .arg(canvasOk?QStringLiteral("PASS"):QStringLiteral("CHECK COUNTERS"));
+        profile+=QStringLiteral(
+            "\nOPT-3.5d | Canvas copy mode: %1"
+            "\nContiguous frames: %2 | row-copy frames: %3 | row fallback frames: %4"
+            "\nContiguous logical bytes: %5 | row-copy logical bytes: %6"
+            "\nLogical memcpy calls: %7 | copy accounting: %8")
+            .arg(contiguousCopy?QStringLiteral("contiguous opt-in"):QStringLiteral("row reference"))
+            .arg(contiguousFrames).arg(rowFrames).arg(contiguousCopy?rowFrames:0)
+            .arg(composer.contiguousCopyBytes()).arg(composer.rowCopyBytes())
+            .arg(quint64(contiguousFrames)+quint64(rowFrames)*quint64(o.size.height()))
+            .arg(copyOk?QStringLiteral("PASS"):QStringLiteral("CHECK COUNTERS"));
         profile+=analysis.summary();
         if(analysis.enabled())profile+=QStringLiteral(
             "\nAnalysis overhead included in compose and total export time: %1 ms."
