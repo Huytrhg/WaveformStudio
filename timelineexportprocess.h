@@ -12,6 +12,14 @@
 #include <QTcpSocket>
 #include <limits>
 #include <memory>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstring>
+#include <exception>
+#include <mutex>
+#include <thread>
 
 namespace WfsExportIo {
 
@@ -39,6 +47,9 @@ public:
     {
         p_.setProcessChannelMode(QProcess::SeparateChannels);
         p_.setReadChannel(QProcess::StandardOutput);
+        QObject::connect(&p_,&QProcess::errorOccurred,&p_,[this](QProcess::ProcessError error){
+            if(error==QProcess::WriteError) encoderWriteFailed_=true;
+        });
     }
 
     ~Process()
@@ -177,7 +188,7 @@ public:
         return true;
     }
 
-    // Encoder input path intentionally unchanged from the branch's exporter.
+    // Synchronous per-frame encoder drain: also used by the dedicated worker.
     void send(const uchar *data, qint64 bytes)
     {
         qint64 offset = 0;
@@ -186,8 +197,8 @@ public:
         while (offset < bytes) {
             checkCancellation();
             drainError();
-            if (p_.state() != QProcess::Running)
-                fail(QStringLiteral("Video encoder stopped early."));
+            if (encoderWriteFailed_ || p_.state() != QProcess::Running)
+                fail(QStringLiteral("Video encoder stopped early or failed to write."));
             const auto n = WfsExportProfile::timed(profile_,WfsExportProfile::Stage::EncoderWrite,[&]{
                 return p_.write(reinterpret_cast<const char *>(data) + offset, bytes - offset);
             });
@@ -196,14 +207,17 @@ public:
             while (p_.bytesToWrite() > 0) {
                 checkCancellation();
                 drainError();
-                if (p_.state() != QProcess::Running)
-                    fail(QStringLiteral("Video encoder stopped early."));
+                if (encoderWriteFailed_ || p_.state() != QProcess::Running)
+                    fail(QStringLiteral("Video encoder stopped early or failed to write."));
                 if (WfsExportProfile::timed(profile_,WfsExportProfile::Stage::EncoderWait,[&]{
                     return p_.waitForBytesWritten(PollMs);
                 })) idle.restart();
                 else if (idle.elapsed() > 60000)
                     fail(QStringLiteral("Video encoder timed out."));
             }
+            checkCancellation();
+            if (encoderWriteFailed_ || p_.state()!=QProcess::Running)
+                fail(QStringLiteral("Video encoder stopped early or failed to write."));
         }
     }
 
@@ -316,6 +330,209 @@ private:
     qint64 rawBytes_ = 0;
     qint64 rawFrames_ = 0;
     bool rawEof_ = false;
+    bool encoderWriteFailed_ = false;
+};
+
+// Single producer / single consumer. Exactly two owned frame slots in total,
+// INCLUDING the frame being sent. A slot is not released until Process::send
+// returns. The producer copies before publication; a borrowed QImage/decoder
+// view never crosses threads. All QProcess operations occur on the worker.
+// Each Recorder is touched by only its owning thread until join.
+template<class Control, class Cancelled>
+class EncoderWorker final {
+public:
+    static constexpr int Capacity=2;
+    static constexpr int QueuePollMs=20;
+    struct Stats {
+        quint64 submittedFrames=0,sentFrames=0,submittedBytes=0,sentBytes=0;
+        int peakOccupied=0,atDrain=0;
+    };
+
+    EncoderWorker(Control &control,qint64 frameBytes,WfsExportProfile::Recorder *producerProfile=nullptr)
+        :control_(control),frameBytes_(frameBytes),producerProfile_(producerProfile)
+    {
+        if(frameBytes<=0 || quint64(frameBytes)>quint64((std::numeric_limits<qsizetype>::max)()))
+            throw QStringLiteral("Invalid encoder worker frame size.");
+    }
+    EncoderWorker(const EncoderWorker&)=delete;
+    EncoderWorker& operator=(const EncoderWorker&)=delete;
+    ~EncoderWorker()
+    {
+        // Internal abort is separate from the UI's Cancel flag. A producer
+        // error must stay an error, not turn into a successful cancellation.
+        abort_.store(true);
+        changed_.notify_all();
+        if(thread_.joinable())thread_.join();
+    }
+
+    void start(const QString &program,const QStringList &args)
+    {
+        if(thread_.joinable())throw QStringLiteral("Encoder worker already started.");
+        thread_=std::thread([this,program,args]{run(program,args);});
+        std::unique_lock<std::mutex> lock(mutex_);
+        while(!ready_){
+            checkLocked();
+            changed_.wait_for(lock,std::chrono::milliseconds(QueuePollMs));
+        }
+        checkLocked();
+    }
+
+    // Check before expensive producer work, and again on every enqueue.
+    void checkHealth()
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        checkLocked();
+    }
+
+    void send(const uchar *data,qint64 bytes)
+    {
+        using namespace WfsExportProfile;
+        if(!data || bytes!=frameBytes_)throw QStringLiteral("Invalid encoder worker frame.");
+        std::unique_lock<std::mutex> lock(mutex_);
+        checkLocked();
+        if(!ready_ || closing_)throw QStringLiteral("Encoder worker is not accepting frames.");
+        if(occupied_==Capacity){
+            Scope wait(producerProfile_,Stage::EncoderQueueWait);
+            do{
+                changed_.wait_for(lock,std::chrono::milliseconds(QueuePollMs));
+                checkLocked();
+            }while(occupied_==Capacity);
+        }
+        // Only this producer can reserve the next free slot. Keep it
+        // unpublished until the copy completes, so the consumer cannot see
+        // an incomplete frame. Occupied includes the consumer's in-flight slot.
+        const int slot=write_;
+        lock.unlock();
+        {
+            Scope copy(producerProfile_,Stage::EncoderQueueCopy);
+            auto &buffer=slots_[slot];
+            if(buffer.size()!=qsizetype(bytes))
+                buffer=QByteArray(qsizetype(bytes),Qt::Uninitialized);
+            std::memcpy(buffer.data(),data,std::size_t(bytes));
+        }
+        lock.lock();
+        checkLocked();
+        write_=(write_+1)%Capacity;
+        ++occupied_;
+        ++stats_.submittedFrames;
+        stats_.submittedBytes+=quint64(bytes);
+        stats_.peakOccupied=qMax(stats_.peakOccupied,occupied_);
+        lock.unlock();
+        changed_.notify_all();
+    }
+
+    // Producer is finished. Worker consumes all published slots in FIFO
+    // order, closes stdin, verifies child exit, then joins before staging
+    // can be inspected or removed. UI cancellation also reaches Process.
+    void finish()
+    {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            checkLocked();
+            if(!ready_ || closing_)throw QStringLiteral("Invalid encoder worker drain.");
+            stats_.atDrain=occupied_;
+            closing_=true;
+        }
+        changed_.notify_all();
+        if(thread_.joinable())thread_.join();
+        std::lock_guard<std::mutex> lock(mutex_);
+        checkLocked();
+        if(!finished_ || occupied_!=0 || stats_.sentFrames!=stats_.submittedFrames ||
+            stats_.sentBytes!=stats_.submittedBytes)
+            throw QStringLiteral("Encoder worker did not drain all submitted frames.");
+    }
+
+    // Only after finish() and join; worker recorder is not thread-safe.
+    const Stats &stats() const{return stats_;}
+    const WfsExportProfile::Recorder &profile() const{return workerProfile_;}
+
+private:
+    struct WorkerControl {
+        struct CancelFlag {
+            Control &owner;
+            std::atomic_bool &abort;
+            bool load() const{return owner.cancel.load() || abort.load();}
+        } cancel;
+    };
+
+    void checkLocked() const
+    {
+        if(control_.cancel.load() || abort_.load())throw Cancelled{};
+        if(error_)std::rethrow_exception(error_);
+    }
+
+    void run(const QString &program,const QStringList &args)
+    {
+        using namespace WfsExportProfile;
+        try{
+            Scope lifetime(&workerProfile_,Stage::EncoderWorker);
+            WorkerControl local{{control_,abort_}};
+            Process<WorkerControl,Cancelled> process(local,60000,&workerProfile_);
+            timed(&workerProfile_,Stage::EncoderStart,[&]{process.start(program,args,true);});
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                ready_=true;
+            }
+            changed_.notify_all();
+            for(;;){
+                int slot=0;
+                {
+                    std::unique_lock<std::mutex> lock(mutex_);
+                    checkLocked();
+                    if(!occupied_ && !closing_){
+                        Scope idle(&workerProfile_,Stage::EncoderWorkerIdle);
+                        do{
+                            changed_.wait_for(lock,std::chrono::milliseconds(QueuePollMs));
+                            checkLocked();
+                        }while(!occupied_ && !closing_);
+                    }
+                    if(!occupied_ && closing_)break;
+                    slot=read_;
+                }
+                // Keep occupied_ unchanged during send: producer cannot
+                // recycle this slot until the entire synchronous write drains.
+                const auto &buffer=slots_[slot];
+                timed(&workerProfile_,Stage::EncoderSend,[&]{
+                    process.send(reinterpret_cast<const uchar*>(buffer.constData()),buffer.size());
+                });
+                {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    read_=(read_+1)%Capacity;
+                    --occupied_;
+                    ++stats_.sentFrames;
+                    stats_.sentBytes+=quint64(frameBytes_);
+                }
+                changed_.notify_all();
+            }
+            timed(&workerProfile_,Stage::EncoderDrain,[&]{
+                process.closeInput();process.finish(1200000);
+            });
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                finished_=true;
+            }
+        }catch(...){
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                error_=std::current_exception();
+            }
+        }
+        changed_.notify_all();
+    }
+
+    Control &control_;
+    const qint64 frameBytes_;
+    WfsExportProfile::Recorder *producerProfile_;
+    WfsExportProfile::Recorder workerProfile_;
+    std::array<QByteArray,Capacity> slots_;
+    std::atomic_bool abort_{false};
+    std::mutex mutex_;
+    std::condition_variable changed_;
+    std::thread thread_;
+    int read_=0,write_=0,occupied_=0;
+    bool ready_=false,closing_=false,finished_=false;
+    std::exception_ptr error_;
+    Stats stats_;
 };
 
 } // namespace WfsExportIo
