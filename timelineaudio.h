@@ -4,6 +4,7 @@
 #include "spectrumlinesresponse.h"
 #include "timelineintervalindex.h"
 #include <QObject>
+#include <QJsonObject>
 #include <QProcess>
 #include <QTimer>
 #include <QTemporaryDir>
@@ -42,6 +43,7 @@ public:
         int state=-1,error=-1;
     };
     ClockSnapshot clockSnapshot() const;
+    QJsonObject resourceSnapshot() const; // GUI-thread only; no PCM reads.
 signals:
     void waveformReady(const QString &path,const QVector<float> &peaks);
     void imported(const QString &path,qint64 duration);
