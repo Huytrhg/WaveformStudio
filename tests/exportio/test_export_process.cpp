@@ -156,8 +156,12 @@ void encoderTests()
         });
         try{
             Process process(control);
-            startReader(process,"stall",true);
-            const auto frame=pattern(0,EncoderFrameBytes);
+            // More than a typical OS pipe can hold: force a pending write
+            // even for the single-frame drain-cancel case.
+            constexpr int StallFrameBytes=8*1024*1024;
+            process.configureEncoderQueue(StallFrameBytes,true);
+            process.start(QCoreApplication::applicationFilePath(),{"--reader","stall"},true);
+            const QByteArray frame(StallFrameBytes,'x');
             if(cancelDuringDrain){
                 process.send(reinterpret_cast<const uchar*>(frame.constData()),frame.size());
                 process.flushEncoder();
