@@ -34,7 +34,9 @@ int main(){
         {Scope compose(&a,Stage::Compose);now+=NsPerMs;
          {Scope canvas(&a,Stage::Canvas);
           timed(&a,Stage::CanvasStorage,[]{now+=2*NsPerMs;});
-          timed(&a,Stage::CanvasCopy,[]{now+=3*NsPerMs;});
+          {Scope copy(&a,Stage::CanvasCopy);
+           timed(&a,Stage::CanvasCopyRows,[]{now+=NsPerMs;});
+           timed(&a,Stage::CanvasCopyContiguous,[]{now+=2*NsPerMs;});}
           timed(&a,Stage::PainterBegin,[]{now+=4*NsPerMs;});
           now+=NsPerMs;}
          timed(&a,Stage::Bars,[]{now+=5*NsPerMs;});
@@ -42,6 +44,9 @@ int main(){
          timed(&a,Stage::CanvasAnalysis,[]{now+=20*NsPerMs;});}
         expect(a.at(Stage::Canvas).total==10*NsPerMs && a.at(Stage::Canvas).self==NsPerMs,"canvas partition");
         expect(a.at(Stage::CanvasFill).calls==0 && a.at(Stage::CanvasAnalysis).calls==1,"canvas probe separate");
+        expect(a.at(Stage::CanvasCopy).total==3*NsPerMs && a.at(Stage::CanvasCopy).self==0,"copy scope partition");
+        expect(a.at(Stage::CanvasCopyRows).calls==1 && a.at(Stage::CanvasCopyRows).total==NsPerMs &&
+               a.at(Stage::CanvasCopyContiguous).calls==1 && a.at(Stage::CanvasCopyContiguous).total==2*NsPerMs,"copy child accounting");
         expect(a.at(Stage::Compose).total==37*NsPerMs && a.selfTotal()==a.at(Stage::Compose).total,"canvas conservation");
     }
     std::mt19937 rng(20261202);
