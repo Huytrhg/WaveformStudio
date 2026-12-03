@@ -127,6 +127,7 @@ private:
     SpectrumDisplay *spectrumDisplay;
     SpectrumDisplay *spectrumOverlay;
     QTimer *spectrumTimer;
+    QTimer *longProjectProfileTimer_ = nullptr;
     QLabel *analyzerStatusLabel;
     TimelineWidget *timelineWidget = nullptr;
     QScrollArea *timelineScrollArea = nullptr;
