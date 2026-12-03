@@ -6,6 +6,7 @@
 #include <QString>
 #include <QProcess>
 #include <QByteArray>
+#include <QJsonObject>
 #include "spectrumlinesresponse.h"
 
     class SpectrumAnalyzer : public QObject
@@ -17,6 +18,13 @@ public:
     ~SpectrumAnalyzer();
 
     bool isReady() const;
+    // Source-mode PCM is distinct from TimelineAudio's disk cache.
+    QJsonObject resourceSnapshot() const {
+        return {{"ready",ready},{"parsing",parsingOutput},
+            {"durationMs",totalDurationMs},{"sampleRate",audioSampleRate},
+            {"channels",audioChannels},{"pcmPayloadBytes",qint64(pcmData.size())},
+            {"pcmCapacityBytes",qint64(pcmData.capacity())}};
+    }
 
     void analyzeFile(const QString &videoFile);
     void stop();
