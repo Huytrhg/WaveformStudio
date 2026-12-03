@@ -29,6 +29,21 @@ int main(){
     expect(s.p95UpperMs()==2&&s.max==200*NsPerMs&&s.calls==100,"p95 nearest rank");
     s.add(200*NsPerMs,0);expect(s.p95UpperMs()==129,"overflow p95");
     expect(spectrumStage(1)==Stage::Lines&&spectrumStage(4)==Stage::Dancing&&spectrumStage(-1)==Stage::OtherSpectrum,"mode routing");
+    {
+        Recorder a(fakeClock);
+        {Scope compose(&a,Stage::Compose);now+=NsPerMs;
+         {Scope canvas(&a,Stage::Canvas);
+          timed(&a,Stage::CanvasStorage,[]{now+=2*NsPerMs;});
+          timed(&a,Stage::CanvasCopy,[]{now+=3*NsPerMs;});
+          timed(&a,Stage::PainterBegin,[]{now+=4*NsPerMs;});
+          now+=NsPerMs;}
+         timed(&a,Stage::Bars,[]{now+=5*NsPerMs;});
+         timed(&a,Stage::PainterEnd,[]{now+=NsPerMs;});
+         timed(&a,Stage::CanvasAnalysis,[]{now+=20*NsPerMs;});}
+        expect(a.at(Stage::Canvas).total==10*NsPerMs && a.at(Stage::Canvas).self==NsPerMs,"canvas partition");
+        expect(a.at(Stage::CanvasFill).calls==0 && a.at(Stage::CanvasAnalysis).calls==1,"canvas probe separate");
+        expect(a.at(Stage::Compose).total==37*NsPerMs && a.selfTotal()==a.at(Stage::Compose).total,"canvas conservation");
+    }
     std::mt19937 rng(20261202);
     for(int i=0;i<10000;++i){
         Recorder a(fakeClock);const Ns x=rng()%10000000,y=rng()%10000000,z=rng()%10000000,w=rng()%10000000;
