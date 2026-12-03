@@ -1,6 +1,6 @@
 # WaveformStudio — Hồ sơ bàn giao dự án
 
-Cập nhật: 03/12/2026. OPT-3.2 đã nghiệm thu runtime; OPT-3.3a đạt toàn bộ mục tiêu benchmark hiệu năng A/B/C, chờ kiểm thử chức năng D–G. Đây là hồ sơ tiếp nối chính thức trên nhánh tài liệu cố định `docs/project-handover`. Khi mở chat mới, đọc hồ sơ này trước, đối chiếu commit runtime và nhánh được ghi nhận; không dùng nhánh tài liệu làm nền build hoặc thay thế nhánh runtime.
+Cập nhật: 03/12/2026. OPT-3.3 ACCEPTED/PASS tại vòng 3.3a; baseline nghiệm thu mới `50c6db8`. Đề xuất OPT-3.4, chưa triển khai. Đây là hồ sơ tiếp nối chính thức trên nhánh tài liệu cố định `docs/project-handover`. Khi mở chat mới, đọc hồ sơ này trước, đối chiếu commit runtime và nhánh được ghi nhận; không dùng nhánh tài liệu làm nền build hoặc thay thế nhánh runtime.
 
 ## 1. Quy trình làm việc bắt buộc
 - Tiếp tục trên đúng commit/nhánh GitHub đã được kiểm chứng. Không dùng file nguồn cũ trong Project làm nền thay thế.
@@ -91,7 +91,7 @@ Giới hạn bằng chứng: kết quả pixel parity tự động Fast/Referenc
 
 ## 7. OPT-3.3 — Decoder & Frame Transport Optimization
 
-Người dùng đồng ý bắt đầu OPT-3.3 sau nghiệm thu OPT-3.2. Baseline nghiệm thu giữ nguyên `38c95ede80a018a3b8aacb8486649b25a878c8cb`. Vòng đầu OPT-3.3a ưu tiên transport CPU, chưa chạy song song, chưa đổi codec/format hoặc phần cứng.
+Người dùng đồng ý bắt đầu OPT-3.3 sau nghiệm thu OPT-3.2. Baseline đầu vào OPT-3.3 là `38c95ede80a018a3b8aacb8486649b25a878c8cb`; baseline nghiệm thu đầu ra là `50c6db8c5b0f4d81e21f1730217873de918e8a9f`. Vòng đầu OPT-3.3a ưu tiên transport CPU, chưa chạy song song, chưa đổi codec/format hoặc phần cứng.
 
 ### 7.1. Ứng viên bàn giao
 - Nhánh: `delivery/opt3.3-frame-transport`.
@@ -104,7 +104,7 @@ Người dùng đồng ý bắt đầu OPT-3.3 sau nghiệm thu OPT-3.2. Baselin
 
 ### 7.2. Cơ sở và mục tiêu đo
 OPT-3.2 B/C: khoảng 110 nghìn socket read/wait cho 851 raw frame; frame input 18,183/18,721 ms, tổng 30,29/31,93 s. Chi phí gồm decoder và producer/consumer stall, không phải riêng codec CPU. Việc tăng buffer/throttle child polling chưa bảo đảm số lần đọc socket giảm; cần profile thực tế. Hai receive buffer full HD khoảng 15,82 MiB tổng cộng; giới hạn Qt socket buffer 2 MiB, chưa bao gồm OS/process/canvas.
-Mục tiêu cả OPT-3.3: B frame-input <=13 ms; B <=27 s; C <=28 s; B/C >1x real-time; A không regression đáng kể. Vòng 3.3a đã đạt tất cả mục tiêu định lượng trên bộ benchmark A/B/C do người dùng gửi ngày 03/12/2026; chưa nghiệm thu chức năng.
+Mục tiêu cả OPT-3.3: B frame-input <=13 ms; B <=27 s; C <=28 s; B/C >1x real-time; A không regression đáng kể. Vòng 3.3a đã đạt tất cả mục tiêu định lượng trên bộ benchmark A/B/C do người dùng gửi ngày 03/12/2026; D–G cũng đã PASS (mục 7.4).
 
 ### 7.3. Benchmark runtime OPT-3.3a — PASS (03/12/2026)
 
@@ -137,20 +137,25 @@ Người dùng gửi ba profile của ứng viên bàn giao `50c6db8` (profile x
 - Tất cả mục tiêu định lượng OPT-3.3 đạt: B <=27 s, C <=28 s, B frame-input <=13 ms, B/C >1x real-time, A nhanh hơn. Frame input giảm 41,82%/53,77%/52,97% A/B/C.
 - Số lần đọc socket tăng 40–48%, không giảm. Cải thiện lớn nằm ở frame-input self và decoder-read self; phù hợp với reuse và giảm polling, không chứng minh riêng đóng góp của từng thay đổi. Wait/copy tăng hoặc giảm tùy đường xử lý; đây là worker wall time, không phải codec CPU/GPU time.
 - Compose B tăng 45,48%, C tăng 23,90%, chủ yếu canvas-setup; encoder-send tăng cả ba. Không thay đổi compositor/encoder ở 3.3a; có thể do tranh chấp tài nguyên/cách pipeline chờ hoặc môi trường, chưa xác định nguyên nhân. B hiện compose 12,031 ms/frame là stage lớn nhất; A encoder-send 14,174 ms/frame lớn nhất. C compose 11,473 ms/frame lớn nhất. Giữ theo dõi trước khi tối ưu thêm.
-- Kết quả A/B/C cho thấy ứng dụng đã chạy Export thành công; chưa có báo cáo chạy bộ test tự động hoặc D–G. Baseline nghiệm thu vẫn `38c95ed`.
+- Kết quả A/B/C cho thấy ứng dụng đã chạy Export thành công; sau đó D–G đều PASS theo báo cáo người dùng. Chưa có báo cáo chạy bộ test tự động. Baseline nghiệm thu mới `50c6db8`.
 
-### 7.4. Kiểm thử chức năng — đang chờ
-Người dùng chỉ cần trả PASS/FAIL, gửi log/ảnh nếu lỗi; không cần gửi lại profile A/B/C.
-- D1: timeline nhiều clip (có thể khác kích thước/FPS), Trim, đúng thứ tự và không mất frame; D2: khoảng trống timeline, nền đen đúng thời lượng; D3: đoạn cuối clip/held-frame và trim sát cuối, không hiện frame cũ, không tích lũy hiệu ứng.
-- E: Video Transform/Reference fallback và Spectrum hoặc Audio Zoom/Shake/Exposure Pulse, hiệu ứng đúng.
-- F: hình ảnh, âm thanh, A/V Sync tại đầu/giữa/cuối và chỗ nối clip.
-- G1: Cancel trong khi Export có hiệu ứng; G2: Export lại ngay sau Cancel, file đầu ra phát bình thường.
-- Có thể bổ sung dòng OPT-3.3a từ một Export nhiều segment để đối chiếu tổng fresh + reused complete frames = complete raw frames read; không bắt buộc gửi toàn bộ profile nếu PASS.
-- Test tự động tại GitHub: basic transport, FFmpeg byte parity small, >4 GiB stress (large), partial EOF, process error, timeout, cancel. Chưa xác nhận chạy.
+### 7.4. Kiểm thử chức năng — ACCEPTED/PASS (03/12/2026)
+
+Người dùng báo cáo nguyên văn:
+- D1 — Nhiều clip và Trim: PASS
+- D2 — Khoảng trống timeline: PASS
+- D3 — Trim cuối clip và held frame: PASS
+- E — Video Transform và hiệu ứng: PASS
+- F1 — Chất lượng hình ảnh và hiệu ứng: PASS
+- F2 — Âm thanh và A/V Sync: PASS
+- G1 — Cancel: PASS
+- G2 — Export lại sau Cancel: PASS
+
+Cùng benchmark A/B/C và accounting ở mục 7.3, tất cả tiêu chí nghiệm thu runtime OPT-3.3 đã đạt ở vòng 3.3a. Chốt baseline `50c6db8c5b0f4d81e21f1730217873de918e8a9f` trên `delivery/opt3.3-frame-transport`; không triển khai thêm 3.3b khi chưa có nhu cầu thực tế. Chưa có kết quả chạy test tự động riêng (basic transport, FFmpeg byte parity, >4 GiB stress, partial EOF, process error, timeout, cancel). Không suy diễn PASS các trường hợp ngoài phạm vi báo cáo. Không thay đổi runtime trong lượt nghiệm thu.
 
 ### 7.5. Bước tiếp theo
-Chờ D–G để nghiệm thu OPT-3.3a. Nếu PASS, đề xuất kết thúc OPT-3.3 trên ứng viên 50c6db8 do mục tiêu định lượng đã đạt, không bắt buộc triển khai 3.3b hoặc bounded prefetch. Giữ theo dõi chi phí compose/canvas và encoder-send, và kiểm tra môi trường benchmark khi cần; đề xuất chuyển OPT-3.4 — Encoder Pipeline Optimization sau nghiệm thu và thống nhất. Nếu D–G FAIL, xử lý hồi quy trên nhánh OPT-3.3a trước.
+OPT-3.3 đã nghiệm thu; đề xuất chuyển OPT-3.4 — Encoder Pipeline Optimization sau khi người dùng đồng ý. Chưa sửa mã nguồn OPT-3.4. Ưu tiên rà soát encoder-send/encoder-write, ownership bộ đệm, backpressure và drain/cancel; không giả định wall time là thời gian codec. Baseline A/B/C: 21,92/25,80/25,68 s, encoder-send 14,174/8,038/7,984 ms/frame. Cần giữ nguyên codec/preset/quality/FPS, Direct/Fast/Reference, frame order/count/held, audio sync, kiểm tra lỗi và giới hạn bộ nhớ; đo lại A/B/C trên cùng môi trường, D–G. Nếu thử pipeline song song, giữ queue hữu hạn, thứ tự và lifetime, không làm mất lỗi hay deadlock; chỉ thực hiện khi có bằng chứng lợi ích. Theo dõi compose/canvas-setup tăng ở B/C; chưa xác định nguyên nhân. Không cần 3.3b/bounded decoder prefetch lúc này.
 Tiếp theo (đề xuất): OPT-3.4 Encoder Pipeline; OPT-3.5 GPU Export Compositor nếu cần; OPT-3.6 Export Regression & Final Acceptance.
 
 ## 8. Tiếp nhận khi mở chat mới
-Đọc hồ sơ tại https://github.com/Huytrhg/WaveformStudio/blob/docs/project-handover/HANDOVER.md và đối chiếu nhánh/commit runtime. OPT-3.2 ACCEPTED/PASS: A/B/C, D1–D3, E1–E3, F1–F3, G1–G2, fallback và accounting đã PASS qua kiểm tra runtime; test pixel parity tự động chưa có kết quả xác nhận riêng. Baseline nghiệm thu `38c95ed`; ứng viên OPT-3.3a `50c6db8` trên nhánh `delivery/opt3.3-frame-transport` đã PASS toàn bộ mục tiêu benchmark A/B/C ngày 03/12/2026, đang chờ D–G. Đọc mục 7 trước khi tiếp tục, không coi ứng viên là đã nghiệm thu. Chú ý khác biệt OS 25H2 → 26H2, canvas-setup/encoder-send tăng dù tổng thời gian giảm. Giữ quy trình chỉ bàn giao file runtime thay đổi, cập nhật hồ sơ GitHub sau mỗi bước, không bắt đầu sửa OPT-3.3 trên baseline cũ hoặc nhánh chưa xác minh.
+Đọc hồ sơ tại https://github.com/Huytrhg/WaveformStudio/blob/docs/project-handover/HANDOVER.md và đối chiếu nhánh/commit runtime. OPT-3.2 ACCEPTED/PASS: A/B/C, D1–D3, E1–E3, F1–F3, G1–G2, fallback và accounting đã PASS qua kiểm tra runtime; test pixel parity tự động chưa có kết quả xác nhận riêng. OPT-3.3 ACCEPTED/PASS: A/B/C, D1–D3, E, F1–F2, G1–G2 và accounting đã PASS qua runtime; test tự động chưa có xác nhận riêng. Baseline nghiệm thu mới `50c6db8` trên `delivery/opt3.3-frame-transport`. Đọc mục 7 trước khi tiếp tục. Bước đề xuất OPT-3.4, chưa triển khai. Chú ý khác biệt OS 25H2 → 26H2, canvas-setup/encoder-send tăng dù tổng thời gian giảm. Giữ quy trình chỉ bàn giao file runtime thay đổi, cập nhật hồ sơ GitHub sau mỗi bước, không bắt đầu sửa OPT-3.4 trên baseline cũ hoặc nhánh chưa xác minh.
