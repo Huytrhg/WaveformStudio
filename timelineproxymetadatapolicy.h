@@ -3,6 +3,7 @@
 
 #include "timelineproxypolicy.h"
 #include "timelineproxysarpolicy.h"
+#include "timelineproxyorientationpolicy.h"
 #include <QByteArray>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -10,13 +11,14 @@
 #include <QString>
 #include <cmath>
 
-// OPT-4.2b.1: explain the established eligibility decision without
-// broadening it. Evidence is a bounded allowlist, never raw probe JSON,
+// OPT-4.2b.2: expand only verified pure 180-degree orientation.
+// Evidence is a bounded allowlist, never raw probe JSON,
 // filename, tags, creation date, location or FFmpeg stderr.
 namespace WfsProxyMetadata {
 struct Inspection {
     qint64 durationUs=-1;
     bool verifySourceSar=false;
+    bool rotate180=false;
     QString reason=QStringLiteral("metadata-invalid-json");
     QJsonObject evidence;
     bool eligible() const {return durationUs>0;}
@@ -62,13 +64,16 @@ inline Inspection inspect(const QByteArray &json)
     const bool rotateTag=tags.contains("rotate");
     bool rotationSide=false,displayMatrix=false;
     QJsonValue rotationValue(QJsonValue::Undefined);
+    QJsonObject matrixSide;
+    int rotationCount=0,matrixCount=0;
     for(const auto &value:video.value("side_data_list").toArray()){
         const auto side=value.toObject();
         if(side.contains("rotation")){
-            rotationSide=true;rotationValue=side.value("rotation");
+            rotationSide=true;rotationValue=side.value("rotation");++rotationCount;
         }
-        if(side.value("side_data_type").toString().contains("Display Matrix",Qt::CaseInsensitive))
-            displayMatrix=true;
+        if(side.value("side_data_type").toString().contains("Display Matrix",Qt::CaseInsensitive)){
+            displayMatrix=true;matrixSide=side;++matrixCount;
+        }
     }
     using T=Token;
     const auto sarValue=video.value("sample_aspect_ratio");
@@ -98,6 +103,24 @@ inline Inspection inspect(const QByteArray &json)
             result.evidence.insert("rotationSideData",rotationValue);
         else result.evidence.insert("rotationSideData",safeToken(rotationValue,T::Number));
     }
+    // Inspect the complete matrix, not just ffprobe's derived angle.
+    WfsProxyOrientation::Matrix matrix{};
+    const auto matrixValue=matrixSide.value("displaymatrix");
+    const auto matrixText=matrixValue.isString() && matrixValue.toString().size()<=512?
+        matrixValue.toString().toLatin1():QByteArray();
+    const bool matrixParsed=matrixCount==1 && WfsProxyOrientation::parse(
+        std::string_view(matrixText.constData(),std::size_t(matrixText.size())),matrix);
+    const bool exact180=matrixParsed && WfsProxyOrientation::pure180(matrix,
+        video.value("width").toInt(),video.value("height").toInt());
+    result.evidence.insert("displayMatrixCount",matrixCount);
+    result.evidence.insert("rotationSideDataCount",rotationCount);
+    result.evidence.insert("matrixParsed",matrixParsed);
+    if(matrixParsed){
+        QJsonArray coefficients;
+        for(const auto value:matrix)coefficients.append(int(value));
+        result.evidence.insert("matrixCoefficients",coefficients);
+    }
+    result.evidence.insert("matrixPure180",exact180);
     const auto reject=[&](const char *reason){
         result.reason=QString::fromLatin1(reason);return result;
     };
@@ -133,9 +156,16 @@ inline Inspection inspect(const QByteArray &json)
     if(!space.isEmpty() && space!="unknown" && space!="unspecified" &&
        space!="bt709" && space!="smpte170m" && space!="bt470bg")return reject("metadata-color-space");
     if(rotateTag)return reject("metadata-rotation-tag");
-    // The old predicate rejected either condition, even a zero rotation.
-    if(rotationSide)return reject("metadata-rotation-side-data");
-    if(displayMatrix)return reject("metadata-display-matrix");
+    // Require one actual Display Matrix with its own numeric +/-180
+    // rotation and exact coefficients. Keep old rejection for all others.
+    bool rotate180=false;
+    if(rotationSide || displayMatrix){
+        const auto angle=matrixSide.value("rotation");
+        if(matrixCount!=1 || rotationCount!=1 || !angle.isDouble() ||
+           std::abs(angle.toDouble())!=180.0 || !exact180)
+            return reject(rotationSide?"metadata-rotation-side-data":"metadata-display-matrix");
+        rotate180=true;
+    }
     bool startOk=false,durationOk=false;
     const auto start=video.value("start_time").toString().toDouble(&startOk);
     const auto duration=video.value("duration").toString().toDouble(&durationOk);
@@ -149,6 +179,7 @@ inline Inspection inspect(const QByteArray &json)
     if(us<=0)return reject("metadata-duration-rounds-zero");
     result.durationUs=us;
     result.verifySourceSar=sar==WfsProxySar::Metadata::Unspecified;
+    result.rotate180=rotate180;
     result.reason=QStringLiteral("eligible");
     return result;
 }
