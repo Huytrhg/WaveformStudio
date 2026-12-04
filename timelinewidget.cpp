@@ -932,6 +932,7 @@ void TimelineWidget::recordHistory()
     if (historyIndex >= 0 && historyIndex < history.size() && modelMatches(history[historyIndex])) {
         emit historyChanged(canUndo(), canRedo()); return;
     }
+    suspendFollow("timeline-edit");
     if (historyIndex >= 0) history.resize(historyIndex + 1);
     State state; state.tracks = tracks; state.duration = duration; state.selectedId = selectionId();
     history.append(state);
@@ -949,6 +950,7 @@ bool TimelineWidget::canRedo() const
 void TimelineWidget::restoreHistoryState()
 {
     if (historyIndex < 0 || historyIndex >= history.size()) return;
+    suspendFollow("timeline-history");
     resetDrag();
     tracks = history[historyIndex].tracks;
     duration = history[historyIndex].duration;
@@ -1618,6 +1620,7 @@ void TimelineWidget::keyPressEvent(QKeyEvent *event)
 
 void TimelineWidget::contextMenuEvent(QContextMenuEvent *event)
 {
+    suspendFollow("timeline-menu");
     if (mode != Idle) endDrag(false);
     const int track=trackAt(event->pos().y());
     const int clip=clipAt(event->pos().x(),event->pos().y());
