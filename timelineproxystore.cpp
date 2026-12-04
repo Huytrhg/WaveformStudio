@@ -362,6 +362,11 @@ TimelineProxyStore::Result TimelineProxyStore::prepare(Source source,
                 return rejectFrame("output-us",QStringLiteral("unsupported-output-frame-pts-or-layout"),line,stamps.size());
             stamps.push_back(stamp);return true;
         });
+        // OPT-4.2b.3: keep the encoder on the filter/index microsecond
+        // time base. A coarser default (1/framerate) can collapse distinct
+        // VFR timestamps into the same MJPEG PTS. Do not drop/retime frames.
+        qInfo().noquote()<<"WFS-OPT4.2b.3 timestamp"<<"sourceId="<<sourceId
+            <<"jobId="<<jobId<<"q="<<quality<<"encoderTimeBase=1:1000000";
         qInfo().noquote()<<"WFS-PROXY encode-start"<<"sourceId="<<sourceId
             <<"q="<<quality<<"limitBytes="<<qint64(WfsProxy::sourceBytes)
             <<"remainingMs="<<qint64(remaining);
@@ -369,6 +374,7 @@ TimelineProxyStore::Result TimelineProxyStore::prepare(Source source,
         const bool encoded=run(ffmpeg,{"-hide_banner","-nostdin","-nostats","-y","-loglevel","info","-xerror",
              "-threads","1","-filter_threads","1","-copyts","-noautorotate","-i",path,
              "-map","0:v:0","-an","-sn","-dn","-vf",filter,"-fps_mode","passthrough",
+             "-enc_time_base:v","1:1000000",
              "-c:v","mjpeg","-threads","1","-q:v",QString::number(quality),"-pix_fmt","yuvj420p",
              "-fs",QString::number(qint64(WfsProxy::sourceBytes+1)),"-f","mjpeg",pack},
              int(remaining),cancel,[&](const QByteArray &,const QByteArray &err){return showinfo.feed(err);},
