@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <random>
+#include <cstring>
 using namespace WfsProxyJobs;
 static unsigned checks=0;
 static void expect(bool ok,const char *why){
@@ -33,6 +34,35 @@ int main(){
         bool v=mask&1,w=mask&2,r=mask&4,a=mask&8,c=mask&16,f=mask&32;
         const auto expected=!v?State::Missing:!w?State::OutsideQueue:r?State::Ready:a?(c?State::Cancelling:State::Preparing):f?State::Unavailable:State::Queued;
         expect(state(v,w,r,a,c,f)==expected,"state precedence");
+    }
+    // Exhaust every combination of the old busy predicate, including
+    // the processBusy split. Diagnostics may never permit extra work.
+    const char *reasons[]={
+        "timeline-export","source-export","media-import","timeline-playback",
+        "player-playing","timeline-frame-wait","timeline-seek","source-seek",
+        "timeline-gesture","source-analysis","audio-cache","foreground-process","modal-dialog"};
+    for(unsigned mask=0;mask<(1u<<13);++mask){
+        Blockers b;
+        // Use a separate expected OR so reason changes cannot hide a
+        // permission regression. Verify deterministic precedence too.
+        const char *expected=nullptr;
+        for(unsigned i=0;i<13;++i){
+            if(mask&(1u<<i)){
+                if(!expected)expected=reasons[i];
+            }
+        }
+        b.timelineExport=bool(mask&1u);b.sourceExport=bool(mask&2u);
+        b.mediaImport=bool(mask&4u);b.timelineRunning=bool(mask&8u);
+        b.playerPlaying=bool(mask&16u);b.timelineWaiting=bool(mask&32u);
+        b.seekTimer=bool(mask&64u);b.sourceSeeking=bool(mask&128u);
+        b.gesture=bool(mask&256u);b.sourceAnalysis=bool(mask&512u);
+        b.audioCache=bool(mask&1024u);b.windowProcess=bool(mask&2048u);
+        b.modal=bool(mask&4096u);
+        const auto reason=busyReason(b);
+        expect(bool(reason)==(mask!=0),"busy classification preserves old OR");
+        expect((!reason&&!expected)||(reason&&expected&&std::strcmp(reason,expected)==0),
+               "busy reason precedence");
+        expect(mayStart(reason!=nullptr,false,750)==(mask==0),"classified idle gate");
     }
     std::mt19937 rng(20261201u);
     for(int i=0;i<50000;++i){
