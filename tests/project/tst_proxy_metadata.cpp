@@ -3,7 +3,8 @@
 
 namespace {
 // Frozen pre-OPT-4.2b decision for regression comparison. The new policy
-// may explain rejection differently but must accept exactly the same data.
+// may explain rejection differently; legacy fixtures must retain decisions.
+// New pure-180 cases are tested separately as the intentional extension.
 qint64 legacyInspect(const QByteArray &json,bool &checkSourceSar)
 {
     checkSourceSar=false;
@@ -154,6 +155,43 @@ private slots:
             QCOMPARE(result.durationUs,oldDuration);
             QCOMPARE(result.verifySourceSar,oldSar);
         }
+    }
+    void pure180Only(){
+        const QString origin=QStringLiteral("\n00000000: -65536 0 0\n00000001: 0 -65536 0\n00000002: 0 0 1073741824\n");
+        const QString translated=QStringLiteral("00000000: -65536 0 0\n00000001: 0 -65536 0\n00000002: 125829120 70778880 1073741824\n");
+        QJsonObject side{{"side_data_type","Display Matrix"},{"rotation",-180},{"displaymatrix",origin}};
+        auto v=validVideo();v.remove("sample_aspect_ratio");
+        v.insert("side_data_list",QJsonArray{side});
+        auto result=WfsProxyMetadata::inspect(json(v));
+        QVERIFY(result.eligible());QVERIFY(result.rotate180);QVERIFY(result.verifySourceSar);
+        QCOMPARE(result.durationUs,qint64(10123456));
+        QCOMPARE(result.evidence.value("matrixCoefficients").toArray().size(),9);
+        side.insert("rotation",180);side.insert("displaymatrix",translated);
+        v.insert("side_data_list",QJsonArray{side});
+        result=WfsProxyMetadata::inspect(json(v));
+        QVERIFY(result.eligible());QVERIFY(result.rotate180);
+        v.insert("start_time","0.001000");
+        result=WfsProxyMetadata::inspect(json(v));
+        QVERIFY(!result.eligible());QVERIFY(!result.rotate180);
+        QCOMPARE(result.reason,QStringLiteral("metadata-stream-start-nonzero"));
+        v.insert("start_time","0.000000");v.insert("sample_aspect_ratio","4:3");
+        QCOMPARE(WfsProxyMetadata::inspect(json(v)).reason,QStringLiteral("metadata-sar-unsupported"));
+        v.remove("sample_aspect_ratio");
+        v.insert("side_data_list",QJsonArray{side,side});
+        QVERIFY(!WfsProxyMetadata::inspect(json(v)).eligible());
+        for(const auto &angle:QJsonArray{90,0,"180",QJsonValue(QJsonValue::Null)}){
+            auto invalid=side;invalid.insert("rotation",angle);
+            v.insert("side_data_list",QJsonArray{invalid});
+            QVERIFY(!WfsProxyMetadata::inspect(json(v)).eligible());
+        }
+        side.remove("displaymatrix");v.insert("side_data_list",QJsonArray{side});
+        QVERIFY(!WfsProxyMetadata::inspect(json(v)).eligible());
+        side.insert("displaymatrix",origin);v.insert("side_data_list",QJsonArray{side});
+        v.insert("tags",QJsonObject{{"rotate","180"}});
+        QCOMPARE(WfsProxyMetadata::inspect(json(v)).reason,QStringLiteral("metadata-rotation-tag"));
+        v.remove("tags");v.remove("side_data_list");
+        result=WfsProxyMetadata::inspect(json(v));
+        QVERIFY(result.eligible());QVERIFY(!result.rotate180);
     }
     void evidenceIsAllowlisted(){
         auto v=validVideo();
