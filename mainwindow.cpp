@@ -4350,7 +4350,7 @@ MainWindow::MainWindow(QWidget *parent)
                 return;
             }
 
-            if(timelinePlayback)timelinePlayback->cancelProxyWork();
+            if(timelinePlayback)timelinePlayback->cancelProxyWork("source-export");
             // Pause live preview during encoding to reduce GPU/CPU load.
             const bool resumePreviewAfterExport =
                 player->playbackState() == QMediaPlayer::PlayingState;
@@ -5091,7 +5091,7 @@ MainWindow::MainWindow(QWidget *parent)
             QMessageBox::information(this,"Export Timeline","Finish importing or editing media first.");return;
         }
         QScopedValueRollback<bool> guard(timelineExportRunning,true);
-        if(timelinePlayback)timelinePlayback->cancelProxyWork();
+        if(timelinePlayback)timelinePlayback->cancelProxyWork("timeline-export");
         if(timelinePlayback->active())timelinePlayback->pause();
         else player->pause();
         QStringList protectedPaths;
@@ -5367,7 +5367,7 @@ void MainWindow::importMedia()
     std::vector<QString> batch(paths.begin(),paths.end());
     if(mediaImports_.begin(std::move(batch))){
         mediaImportErrors_.clear();
-        if(timelinePlayback)timelinePlayback->cancelProxyWork();
+        if(timelinePlayback)timelinePlayback->cancelProxyWork("media-import");
         scheduleMediaImport();
     }
 }
@@ -5467,7 +5467,7 @@ void MainWindow::probeVideo(const QString &path,bool allowAudioOnly)
             finishMediaImport(path,true);return;
         }
     }
-    if(timelinePlayback)timelinePlayback->cancelProxyWork();
+    if(timelinePlayback)timelinePlayback->cancelProxyWork("media-import-video");
     pendingTimelineVideoPath=path;
     auto *probe=new QMediaPlayer(this);mediaProbe=probe;
     const auto finish=[this,probe,path,allowAudioOnly](bool success){
@@ -5518,7 +5518,7 @@ void MainWindow::importAudioFile(const QString &path)
     if(timelineAudio->importPending()){
         statusBar()->showMessage("Wait for the current audio import to finish.",5000);return;
     }
-    if(timelinePlayback)timelinePlayback->cancelProxyWork();
+    if(timelinePlayback)timelinePlayback->cancelProxyWork("media-import-audio");
     statusBar()->showMessage("Decoding audio with FFmpeg: "+QFileInfo(path).fileName());
     timelineAudio->importFile(path);
 }
