@@ -8,9 +8,13 @@ the current branch HEAD and verify the source; this note is not a substitute
 for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37a3520f05f6dde4edbb.
 Latest accepted runtime: 10b0b638a69d32a2649f95ab5cbc88555b3cb956
 (OPT-4.3a.1; Build and F1–F4 PASS by user report).
-Current test candidate: 63368b66270836ff6c0c3692afac9658d45d73fc
-(OPT-4.3b Timeline with many clips and keyframes; paint/viewport subset).
-Full-source candidate branch: delivery/opt4.3b-timeline-paint. The historical
+Current test candidate: 5fafedd62845fbc22d417572804be5f7776d9a96
+(OPT-4.3b.1 Effect Controls / Keyframe Panel Refresh; Windows build and K1-K5 pending).
+Full-source candidate branch: delivery/opt4.3b.1-effect-controls.
+Apply six changed/new application build files from
+https://github.com/Huytrhg/WaveformStudio/archive/8035d4b3232d661b8de28c0bce404002ddf9840c.zip
+over 63368b6. The following earlier ZIP is the 63368b6 prerequisite
+for anyone still on 10b0b63, not the new UI delivery. The historical
 feature branch is behind this full-source lineage; do not silently reset
 or force-push it. Apply only the five changed/new application build files:
 https://github.com/Huytrhg/WaveformStudio/archive/3bfd09df8b32ec42efe7593ac8a0783bf2ee103c.zip
@@ -1118,3 +1122,6 @@ User confirms U1-U5 PASS on 85ef2c5ab48565e03b54e99e765daa3fe5f0609f. Accepted w
 ## Timeline Selection & Ripple Delete acceptance (2026-12-02)
 
 User confirms T1-T4 PASS on 21fdc737949b5858b50c8af249cdece405c18217, with no additional issue in the report: synchronized Video/Audio selection outline without shrinking the waveform, gap Ripple Delete via context menu and Shift+Delete, linked clip Ripple Delete/Undo/Redo/locked-track protection, and Save/Open plus playback through the edited cut without observed A/V mismatch. Accept this runtime as the latest rollback and starting baseline for the next phase. Workspace U1-U5 remain accepted at 85ef2c5; OPT-2 remains accepted at d43190b. The scope remains same-track ripple plus linked partners, not all-sequence sync-lock ripple. This is user-reported Windows validation, not independent Qt execution, pixel measurement or a new export performance benchmark. No runtime changes or new build package for this acceptance. OPT-3 GPU Export Acceleration is the next planned phase, ready to begin when requested; implementation has not started.
+
+## OPT-4.3b.1 delivery — 2026-12-04
+Runtime 5fafedd62845fbc22d417572804be5f7776d9a96; six-file overlay https://github.com/Huytrhg/WaveformStudio/archive/8035d4b3232d661b8de28c0bce404002ddf9840c.zip over 63368b6. 200267 standalone policy checks each optimized and ASan/UBSan PASS; exact tested hashes verified. Qt/Windows build, UI and playback tests pending. Accepted rollback remains 10b0b63. See OPT4_3B_1_EFFECT_CONTROLS.md. K1–K5 then P6, no OPT-4.4 before acceptance.

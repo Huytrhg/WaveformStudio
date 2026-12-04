@@ -28,9 +28,11 @@ agreed many-clips-and-keyframes scope. Do not advance to OPT-4.4 before
 OPT-4.3b is accepted.
 
 Latest accepted runtime/rollback: `10b0b63` (Build and F1–F4 PASS, user report).
-Current runtime candidate: `63368b6` (Windows build and runtime pending).
-Full-source candidate branch: `delivery/opt4.3b-timeline-paint`.
-Application-build-only ZIP: https://github.com/Huytrhg/WaveformStudio/archive/3bfd09df8b32ec42efe7593ac8a0783bf2ee103c.zip
+Current runtime candidate: `5fafedd` (OPT-4.3b.1 Effect Controls; Windows build and K1–K5 pending).
+Full-source candidate branch: `delivery/opt4.3b.1-effect-controls`.
+New application-build-only ZIP: https://github.com/Huytrhg/WaveformStudio/archive/8035d4b3232d661b8de28c0bce404002ddf9840c.zip
+(apply over `63368b6`; six runtime files only).
+Earlier prerequisite ZIP: https://github.com/Huytrhg/WaveformStudio/archive/3bfd09df8b32ec42efe7593ac8a0783bf2ee103c.zip
 (apply over `10b0b63`; never merge archive-only tree).
 
 | Step | Scope | Status / priority |
@@ -43,7 +45,9 @@ Application-build-only ZIP: https://github.com/Huytrhg/WaveformStudio/archive/3b
 | OPT-4.2b.4 | Proxy Budget & Cache Retention | Accepted (`d6abe48`) |
 | OPT-4.3a | Fit Timeline & Follow Playhead | Accepted with recovery follow-up |
 | OPT-4.3a.1 | Follow Playhead Recovery | Build + F1–F4 PASS (`10b0b63`) |
-| OPT-4.3b | Timeline with many clips and keyframes | Active candidate `63368b6`; pending build/runtime and keyframe-heavy validation |
+| OPT-4.3b | Timeline with many clips and keyframes | Paint candidate `63368b6`: P1–P5 working, P4 verified; UI follow-up active |
+| OPT-4.3b.1 | Effect Controls / Keyframe Panel Refresh | Candidate `5fafedd`; K1–K5 pending |
+| OPT-4.3b.2 | Many Clips & Keyframes Validation | Remaining P6 after UI validation |
 | OPT-4.4 | Audio, Waveform and FFT | Next after OPT-4.3b acceptance |
 | OPT-4.5 | Long Playback & Export | Planned |
 | OPT-4.6 | Regression & Final Acceptance | Last step of OPT-4 |

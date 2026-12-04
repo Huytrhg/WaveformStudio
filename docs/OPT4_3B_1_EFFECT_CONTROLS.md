@@ -51,3 +51,14 @@ contains changed/new application source/build files only.
 
 Standalone key policy and Qt integration tests added. Qt/Windows GUI
 build and execution remain pending.
+
+## Candidate delivery and verification
+Runtime: `5fafedd62845fbc22d417572804be5f7776d9a96`. Overlay: https://github.com/Huytrhg/WaveformStudio/archive/8035d4b3232d661b8de28c0bce404002ddf9840c.zip
+Six application files over 63368b6: CMakeLists.txt, animationeditor.h,
+animationeditorpolicy.h, timelineproject.cpp, timelinewidget.cpp,
+timelinewidget.h. Blob identities verified against runtime. GitHub archive
+tree verified; archive binary not independently downloaded. Do not merge.
+Exact policy, timelineanimation dependency and test Git blobs matched
+local sources; 200267 standalone C++ checks PASS in optimized and
+ASan/UBSan builds. Qt integration fixture added but not executed here;
+no Qt/Windows build, visual inspection or playback/export measurements.
