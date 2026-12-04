@@ -1,5 +1,6 @@
 #include "timelineproxystore.h"
 #include "timelineproxyjobpolicy.h"
+#include "timelineproxymetadatapolicy.h"
 #include "timelineproxysarpolicy.h"
 #include "timelineproxybudgetpolicy.h"
 #include <QBuffer>
@@ -163,59 +164,7 @@ private:
     Handler handler_;
 };
 
-// Initial proxy scope: one progressive square-pixel SDR video stream,
-// known zero-based format/stream start and known stream duration. Reject
-// layouts for which the original QMediaPlayer's timeline/orientation cannot
-// safely be inferred. Only an unspecified SAR receives extra decoded
-// frame verification; all other existing eligibility gates remain strict.
-qint64 inspect(const QByteArray &json,bool &checkSourceSar)
-{
-    checkSourceSar=false;
-    QJsonParseError err;
-    const auto doc=QJsonDocument::fromJson(json,&err);
-    if(err.error!=QJsonParseError::NoError || !doc.isObject())return -1;
-    const auto root=doc.object();
-    bool formatOk=false;
-    const auto formatStart=root.value("format").toObject().value("start_time").toString().toDouble(&formatOk);
-    if(!formatOk || !std::isfinite(formatStart) || formatStart!=0.0)return -1;
-    QJsonObject video;
-    int videos=0;
-    for(const auto &value:root.value("streams").toArray()){
-        const auto stream=value.toObject();
-        if(stream.value("codec_type").toString()=="video"){video=stream;++videos;}
-    }
-    const auto sarValue=video.value("sample_aspect_ratio");
-    if(!sarValue.isUndefined() && !sarValue.isString())return -1;
-    const auto sarText=sarValue.toString().toUtf8();
-    const auto sar=WfsProxySar::metadata(
-        std::string_view(sarText.constData(),std::size_t(sarText.size())));
-    if(videos!=1 || video.value("disposition").toObject().value("attached_pic").toInt()!=0 ||
-       sar==WfsProxySar::Metadata::Unsupported ||
-       video.value("width").toInt()<2 || video.value("height").toInt()<2)return -1;
-    const auto pix=video.value("pix_fmt").toString();
-    if(pix!="yuv420p" && pix!="yuvj420p" && pix!="nv12" &&
-       pix!="yuv422p" && pix!="yuvj422p" && pix!="yuv444p" && pix!="yuvj444p")return -1;
-    const auto order=video.value("field_order").toString();
-    if(!order.isEmpty() && order!="unknown" && order!="progressive")return -1;
-    const auto transfer=video.value("color_transfer").toString();
-    const auto space=video.value("color_space").toString();
-    const auto primaries=video.value("color_primaries").toString();
-    if(transfer=="smpte2084" || transfer=="arib-std-b67" ||
-       primaries=="bt2020" || (!space.isEmpty() && space!="unknown" &&
-       space!="unspecified" && space!="bt709" && space!="smpte170m" && space!="bt470bg"))return -1;
-    if(video.value("tags").toObject().contains("rotate"))return -1;
-    for(const auto &value:video.value("side_data_list").toArray()){
-        const auto side=value.toObject();
-        if(side.contains("rotation") || side.value("side_data_type").toString().contains("Display Matrix",Qt::CaseInsensitive))return -1;
-    }
-    bool startOk=false,durationOk=false;
-    const auto start=video.value("start_time").toString().toDouble(&startOk);
-    const auto duration=video.value("duration").toString().toDouble(&durationOk);
-    if(!startOk || start!=0.0 || !durationOk || !std::isfinite(duration) ||
-       duration<=0.0 || duration>double(WfsProxy::maxDurationUs)/1000000.0)return -1;
-    checkSourceSar=sar==WfsProxySar::Metadata::Unspecified;
-    return qint64(std::llround(duration*1000000.0));
-}
+// Metadata eligibility and safe evidence are shared with the policy tests.
 std::shared_ptr<const std::vector<Entry>> loadIndex(const QString &dir,qint64 &bytes)
 {
     const QString pack=QDir(dir).filePath("frames.mjpg"),path=QDir(dir).filePath("index.bin");
@@ -298,7 +247,7 @@ bool reserveDisk(const QDir &root)
 } // namespace
 
 TimelineProxyStore::Result TimelineProxyStore::prepare(Source source,
-        const std::shared_ptr<std::atomic_bool> &cancel)
+        const std::shared_ptr<std::atomic_bool> &cancel,quint64 jobId)
 {
     Result result;result.source=source;
     QElapsedTimer timer;timer.start();
@@ -323,12 +272,30 @@ TimelineProxyStore::Result TimelineProxyStore::prepare(Source source,
     if(ffmpeg.isEmpty() || ffprobe.isEmpty())return fail("ffmpeg-unavailable");
     QByteArray metadata;
     const QString path=localPath(source);
+    RunReport probeReport;
     if(!run(ffprobe,{"-v","error","-show_streams","-show_format","-of","json",path},30000,cancel,
-        [&](const QByteArray &out,const QByteArray &){if(out.size()>262144-metadata.size())return false;metadata+=out;return true;}))
+        [&](const QByteArray &out,const QByteArray &){if(out.size()>262144-metadata.size())return false;metadata+=out;return true;},
+        QString(),&probeReport)){
+        qInfo().noquote()<<"WFS-OPT4.2b probe-failed"<<"sourceId="<<key(source).left(8)
+            <<"jobId="<<jobId<<"stop="<<stopReason(probeReport.stop)
+            <<"exitCode="<<probeReport.exitCode<<"exitStatus="<<probeReport.exitStatus
+            <<"metadataBytes="<<metadata.size()<<"probeMs="<<probeReport.elapsedMs;
         return fail("probe-failed");
-    bool checkSourceSar=false;
-    const qint64 duration=inspect(metadata,checkSourceSar);
-    if(duration<=0)return fail("unsupported-timing-or-format");
+    }
+    const auto inspection=WfsProxyMetadata::inspect(metadata);
+    auto evidence=inspection.evidence;
+    evidence.insert("eligible",inspection.eligible());
+    evidence.insert("reason",inspection.reason);
+    evidence.insert("durationUs",inspection.durationUs);
+    evidence.insert("verifySourceSar",inspection.verifySourceSar);
+    evidence.insert("metadataBytes",qint64(metadata.size()));
+    evidence.insert("probeMs",probeReport.elapsedMs);
+    qInfo().noquote()<<"WFS-OPT4.2b metadata"<<"sourceId="<<key(source).left(8)
+        <<"jobId="<<jobId
+        <<QString::fromUtf8(QJsonDocument(evidence).toJson(QJsonDocument::Compact));
+    if(!inspection.eligible())return fail(inspection.reason);
+    const bool checkSourceSar=inspection.verifySourceSar;
+    const qint64 duration=inspection.durationUs;
     if(cancel->load())return fail("cancelled");
     if(checkSourceSar)qInfo().noquote()<<"WFS-PROXY sar-unspecified"
         <<"sourceId="<<key(source).left(8)<<"policy=verify-source-frames-assume-square";
@@ -477,17 +444,21 @@ TimelineProxyStore::Result TimelineProxyStore::prepare(Source source,
 }
 
 TimelineProxyStore::~TimelineProxyStore(){
-    cancelWork();
+    cancelWork("shutdown");
     if(jobActive_)work_.waitForFinished();
 }
-void TimelineProxyStore::cancelWork(){
+void TimelineProxyStore::cancelWork(const char *reason){
     if(jobActive_ && cancel_ && !cancel_->exchange(true)){
         attempted_.erase(key(working_));
-        qInfo().noquote()<<"WFS-PROXY cancel-request"<<"sourceId="<<key(working_).left(8);
+        cancellationReason_=QString::fromLatin1(reason);
+        cancelRequestAgeMs_=jobClock_.isValid()?jobClock_.elapsed():-1;
+        qInfo().noquote()<<"WFS-PROXY cancel-request"<<"sourceId="<<key(working_).left(8)
+            <<"jobId="<<jobId_<<"reason="<<cancellationReason_
+            <<"jobAgeMs="<<cancelRequestAgeMs_;
     }
 }
-void TimelineProxyStore::reset(){
-    cancelWork();desired_.clear();ready_.clear();attempted_.clear();failed_.clear();
+void TimelineProxyStore::reset(const char *reason){
+    cancelWork(reason);desired_.clear();ready_.clear();attempted_.clear();failed_.clear();
 }
 void TimelineProxyStore::setSources(const std::vector<Source> &sources){
     desired_.clear();
@@ -498,7 +469,7 @@ void TimelineProxyStore::setSources(const std::vector<Source> &sources){
     }
     const auto wanted=[&](const Source &s){return std::find(desired_.begin(),desired_.end(),s)!=desired_.end();};
     ready_.erase(std::remove_if(ready_.begin(),ready_.end(),[&](const Result &r){return !wanted(r.source);}),ready_.end());
-    if(jobActive_ && !wanted(working_))cancelWork();
+    if(jobActive_ && !wanted(working_))cancelWork("source-left-queue");
     std::set<QString> keys;
     for(const auto &s:desired_)keys.insert(key(s));
     for(auto it=attempted_.begin();it!=attempted_.end();)
@@ -542,9 +513,17 @@ QString TimelineProxyStore::poll(bool allowStart){
         try{result=work_.result();}
         catch(...){result.source=working_;result.reason="worker-exception";}
         const bool cancelled=cancel_ && cancel_->load();
+        const bool wanted=std::find(desired_.begin(),desired_.end(),result.source)!=desired_.end();
+        const auto jobAgeMs=jobClock_.isValid()?jobClock_.elapsed():-1;
+        jobClock_.invalidate();
         cancel_.reset();
-        if(cancelled)qInfo().noquote()<<"WFS-PROXY cancelled"<<"sourceId="<<key(working_).left(8);
-        if(WfsProxyJobs::mayPublish(cancelled,std::find(desired_.begin(),desired_.end(),result.source)!=desired_.end())){
+        if(cancelled)qInfo().noquote()<<"WFS-PROXY cancelled"<<"sourceId="<<key(working_).left(8)
+            <<"jobId="<<jobId_<<"reason="<<cancellationReason_
+            <<"jobAgeMs="<<jobAgeMs<<"cancelToHarvestMs="
+            <<(cancelRequestAgeMs_>=0 && jobAgeMs>=cancelRequestAgeMs_?
+                jobAgeMs-cancelRequestAgeMs_:-1)
+            <<"retryable="<<wanted<<"workerReason="<<result.reason;
+        if(WfsProxyJobs::mayPublish(cancelled,wanted)){
             // A new job may have evicted earlier resident packs.
             refreshReady();
             if(result.index && !resident(result)){
@@ -552,7 +531,7 @@ QString TimelineProxyStore::poll(bool allowStart){
             }
             if(result.index){
                 qInfo().noquote()<<"WFS-PROXY ready"<<"sourceId="<<key(result.source).left(8)
-                    <<"reused="<<result.reused
+                    <<"jobId="<<jobId_<<"reused="<<result.reused
                     <<"frames="<<qulonglong(result.index->size())<<"bytes="<<result.bytes
                     <<"buildMs="<<result.elapsedMs;
                 ready_.push_back(std::move(result));
@@ -560,7 +539,7 @@ QString TimelineProxyStore::poll(bool allowStart){
             }
             failed_[key(result.source)]=result.reason;
             qInfo().noquote()<<"WFS-PROXY unavailable"<<"sourceId="<<key(result.source).left(8)
-                <<"reason="<<result.reason<<"ageMs="<<result.elapsedMs;
+                <<"jobId="<<jobId_<<"reason="<<result.reason<<"ageMs="<<result.elapsedMs;
             return QStringLiteral("Preview proxy unavailable; using original media");
         }
     }
@@ -570,9 +549,12 @@ QString TimelineProxyStore::poll(bool allowStart){
         attempted_.insert(key(source));working_=source;
         cancel_=std::make_shared<std::atomic_bool>(false);
         const auto cancel=cancel_;
-        work_=QtConcurrent::run([source,cancel]{return prepare(source,cancel);});
+        const auto jobId=++jobId_;
+        cancellationReason_.clear();cancelRequestAgeMs_=-1;jobClock_.start();
+        qInfo().noquote()<<"WFS-PROXY prepare"<<"sourceId="<<key(source).left(8)
+            <<"jobId="<<jobId;
+        work_=QtConcurrent::run([source,cancel,jobId]{return prepare(source,cancel,jobId);});
         jobActive_=true;
-        qInfo().noquote()<<"WFS-PROXY prepare"<<"sourceId="<<key(source).left(8);
         return QStringLiteral("Preparing Preview proxy (background)");
     }
     return {};
