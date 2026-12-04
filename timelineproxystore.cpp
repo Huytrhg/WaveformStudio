@@ -288,6 +288,7 @@ TimelineProxyStore::Result TimelineProxyStore::prepare(Source source,
     evidence.insert("reason",inspection.reason);
     evidence.insert("durationUs",inspection.durationUs);
     evidence.insert("verifySourceSar",inspection.verifySourceSar);
+    evidence.insert("rotate180",inspection.rotate180);
     evidence.insert("metadataBytes",qint64(metadata.size()));
     evidence.insert("probeMs",probeReport.elapsedMs);
     qInfo().noquote()<<"WFS-OPT4.2b metadata"<<"sourceId="<<key(source).left(8)
@@ -305,11 +306,16 @@ TimelineProxyStore::Result TimelineProxyStore::prepare(Source source,
     if(!staging.isValid())return fail("staging");
     const QString pack=QDir(staging.path()).filePath("frames.mjpg");
     std::vector<WfsProxy::Stamp> stamps;
-    // Preserve the established filter and cache format. The only adaptive
-    // variable is MJPEG quantizer; every successful attempt must retain
-    // all the same exact timestamp/index checks as the original path.
+    // Preserve the established scale/color/timing and cache format. Only
+    // a verified pure 180-degree matrix adds an orientation transform.
+    // Existing packs could only be built for unrotated sources. They remain
+    // valid; rotated packs use the same display-oriented JPEG contract.
     QString filter=QStringLiteral("scale=w='min(640,iw)':h='min(360,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2:out_color_matrix=bt601:out_range=full,setsar=1,settb=1/1000000,showinfo");
+    if(inspection.rotate180)filter.prepend(QStringLiteral("hflip,vflip,"));
     if(checkSourceSar)filter.prepend(QStringLiteral("showinfo@wfs_source=checksum=0,"));
+    if(inspection.rotate180)qInfo().noquote()<<"WFS-OPT4.2b.2 orientation"
+        <<"sourceId="<<key(source).left(8)<<"jobId="<<jobId
+        <<"rotation= 180 transform= hflip,vflip autorotate= false";
     const auto sourceId=key(source).left(8);
     QElapsedTimer encodeClock;encodeClock.start();
     int quality=WfsProxyBudget::defaultQuality;
@@ -449,16 +455,27 @@ TimelineProxyStore::~TimelineProxyStore(){
 }
 void TimelineProxyStore::cancelWork(const char *reason){
     if(jobActive_ && cancel_ && !cancel_->exchange(true)){
-        attempted_.erase(key(working_));
+        const auto id=key(working_);
+        attempted_.erase(id);
         cancellationReason_=QString::fromLatin1(reason);
+        // Only actual foreground interruptions of a still-wanted source
+        // increase the restart delay. Account at first cancel request,
+        // not harvest: a later New/Open may clear this state safely.
+        const bool lifecycle=cancellationReason_==QStringLiteral("project-reset") ||
+            cancellationReason_==QStringLiteral("shutdown") ||
+            cancellationReason_==QStringLiteral("source-left-queue");
+        if(!lifecycle && std::find(desired_.begin(),desired_.end(),working_)!=desired_.end())
+            interruptions_[id]=WfsProxyJobs::nextInterruptions(interruptions(id));
         cancelRequestAgeMs_=jobClock_.isValid()?jobClock_.elapsed():-1;
         qInfo().noquote()<<"WFS-PROXY cancel-request"<<"sourceId="<<key(working_).left(8)
             <<"jobId="<<jobId_<<"reason="<<cancellationReason_
-            <<"jobAgeMs="<<cancelRequestAgeMs_;
+            <<"jobAgeMs="<<cancelRequestAgeMs_
+            <<"interruptions="<<interruptions(id)
+            <<"retryIdleMs="<<WfsProxyJobs::retryIdleMs(interruptions(id));
     }
 }
 void TimelineProxyStore::reset(const char *reason){
-    cancelWork(reason);desired_.clear();ready_.clear();attempted_.clear();failed_.clear();
+    cancelWork(reason);desired_.clear();ready_.clear();attempted_.clear();failed_.clear();interruptions_.clear();
 }
 void TimelineProxyStore::setSources(const std::vector<Source> &sources){
     desired_.clear();
@@ -476,6 +493,8 @@ void TimelineProxyStore::setSources(const std::vector<Source> &sources){
         if(!keys.count(*it))it=attempted_.erase(it);else ++it;
     for(auto it=failed_.begin();it!=failed_.end();)
         if(!keys.count(it->first))it=failed_.erase(it);else ++it;
+    for(auto it=interruptions_.begin();it!=interruptions_.end();)
+        if(!keys.count(it->first))it=interruptions_.erase(it);else ++it;
 }
 void TimelineProxyStore::prioritize(const Source &source){
     if(!source.valid() || (!desired_.empty() && desired_.front()==source))return;
@@ -505,7 +524,22 @@ void TimelineProxyStore::refreshReady()
         it=ready_.erase(it);
     }
 }
-QString TimelineProxyStore::poll(bool allowStart){
+unsigned TimelineProxyStore::interruptions(const QString &id) const
+{
+    const auto it=interruptions_.find(id);
+    return it==interruptions_.end()?0:it->second;
+}
+bool TimelineProxyStore::waitingForRetry(qint64 idleMs) const
+{
+    if(jobActive_ || idleMs<WfsProxyJobs::idleDelayMs)return false;
+    for(const auto &source:desired_){
+        const auto id=key(source);
+        if(!attempted_.count(id) && !failed_.count(id) &&
+           !WfsProxyJobs::mayRetry(true,idleMs,interruptions(id)))return true;
+    }
+    return false;
+}
+QString TimelineProxyStore::poll(bool allowStart,qint64 idleMs){
     if(jobActive_){
         if(!work_.isFinished())return {};
         jobActive_=false;
@@ -524,6 +558,7 @@ QString TimelineProxyStore::poll(bool allowStart){
                 jobAgeMs-cancelRequestAgeMs_:-1)
             <<"retryable="<<wanted<<"workerReason="<<result.reason;
         if(WfsProxyJobs::mayPublish(cancelled,wanted)){
+            interruptions_.erase(key(result.source));
             // A new job may have evicted earlier resident packs.
             refreshReady();
             if(result.index && !resident(result)){
@@ -545,14 +580,18 @@ QString TimelineProxyStore::poll(bool allowStart){
     }
     if(!allowStart)return {};
     for(const auto &source:desired_){
-        if(attempted_.count(key(source)) || failed_.count(key(source)))continue;
-        attempted_.insert(key(source));working_=source;
+        const auto id=key(source);
+        const auto count=interruptions(id);
+        if(attempted_.count(id) || failed_.count(id) ||
+           !WfsProxyJobs::mayRetry(allowStart,idleMs,count))continue;
+        attempted_.insert(id);working_=source;
         cancel_=std::make_shared<std::atomic_bool>(false);
         const auto cancel=cancel_;
         const auto jobId=++jobId_;
         cancellationReason_.clear();cancelRequestAgeMs_=-1;jobClock_.start();
-        qInfo().noquote()<<"WFS-PROXY prepare"<<"sourceId="<<key(source).left(8)
-            <<"jobId="<<jobId;
+        qInfo().noquote()<<"WFS-PROXY prepare"<<"sourceId="<<id.left(8)
+            <<"jobId="<<jobId<<"interruptions="<<count
+            <<"requiredIdleMs="<<WfsProxyJobs::retryIdleMs(count)<<"idleMs="<<idleMs;
         work_=QtConcurrent::run([source,cancel,jobId]{return prepare(source,cancel,jobId);});
         jobActive_=true;
         return QStringLiteral("Preparing Preview proxy (background)");
@@ -574,7 +613,11 @@ QString TimelineProxyStore::status(const Source &source) const
     case State::Preparing:return QStringLiteral("Preparing");
     case State::Cancelling:return QStringLiteral("Cancelling; queued again");
     case State::Unavailable:return QStringLiteral("Unavailable: ")+failure->second;
-    case State::Queued:return QStringLiteral("Queued");
+    case State::Queued:{
+        const auto count=interruptions(key(source));
+        return count?QStringLiteral("Queued (retry after %1 ms idle)").arg(qint64(WfsProxyJobs::retryIdleMs(count))):
+            QStringLiteral("Queued");
+    }
     }
     return QStringLiteral("Queued");
 }
