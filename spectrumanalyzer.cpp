@@ -83,41 +83,39 @@
 
 SpectrumAnalyzer::SpectrumAnalyzer(QObject *parent)
     : QObject(parent)
-    , process(new QProcess(this))
     , audioSampleRate(DEFAULT_SAMPLE_RATE)
     , audioChannels(DEFAULT_CHANNELS)
     , totalDurationMs(0)
     , ready(false)
     , parsingOutput(false)
 {
-    connect(
-        process,
-        &QProcess::finished,
-        this,
-        [this](int exitCode, QProcess::ExitStatus status) {
-            processFinished(exitCode, status);
-        }
-        );
+}
 
-    connect(
-        process,
-        &QProcess::errorOccurred,
-        this,
-        [this](QProcess::ProcessError error) {
-            processError(error);
-        }
-        );
-
-    connect(
-        process,
-        &QProcess::readyReadStandardOutput,
-        this,
-        [this]() {
-            if (parsingOutput) {
-                pcmData.append(process->readAllStandardOutput());
-            }
-        }
-        );
+void SpectrumAnalyzer::startAnalysisProcess(const QString &program,const QStringList &arguments)
+{
+    // One process per analysis: queued callbacks can never read a newer
+    // process's stdout or publish completion for a replaced source.
+    Q_ASSERT(!process);
+    auto *current=new QProcess(this);
+    process=current;
+    const auto generation=++processGeneration_;
+    parsingOutput=true;
+    connect(current,&QProcess::finished,this,[this,generation](int code,QProcess::ExitStatus status){
+        if(generation==processGeneration_ && parsingOutput)processFinished(code,status);
+    });
+    connect(current,&QProcess::errorOccurred,this,[this,generation](QProcess::ProcessError error){
+        if(generation==processGeneration_ && parsingOutput)processError(error);
+    });
+    connect(current,&QProcess::readyReadStandardOutput,this,[this,generation,current]{
+        if(generation==processGeneration_ && parsingOutput)
+            pcmData.append(current->readAllStandardOutput());
+    });
+    current->setProgram(program);
+    current->setArguments(arguments);
+    current->setProcessChannelMode(QProcess::SeparateChannels);
+    emit analysisStarted();
+    // A synchronous observer may have cancelled/replaced this request.
+    if(generation==processGeneration_)current->start();
 }
 
 SpectrumAnalyzer::~SpectrumAnalyzer()
@@ -142,11 +140,7 @@ int SpectrumAnalyzer::sampleRate() const
 
 void SpectrumAnalyzer::analyzeFile(const QString &videoFile)
 {
-    stop();
-
-    ready = false;
-    pcmData.clear();
-    totalDurationMs = 0;
+    resetForProject();
 
     const QFileInfo info(videoFile);
 
@@ -165,8 +159,6 @@ void SpectrumAnalyzer::analyzeFile(const QString &videoFile)
         return;
     }
 
-    parsingOutput = true;
-
     QStringList arguments;
     arguments << "-hide_banner"
               << "-loglevel" << "error"
@@ -180,29 +172,49 @@ void SpectrumAnalyzer::analyzeFile(const QString &videoFile)
               << "-acodec" << "pcm_f32le"
               << "pipe:1";
 
-    emit analysisStarted();
-
-    process->setProgram(ffmpegPath);
-    process->setArguments(arguments);
-    process->setProcessChannelMode(QProcess::SeparateChannels);
-    process->start();
+    startAnalysisProcess(ffmpegPath,arguments);
 }
 
 void SpectrumAnalyzer::stop()
 {
-    parsingOutput = false;
+    const bool incomplete=parsingOutput;
+    parsingOutput=false;
+    ++processGeneration_;
     linesLevels_.reset();
-
-    if (process->state() != QProcess::NotRunning) {
-        process->kill();
-        process->waitForFinished(1000);
+    // Invalidate before killing: waitForFinished can deliver synchronous
+    // error/finished signals. A user cancellation is not an analysis error.
+    auto *old=process;
+    process=nullptr;
+    if(old){
+        old->disconnect(this);
+        if(old->state()!=QProcess::NotRunning){
+            old->kill();
+            old->waitForFinished(1000);
+        }
+        // QProcess destruction also stops a still-running child. Defer
+        // destruction in case a synchronous analysis observer called stop().
+        old->deleteLater();
     }
+    if(incomplete){
+        ready=false;totalDurationMs=0;
+        QByteArray().swap(pcmData);
+    }
+}
+
+void SpectrumAnalyzer::resetForProject()
+{
+    stop();
+    ready=false;totalDurationMs=0;
+    // Swap with a null array to relinquish the allocation, not just its size.
+    QByteArray().swap(pcmData);
 }
 
 void SpectrumAnalyzer::processFinished(
     int exitCode,
     QProcess::ExitStatus status)
 {
+    if(!parsingOutput || !process)return;
+    const auto generation=processGeneration_;
     parsingOutput = false;
 
     pcmData.append(process->readAllStandardOutput());
@@ -247,13 +259,13 @@ void SpectrumAnalyzer::processFinished(
     ready = true;
 
     emit analysisProgress(100);
-    emit analysisFinished();
+    if(generation==processGeneration_)emit analysisFinished();
 }
 
 void SpectrumAnalyzer::processError(
     QProcess::ProcessError error)
 {
-    if (error == QProcess::FailedToStart) {
+    if (error == QProcess::FailedToStart && parsingOutput) {
         parsingOutput = false;
 
         emit analysisError(
