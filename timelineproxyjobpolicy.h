@@ -8,6 +8,30 @@ namespace WfsProxyJobs {
 using Time=std::int64_t;
 inline constexpr Time idleDelayMs=750,pollMs=250,validateMs=2000;
 enum class State { Missing, OutsideQueue, Ready, Preparing, Cancelling, Unavailable, Queued };
+// Diagnostic classification of the existing busy predicate. This must not
+// grant new permission to prepare proxies during foreground work.
+struct Blockers {
+    bool timelineExport=false,sourceExport=false,windowProcess=false,sourceAnalysis=false;
+    bool timelineRunning=false,playerPlaying=false,timelineWaiting=false,seekTimer=false;
+    bool sourceSeeking=false,gesture=false,mediaImport=false,audioCache=false,modal=false;
+};
+inline const char *busyReason(const Blockers &b)
+{
+    if(b.timelineExport)return "timeline-export";
+    if(b.sourceExport)return "source-export";
+    if(b.mediaImport)return "media-import";
+    if(b.timelineRunning)return "timeline-playback";
+    if(b.playerPlaying)return "player-playing";
+    if(b.timelineWaiting)return "timeline-frame-wait";
+    if(b.seekTimer)return "timeline-seek";
+    if(b.sourceSeeking)return "source-seek";
+    if(b.gesture)return "timeline-gesture";
+    if(b.sourceAnalysis)return "source-analysis";
+    if(b.audioCache)return "audio-cache";
+    if(b.windowProcess)return "foreground-process";
+    if(b.modal)return "modal-dialog";
+    return nullptr;
+}
 inline State state(bool valid,bool wanted,bool ready,bool working,bool cancelled,bool failed)
 {
     if(!valid)return State::Missing;
