@@ -12,6 +12,7 @@
 #include <QMimeData>
 
 #include <QAction>
+#include <QApplication>
 #include <QBoxLayout>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -71,6 +72,77 @@ TimelineWidget::TimelineWidget(QWidget *parent) : QWidget(parent)
     appendTrack(QStringLiteral("Overlay 1"));
     recordHistory();
     resizeContent();
+    connect(this,&TimelineWidget::selectedClipChanged,this,&TimelineWidget::syncAnimationPanel);
+    connect(this,&TimelineWidget::historyChanged,this,[this]{syncAnimationPanelTime();});
+}
+
+void TimelineWidget::closeAnimationPanel()
+{
+    auto *panel=static_cast<WfsAnimationUi::Panel *>(animationPanel_.data());
+    animationPanel_.clear();
+    if(panel)panel->retire();
+}
+
+void TimelineWidget::syncAnimationPanel()
+{
+    auto *panel=static_cast<WfsAnimationUi::Panel *>(animationPanel_.data());
+    if(!panel||!panel->live())return;
+    if(!selectionValid()||selectionId()!=panel->clipId()){
+        closeAnimationPanel();return;
+    }
+    const auto &track=std::as_const(tracks)[selectedTrack];
+    const auto &clip=track.clips[selectedClip];
+    const auto type=clip.effectType.isEmpty()?QStringLiteral("Video"):clip.effectType;
+    if(track.locked||type!=panel->type()||(clip.effectType.isEmpty()&&(track.kind!="Video"||clip.sourcePath.isEmpty()))){
+        closeAnimationPanel();return;
+    }
+    panel->setInteractionBlocked(mode!=Idle);
+    panel->syncModel(clip.name,clip.effectProperties,clip.start,clip.duration,clip.animation,playhead,followRunning_);
+}
+
+void TimelineWidget::syncAnimationPanelTime()
+{
+    auto *panel=static_cast<WfsAnimationUi::Panel *>(animationPanel_.data());
+    if(panel&&panel->live()){
+        panel->setInteractionBlocked(mode!=Idle);
+        panel->syncTime(playhead,followRunning_);
+    }
+}
+
+void TimelineWidget::showSelectedAnimationControls()
+{
+    if(!selectionValid()||mode!=Idle)return;
+    const auto &track=std::as_const(tracks)[selectedTrack];
+    const auto &clip=track.clips[selectedClip];
+    if(track.locked||(clip.effectType.isEmpty()&&(track.kind!="Video"||clip.sourcePath.isEmpty())))return;
+    const auto id=clip.id;
+    auto *current=static_cast<WfsAnimationUi::Panel *>(animationPanel_.data());
+    if(current&&current->live()&&current->clipId()==id){
+        syncAnimationPanel();
+        if(animationPanel_==current&&current->live()){current->show();current->raise();current->activateWindow();return;}
+    }
+    closeAnimationPanel();
+    const auto canUse=[this,id]{
+        auto *panel=static_cast<WfsAnimationUi::Panel *>(animationPanel_.data());
+        return panel&&panel->live()&&panel->clipId()==id&&mode==Idle&&selectionValid()&&
+            selectionId()==id&&!std::as_const(tracks)[selectedTrack].locked&&isEnabled()&&
+            !QApplication::activeModalWidget();
+    };
+    auto *panel=new WfsAnimationUi::Panel(this,id,clip.name,
+        clip.effectType.isEmpty()?QStringLiteral("Video"):clip.effectType,
+        clip.effectProperties,clip.start,clip.duration,clip.animation,
+        [this,id,canUse](const WfsAnimation::Settings &s){
+            return canUse()&&!followRunning_&&setClipAnimation(id,s);
+        },
+        [this,canUse](qint64 absolute,bool coalesced)->qint64{
+            if(!canUse())return -1;
+            // Only user navigation emits a seek, never passive panel refresh.
+            setPlayhead(absolute,false);
+            if(coalesced)emit scrubRequested(playhead);else emit seekRequested(playhead);
+            return playhead;
+        });
+    animationPanel_=panel;
+    panel->syncTime(playhead,followRunning_,true);panel->show();
 }
 
 int TimelineWidget::appendTrack(const QString &name, const QString &kind)
@@ -1019,8 +1091,10 @@ void TimelineWidget::clearFollowHold()
 
 void TimelineWidget::endPlaybackFollow()
 {
+    const bool wasRunning=followRunning_;
     followRunning_=false;
     clearFollowHold();
+    if(wasRunning)syncAnimationPanelTime();
 }
 
 void TimelineWidget::suspendFollow(const char *reason)
@@ -1087,6 +1161,7 @@ void TimelineWidget::setPlayhead(qint64 position,bool timelineRunning)
         }
     }
     if(timelineRunning)followPlayhead();
+    syncAnimationPanelTime();
 }
 void TimelineWidget::setTimelineDuration(qint64 length)
 {
@@ -1511,6 +1586,7 @@ void TimelineWidget::mousePressEvent(QMouseEvent *event)
     if (x >= labelW && (y < rulerH || (qAbs(x-timeToX(playhead)) <= 8 && clipAt(qRound(x),qRound(y))<0))) {
         selectedGap_.reset();
         mode = Scrub; playhead = qMin(duration, xToTime(x));
+        syncAnimationPanelTime();
         emit seekRequested(playhead); emit historyChanged(false,false); update(); event->accept(); return;
     }
     const int track = trackAt(qRound(y));
@@ -1640,6 +1716,7 @@ void TimelineWidget::mouseMoveEvent(QMouseEvent *event)
     if (!(event->buttons() & Qt::LeftButton)) return;
     if (mode == Scrub) {
         playhead = qMin(duration, xToTime(event->position().x()));
+        syncAnimationPanelTime();
         emit scrubRequested(playhead); update(); event->accept(); return;
     }
     updateDrag(event->position(), event->modifiers()); event->accept();
@@ -1692,6 +1769,7 @@ void TimelineWidget::mouseReleaseEvent(QMouseEvent *event)
     if(mode==Idle){updatePointerFeedback(event->position());event->accept();return;}
     if (mode == Scrub) {
         playhead = qMin(duration, xToTime(event->position().x()));
+        syncAnimationPanelTime();
         emit seekRequested(playhead);
     } else updateDrag(event->position(), event->modifiers());
     endDrag(true); event->accept();
@@ -1852,10 +1930,7 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent *event)
     auto *chosen=menu.exec(event->globalPos());
     if(chosen && chosen==unlinkAction && selectionId()==selectedId)unlinkSelected();
     else if(chosen && chosen==animationAction && selectionId()==selectedId){
-        auto draft=c.animation;
-        const int local=int(std::lround(WfsAnimation::fraction(playhead-c.start,c.duration)*WfsAnimation::PositionMax));
-        if(WfsAnimationUi::edit(this,c.name,c.effectType.isEmpty()?QStringLiteral("Video"):c.effectType,
-                               c.effectProperties,c.duration,local,draft))setClipAnimation(c.id,draft);
+        showSelectedAnimationControls();
     }else if(chosen && chosen==effectAction && selectionId()==selectedId){
         emit editEffectRequested(c.id,c.effectType,c.name,c.effectProperties);
     }else if(chosen && chosen==fadeAction && selectionId()==selectedId && selectionValid()){
@@ -1883,6 +1958,7 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent *event)
 
 void TimelineWidget::hideEvent(QHideEvent *event)
 {
+    closeAnimationPanel();
     if (mode != Idle) endDrag(false);
     clearPointerFeedback();QWidget::hideEvent(event);
 }

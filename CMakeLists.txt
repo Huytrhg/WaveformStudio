@@ -78,6 +78,7 @@ qt_add_executable(WaveformStudio
     mediaimportbatch.h
     timelineanimation.h
     animationeditor.h
+    animationeditorpolicy.h
     mainwindow.ui
     spectrumanalyzer.cpp
     spectrumanalyzer.h
