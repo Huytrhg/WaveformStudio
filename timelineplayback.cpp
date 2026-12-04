@@ -96,7 +96,11 @@ TimelinePlayback::TimelinePlayback(MainWindow *window) : QObject(window),window_
         proxySourcesDirty_=true;
         if(!active_ || refreshQueued_)return;
         refreshQueued_=true;
-        QTimer::singleShot(0,this,[this]{if(!refreshQueued_)return;refreshQueued_=false;refreshPlan();});
+        const auto generation=projectGeneration_;
+        QTimer::singleShot(0,this,[this,generation]{
+            if(generation!=projectGeneration_ || !refreshQueued_)return;
+            refreshQueued_=false;refreshPlan();
+        });
     });
 }
 
@@ -142,9 +146,11 @@ void TimelinePlayback::bindFrameTrace()
     QObject::disconnect(frameTraceConnection_);frameTraceConnection_={};
     // Diagnostic only: inspect backend frame delivery without mapping pixels.
     if(auto *sink=window_->player->videoSink()){
+        const auto generation=projectGeneration_;
         frameTraceConnection_=connect(sink,&QVideoSink::videoFrameChanged,this,
-            [this,sink](const QVideoFrame &frame){
-                if(window_->player->videoSink()!=sink || !active_ || phase_!=Phase::Waiting || !waitClock_.isValid())return;
+            [this,sink,generation](const QVideoFrame &frame){
+                if(generation!=projectGeneration_ || window_->player->videoSink()!=sink ||
+                   !active_ || phase_!=Phase::Waiting || !waitClock_.isValid())return;
                 const qint64 elapsed=waitClock_.elapsed();
                 if(elapsed<nextFrameTraceMs_)return;
                 nextFrameTraceMs_=elapsed+300;
@@ -195,6 +201,33 @@ void TimelinePlayback::leave(bool restoreSource)
     if(restoreSource && !source.isEmpty())window_->analyzeTimelineSource(source);
     else window_->clearTimelineAudio();
     emit modeChanged(false);
+}
+
+void TimelinePlayback::resetForProject()
+{
+    // leave() deliberately retains Source-mode state and is a no-op when
+    // inactive. Project replacement needs a separate, unconditional reset.
+    ++projectGeneration_;
+    leave(false);
+    stopClockCompensation("project-reset");
+    active_=false;running_=false;phase_=Phase::End;
+    tickTimer_.stop();seekTimer_.stop();stopSeekFrameWatch();
+    QObject::disconnect(frameTraceConnection_);frameTraceConnection_={};
+    refreshQueued_=false;
+    cancelPreload();
+    frameCache_.clear();cacheDecoderKey_={};cacheDecoderSource_=QUrl();
+    plan_={};effectPlan_={};videoAnimations_.clear();segment_={};
+    position_=targetSource_=gapStart_=0;analyzedPath_.clear();
+    seekIssued_=false;waitingPlaybackStarted_=false;
+    playbackSeekRetries_=pausedPrimeAttempts_=0;
+    waitClock_.invalidate();gapClock_.invalidate();spectrumClock_.invalidate();
+    seekRequestClock_.invalidate();seekRequestPosition_=-1;
+    promotionClock_.invalidate();promotionFirstPts_=-1;
+    avRunClock_.invalidate();avLastLogMs_=avLastPositionMs_=-1;
+    nextWaitTraceMs_=nextFrameTraceMs_=0;
+    imageCommittedEvents_=cachedCommittedFrames_=0;
+    // Cancel old jobs and release resident metadata, not disk proxy packs.
+    resetProxyPreparation();
 }
 
 void TimelinePlayback::refreshPlan()
@@ -1049,9 +1082,10 @@ void TimelinePlayback::startSeekFrameWatch(const QUrl &source,bool reuseExisting
     // Only the actual SpectrumDisplay image-commit event can satisfy a seek.
     // Raw QVideoSink callbacks may precede conversion, be throttled, or be
     // rejected by the Preview widget.
+    const auto generation=projectGeneration_;
     seekFrameConnection_=connect(window_,&MainWindow::timelinePreviewImageCommitted,this,
-        [this,source,token](qint64 startUs,qint64 endUs,double rate){
-            if(!active_ || phase_!=Phase::Waiting || seekTimer_.isActive() ||
+        [this,source,token,generation](qint64 startUs,qint64 endUs,double rate){
+            if(generation!=projectGeneration_ || !active_ || phase_!=Phase::Waiting || seekTimer_.isActive() ||
                window_->player->source()!=source)return;
             ++imageCommittedEvents_;
             seekGate_.observe(token,true,startUs,endUs,rate);
@@ -1059,8 +1093,9 @@ void TimelinePlayback::startSeekFrameWatch(const QUrl &source,bool reuseExisting
             const bool ready=running_ ? seekGate_.readyForPlayback(position,
                 qint64(segment_.sourceAt(segment_.end))) : seekGate_.ready(position);
             if(ready){
-                QTimer::singleShot(0,this,[this]{
-                    if(active_ && phase_==Phase::Waiting && !seekTimer_.isActive())tick();
+                QTimer::singleShot(0,this,[this,generation]{
+                    if(generation==projectGeneration_ && active_ &&
+                       phase_==Phase::Waiting && !seekTimer_.isActive())tick();
                 });
             }
         });
