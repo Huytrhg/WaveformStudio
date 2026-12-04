@@ -23,7 +23,12 @@ int main() {
     b=d;b.timeline.duration=24000;rejects(b,"clip beyond timeline");
     b=d;b.timeline.playhead=60001;rejects(b,"invalid playhead");
     b=d;b.timeline.zoom=std::numeric_limits<double>::quiet_NaN();rejects(b,"NaN zoom");
-    b=d;b.timeline.zoom=11;rejects(b,"low zoom");b=d;b.timeline.zoom=241;rejects(b,"high zoom");
+    b=d;b.timeline.zoom=11;check(validate(b),"legacy sub-12 overview zoom");
+    b=d;b.timeline.zoom=0.5;check(validate(b),"long project overview zoom");
+    b=d;b.timeline.zoom=WfsTimelineView::minZoom;check(validate(b),"minimum overview zoom");
+    b=d;b.timeline.zoom=0;rejects(b,"zero zoom");
+    b=d;b.timeline.zoom=WfsTimelineView::minZoom/2;rejects(b,"too low zoom");
+    b=d;b.timeline.zoom=241;rejects(b,"high zoom");
     b=d;b.timeline.selectedId=2;rejects(b,"dangling selection");
     b=d;b.timeline.scrollX=-1;rejects(b,"negative scroll");
     b=d;b.timeline.tracks[0].color="red";rejects(b,"noncanonical color");
