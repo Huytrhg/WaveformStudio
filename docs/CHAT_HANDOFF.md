@@ -9,7 +9,8 @@ for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37
 Latest accepted runtime: 10b0b638a69d32a2649f95ab5cbc88555b3cb956
 (OPT-4.3a.1; Build and F1–F4 PASS by user report).
 Latest functionally accepted runtime: 7169a6d26cf31b5c2f74b86c8952f586151f2e8a (OPT-4.3b.2a Keyframe Timing Preservation, user H1–H4 PASS 2026-12-04; Build not separately confirmed). Earlier UI checkpoint 5fafedd (K1–K5 PASS). P6 user PASS; OPT-4.3b functionally accepted. Latest trace measures 8 clips/12 keys rather than a dense workload; carry representative load into OPT-4.5/4.6 before final acceptance. No additional defect reported.
-Full-source candidate branch: delivery/opt4.3b.2a-keyframe-timing.
+Full-source candidate branch: delivery/opt4.4a-pcm-cache.
+Current test candidate: 4dae42e6040cd942474c6e404fbfd239b6c9e36b (OPT-4.4a Audio Cache & PCM Read-ahead). Four application-build-only files over 7169a6d: https://github.com/Huytrhg/WaveformStudio/archive/7d4ad2ad6732aed130a2301de6c277e3b0abbc0c.zip .
 Latest eight-file overlay: https://github.com/Huytrhg/WaveformStudio/archive/acf3e89e4fa531049872a20c1aff82615565972c.zip over 5fafedd. Never merge the overlay-only tree. Save a backup before saving a new anchored-animation version-8 project; old runtimes cannot read v8.
 Apply six changed/new application build files from
 https://github.com/Huytrhg/WaveformStudio/archive/8035d4b3232d661b8de28c0bce404002ddf9840c.zip
@@ -28,7 +29,7 @@ FFT; OPT-4.5 Long Playback & Export; OPT-4.6 Regression & Final Acceptance.
 P1–P5 at 63368b6 reported working (P4 confirmed via log on 19 clips,
 0 keyframes). User approved OPT-4.3b.1 Effect Controls / Keyframe Panel
 Refresh before the remaining OPT-4.3b.2 many-clip/keyframe validation.
-See docs/OPT4_3B_1_EFFECT_CONTROLS.md. K1–K5, P6 and H1–H4 PASS by user report; OPT-4.4 ready to begin from 7169a6d, not yet implemented. OPT-5 Stability & Release: stress testing, error handling,
+See docs/OPT4_3B_1_EFFECT_CONTROLS.md. K1–K5, P6 and H1–H4 PASS by user report; OPT-4.4a candidate 4dae42e delivered over 7169a6d; await A1–A5 before OPT-4.4b. OPT-5 Stability & Release: stress testing, error handling,
 project recovery and release preparation. Proposed OPT-5 substeps are
 documented in OPTIMIZATION_ROADMAP.md, not yet confirmed or implemented.
 Historical notes below retain their original chronology and may contain
@@ -1172,3 +1173,6 @@ Intel QSV H.264 1920x1080@30, 32 s / 960 frames, total 30.66 s, 31.31 fps, real-
 OPT-4.4 Audio, Waveform and FFT: ready to start when requested, from 7169a6d/full-source delivery lineage. Proposed first step: inspect existing audio disk PCM/cache and read-ahead, waveform peak generation/viewport drawing, FFT data access and repeated work; identify bounded-memory and latency bottlenecks with diagnostics before changing algorithms. Preserve accepted playback clock, linked A/V, Proxy, animation timing and Preview/Export audio-reactive parity. Do not optimize FFT solely because it appears in roadmap: current short no-effect export already reports very low FFT/read cost. OPT-4.5 long playback/export and OPT-4.6 final acceptance remain open. OPT-5 Stability & Release unchanged.
 
 Docs-only checkpoint; no runtime ZIP or rebuild. Historical feature branch remains untouched. Verify full-source head and exact runtime delta before new work.
+
+## OPT-4.4a delivery
+See docs/OPT4_4A_AUDIO_PCM_CACHE.md. Runtime 4dae42e6040cd942474c6e404fbfd239b6c9e36b, overlay 7d4ad2ad6732aed130a2301de6c277e3b0abbc0c. 7169 pure C++ checks PASS optimized and ASan/UBSan. Windows build and A1–A5 pending. Prior accepted runtime 7169a6d unchanged. Full-source candidate lineage only; historical feature branch untouched.

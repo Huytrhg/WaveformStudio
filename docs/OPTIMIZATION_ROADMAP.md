@@ -12,7 +12,7 @@ Development branch: feature/b4.3.3-gaussian-glow-filled
 | OPT-1 | Core Performance & Profiling | Optimize FFT, clip lookup and Export; add performance statistics. | Accepted as the working baseline for the reported tests; hotfix published. |
 | OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | Accepted in agreed scope: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency shared Bars/Particles shapes and Qt emit hotfix accepted by user 2026-11-30 at a1acc6e; both renderers visible and all six visual checklist items OK. Edge Glow & Bokeh Visual Consistency accepted by user 2026-11-30 at bd6a760 (all six checklist items); Filled & Lines Glow Optimization accepted by user 2026-11-30 at 69c4a3f (all seven checklist items); Timeline overlap handoff and thin clip borders accepted at 0ff628e (7/7, brief boundary Loading remains); brief boundary hold candidate 3d4f391 failed reported transition tests; Running Handoff Clock Recovery accepted by user 2026-11-30 at fc7ebe8 (all six items, including always-on Snap; no persistent Loading in reported cases, not gapless); Keyframes, Animation & A/V Consistency user-confirmed OK; OPT-2.3 Instant Seek & Seamless Playback approved, first candidate c8c42dd insufficient UX improvement; active image preload 032ada6 also insufficient; indexed proxy 2acfefe Seek/scrub user-confirmed very smooth after ready; OPT-2.3b Dual Decoder Promotion and Standby Stabilization ACCEPTED 2026-12-01 at 9d7c586 (3/3 targeted retests, including large overlap); OPT-2.3c diagnostics d63ab64 measured continuous audio epoch through five cuts; post-promotion software clock offset up to 184ms; Boundary Clock Compensation 375d84f one effective measured rate pulse; one reused standby fallback; Standby Decoder Recovery 84828b4 measured 14/15 promotions in three runs, one fresh retry also failed at adjacent frame; OPT-2.3c ACCEPTED 2026-12-01 at 47f8466: three full runs, 15/15 promotions and 18/18 interior cuts without fallback or boundary audio reset, five successful compensation pulses, user confirms smooth video/audio; direct detour return not independently successful, fresh recovery succeeded. Automatic Proxy Preparation & Status ACCEPTED 2026-12-02 at 0dfcfb1 (8/8, actual q5->9->15 recovery and successful project lifecycle retest); OPT-2.3d ACCEPTED at d1e8163; P1-P6 user PASS with earlier Lines reservation now resolved. OPT-2 ACCEPTED at d43190b on 2026-12-02 (R1-R5 PASS); Workspace Interaction Polish ACCEPTED at 85ef2c5 (U1-U5 PASS); Timeline Selection & Ripple Delete ACCEPTED at 21fdc73 (T1-T4 PASS, 2026-12-02); latest accepted baseline 21fdc73; OPT-3 ready to begin when requested, not started. NV12 conversion unchanged. |
 | OPT-3 | GPU Export Acceleration | Accelerate compositing, reduce CPU/GPU transfers, leverage Intel Quick Sync. | Completed working phase; OPT-4 descends from release checkpoint ce50d59. Historical OPT-3 benchmark details are not reconstructed here. |
-| OPT-4 | Long Project Optimization | Manage cache, RAM, Timeline and Audio for long projects. | Active; full prior accepted rollback 10b0b63; Effect Controls K1–K5 PASS at 5fafedd; OPT-4.3b / P6 accepted in reported functional scope at 7169a6d; larger workload remains unmeasured. OPT-4.4 ready; no implementation yet. See current checkpoint below. |
+| OPT-4 | Long Project Optimization | Manage cache, RAM, Timeline and Audio for long projects. | Active; full prior accepted rollback 10b0b63; Effect Controls K1–K5 PASS at 5fafedd; OPT-4.3b / P6 accepted in reported functional scope at 7169a6d; larger workload remains unmeasured. OPT-4.4a PCM cache candidate 4dae42e delivered; Windows build and runtime acceptance pending. See current checkpoint below. |
 | OPT-5 | Stability & Release | Stress testing, error handling, project recovery and release preparation. | Planned. |
 
 Do not rename the phases or replace OPT-2 with a speed-only optimization pass.
@@ -29,7 +29,8 @@ OPT-4.3b is accepted.
 
 Latest accepted runtime/rollback: `10b0b63` (Build and F1–F4 PASS, user report).
 Latest functionally accepted runtime: `7169a6d` (OPT-4.3b.2a H1–H4 PASS by user report; separate Build confirmation not supplied). Retain `5fafedd` as earlier UI checkpoint and `10b0b63` as prior fully accepted rollback. P6 user PASS on 2026-12-04; new profile covers only 8 clips/12 keyframes. Functional OPT-4.3b closed; carry representative load and endurance validation into OPT-4.5/4.6 before final acceptance.
-Full-source candidate branch: `delivery/opt4.3b.2a-keyframe-timing`.
+Full-source candidate branch: `delivery/opt4.4a-pcm-cache`.
+Current candidate: `4dae42e` (OPT-4.4a); application-build-only ZIP: https://github.com/Huytrhg/WaveformStudio/archive/7d4ad2ad6732aed130a2301de6c277e3b0abbc0c.zip (four files over `7169a6d`).
 Latest application-build-only ZIP: https://github.com/Huytrhg/WaveformStudio/archive/acf3e89e4fa531049872a20c1aff82615565972c.zip (eight files over `5fafedd`).
 New application-build-only ZIP: https://github.com/Huytrhg/WaveformStudio/archive/8035d4b3232d661b8de28c0bce404002ddf9840c.zip
 (apply over `63368b6`; six runtime files only).
@@ -50,7 +51,11 @@ Earlier prerequisite ZIP: https://github.com/Huytrhg/WaveformStudio/archive/3bfd
 | OPT-4.3b.1 | Effect Controls / Keyframe Panel Refresh | Functional PASS `5fafedd` (K1–K5); Build not confirmed |
 | OPT-4.3b.2 | Many Clips & Keyframes Validation | P6 user PASS at `7169a6d`; profile on 8 clips/12 keys, no dense-workload performance claim |
 | OPT-4.3b.2a | Keyframe Timing Preservation | Functionally accepted `7169a6d`, H1–H4 user PASS 2026-12-04; Build not separately confirmed |
-| OPT-4.4 | Audio, Waveform and FFT | Ready to begin from `7169a6d`; implementation not started |
+| OPT-4.4 | Audio, Waveform and FFT | Active; OPT-4.4a candidate `4dae42e` pending |
+| OPT-4.4a | Audio Cache & PCM Read-ahead | Candidate `4dae42e`; pure C++ policy tests PASS; Windows build/A1–A5 pending |
+| OPT-4.4b | Waveform Optimization | Next after 4.4a acceptance |
+| OPT-4.4c | FFT & Audio Analysis | Planned, evidence-driven |
+| OPT-4.4d | Integrated Validation | Planned |
 | OPT-4.5 | Long Playback & Export | Planned; proposed carry-forward of representative many-clip/keyframe workload |
 | OPT-4.6 | Regression & Final Acceptance | Last step of OPT-4 |
 
@@ -931,3 +936,6 @@ User reports "Đã đạt" in response to H1–H4 checklist on runtime 7169a6d26
 
 ## P6 acceptance and next checkpoint — 2026-12-04
 See OPT4_3B_P6_ACCEPTANCE_2026-12-04.md. User accepts P6; OPT-4.3b functional closure on 7169a6d. Large-workload evidence remains outstanding and proposed for OPT-4.5/4.6; OPT-4.4 ready, not started.
+
+## OPT-4.4a checkpoint
+See docs/OPT4_4A_AUDIO_PCM_CACHE.md. Candidate 4dae42e delivered; four application build files, pure policy tests PASS; Windows runtime A1–A5 pending. No real performance gain claimed. Dense workload qualification remains planned at OPT-4.5/4.6.
