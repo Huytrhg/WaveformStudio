@@ -64,6 +64,19 @@ int main(){
                "busy reason precedence");
         expect(mayStart(reason!=nullptr,false,750)==(mask==0),"classified idle gate");
     }
+    const Time delays[]={750,3000,6000,12000,15000};
+    for(unsigned count=0;count<=100;++count){
+        const auto expected=delays[count<4?count:4];
+        expect(retryIdleMs(count)==expected,"retry delay sequence and cap");
+        expect(nextInterruptions(count)==(count<4?count+1:4),"bounded interrupt count");
+        expect(!mayRetry(true,expected-1,count),"not before continuous idle deadline");
+        expect(mayRetry(true,expected,count),"eligible exactly at deadline");
+        expect(!mayRetry(false,expected+10000,count),"foreground gate always wins");
+        expect(!mayRetry(true,-1,count),"invalid idle clock");
+    }
+    expect(nextInterruptions(std::numeric_limits<unsigned>::max())==4,"no overflow");
+    expect(!mayRetry(true,750,1)&&mayRetry(true,750,0),"cooling source cannot block new source");
+    expect(!mayRetry(true,2999,1)&&mayRetry(true,3000,1),"fresh continuous idle after interruption");
     std::mt19937 rng(20261201u);
     for(int i=0;i<50000;++i){
         const Time idle=Time(rng()%3001)-1,bytes=1+rng()%536870912,entries=1+rng()%120000;
