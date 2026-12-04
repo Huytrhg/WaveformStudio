@@ -32,6 +32,7 @@
 #include <QPixmap>
 #include <QPaintEvent>
 #include <QPolygon>
+#include <QRegion>
 #include <QSizePolicy>
 #include <QtMath>
 #include <vector>
@@ -929,6 +930,9 @@ bool TimelineWidget::modelMatches(const State &state) const
 void TimelineWidget::recordHistory()
 {
     selectedGap_.reset();
+    // All committed clip/track changes (including project replacement)
+    // pass here before painting. Drop the old derived geometry.
+    invalidatePaintIndexes();
     // No-op edits must not eat an Undo step or clear an existing Redo branch.
     if (historyIndex >= 0 && historyIndex < history.size() && modelMatches(history[historyIndex])) {
         emit historyChanged(canUndo(), canRedo()); return;
@@ -954,6 +958,7 @@ void TimelineWidget::restoreHistoryState()
     suspendFollow("timeline-history");
     resetDrag();
     tracks = history[historyIndex].tracks;
+    invalidatePaintIndexes();
     duration = history[historyIndex].duration;
     selectId(history[historyIndex].selectedId);
     playhead = qBound<qint64>(0, playhead, duration);
@@ -1238,22 +1243,84 @@ void TimelineWidget::resizeContent()
     if(size()!=QSize(w,h))resize(w,h);
 }
 
+void TimelineWidget::setPaintProfilingEnabled(bool enabled)
+{
+    if(enabled && !paintProfiling_)paintProfile_={};
+    paintProfiling_=enabled;
+}
+
+void TimelineWidget::invalidatePaintIndexes()
+{
+    paintIndexes_.clear();
+    paintIndexScale_=0;
+}
+
+void TimelineWidget::ensurePaintIndexes()
+{
+    if(paintIndexScale_==scale && paintIndexes_.size()==std::size_t(tracks.size()))return;
+    QElapsedTimer clock;
+    if(paintProfiling_)clock.start();
+    paintIndexes_.clear();
+    paintIndexes_.resize(std::size_t(tracks.size()));
+    const auto &model=std::as_const(tracks);
+    for(int r=0;r<model.size();++r){
+        std::vector<WfsTimelinePaint::Span> spans;
+        spans.reserve(std::size_t(model[r].clips.size()));
+        for(const auto &clip:model[r].clips)
+            spans.push_back(WfsTimelinePaint::clipSpan(clip.start,clip.start+clip.duration,scale,labelW));
+        paintIndexes_[std::size_t(r)].rebuild(spans);
+    }
+    paintIndexScale_=scale;
+    if(paintProfiling_){
+        ++paintProfile_.indexRebuilds;
+        paintProfile_.indexBuildNs+=clock.nsecsElapsed();
+    }
+}
+
+namespace {
+std::vector<WfsTimelinePaint::Span> dirtyColumns(const QRegion &region)
+{
+    std::vector<WfsTimelinePaint::Span> spans;
+    spans.reserve(std::size_t(region.rectCount()));
+    for(const QRect &r:region)
+        spans.push_back({r.left(),WfsTimelinePaint::Position(r.right())+1});
+    return WfsTimelinePaint::mergeSpans(std::move(spans));
+}
+}
+
 void TimelineWidget::paintEvent(QPaintEvent *event)
 {
+    const bool profile=paintProfiling_;
+    QElapsedTimer paintClock;
+    if(profile)paintClock.start();
+    const QRegion &dirtyRegion=event->region();
+    ensurePaintIndexes();
+    const auto &model=std::as_const(tracks);
+    const quint64 selectedPartner=selectionValid()?model[selectedTrack].clips[selectedClip].linkedId:0;
     QPainter painter(this);
-    painter.setClipRegion(event->region());
+    painter.setClipRegion(dirtyRegion);
     painter.fillRect(rect(), QColor("#17191E"));
     painter.fillRect(QRect(0, 0, width(), rulerH), QColor("#22252B"));
     painter.setFont(QFont("Segoe UI", 8));
     const int spacing=qMax(80,QFontMetrics(painter.font()).horizontalAdvance(QStringLiteral("720:00"))+16);
     const qint64 step=WfsTimelineView::rulerStep(scale,spacing);
-    const QRect dirtyBounds=event->region().boundingRect();
-    const qint64 firstTick=(xToTime(dirtyBounds.left()-100)/step)*step;
-    const qint64 visibleEnd=qMin(qMin(maxTime,duration+30000),xToTime(dirtyBounds.right()+100)+step);
-    for (qint64 time = firstTick; time <= visibleEnd; time += step) {
-        const int x = qRound(timeToX(time));
+    // Do not use the bounding box of disjoint old/new playhead strips:
+    // a distant seek otherwise walks the entire ruler between them.
+    const QRect dirtyBounds=dirtyRegion.boundingRect();
+    std::vector<WfsTimelinePaint::Span> tickRanges;
+    for(const auto &span:dirtyColumns(dirtyRegion)){
+        const qint64 first=xToTime(span.start-100)/step;
+        const qint64 end=qMin(qMin(maxTime,duration+30000),xToTime(span.end-1+100)+step);
+        if(first<=end/step)tickRanges.push_back({first,end/step+1});
+    }
+    std::vector<qint64> ticks;
+    for(const auto &span:WfsTimelinePaint::mergeSpans(std::move(tickRanges)))
+        for(auto i=span.start;i<span.end;++i)ticks.push_back(i*step);
+    if(profile)paintProfile_.rulerTicks+=qint64(ticks.size());
+    if(dirtyRegion.intersects(QRect(0,0,width(),rulerH))){
         painter.setPen(QColor("#AAB1BC"));
-        painter.drawText(x + 4, 18, QString::fromStdString(WfsTimelineView::rulerLabel(time,step)));
+        for(const auto time:ticks)
+            painter.drawText(qRound(timeToX(time))+4,18,QString::fromStdString(WfsTimelineView::rulerLabel(time,step)));
     }
     const bool editing = mode == MoveClip || mode == TrimStart || mode == TrimEnd;
     struct AudioOutline {QRect box;qreal opacity;QColor color;};
@@ -1262,9 +1329,10 @@ void TimelineWidget::paintEvent(QPaintEvent *event)
         const int y = rulerH + track * rowH;
         const QRect box(qRound(timeToX(clip.start)), y + 5,
                         WfsAlignment::clipWidth(clip.start,clip.start+clip.duration,scale,labelW), rowH - 10);
-        if(!event->region().intersects(box.adjusted(-2,-2,2,2)))return;
+        if(!dirtyRegion.intersects(box.adjusted(-2,-2,2,2)))return;
+        if(profile)++paintProfile_.clipsDrawn;
         painter.save(); painter.setOpacity(opacity);
-        const bool audio=tracks[track].kind=="Audio";
+        const bool audio=model[track].kind=="Audio";
         if(audio){
             // Keep the full waveform area. Only selected audio receives
             // the external one-pixel outline, painted after neighboring clips.
@@ -1287,16 +1355,17 @@ void TimelineWidget::paintEvent(QPaintEvent *event)
                 const auto &peaks=it.value();
                 const QRect visible=area.intersected(painter.viewport()).intersected(rect());
                 painter.setPen(QColor("#b6f0ce"));
-                // 100-ms source bins; paint only the dirty/visible range, not the whole project.
-                const QRect dirty=visible.intersected(event->region().boundingRect());
-                const int from=dirty.left();
-                const int to=dirty.isEmpty()?from-1:dirty.right();
-                for(int x=from;x<=to && !area.isEmpty();++x){
-                    const qint64 source=clip.sourceIn+qint64((x-box.left())*1000.0/scale);
-                    const qint64 bin=source/100;
-                    if(bin<0 || bin>=peaks.size())continue;
-                    const int amp=qRound(qBound(0.0f,peaks[int(bin)],1.0f)*area.height()/2.0);
-                    painter.drawLine(x,area.center().y()-amp,x,area.center().y()+amp);
+                // Same source bins and amplitudes, but visit the union of
+                // actual dirty columns rather than the gap between strips.
+                for(const auto &span:dirtyColumns(dirtyRegion.intersected(visible))){
+                    if(profile)paintProfile_.waveformColumns+=span.end-span.start;
+                    for(int x=int(span.start);x<span.end;++x){
+                        const qint64 source=clip.sourceIn+qint64((x-box.left())*1000.0/scale);
+                        const qint64 bin=source/100;
+                        if(bin<0 || bin>=peaks.size())continue;
+                        const int amp=qRound(qBound(0.0f,peaks[int(bin)],1.0f)*area.height()/2.0);
+                        painter.drawLine(x,area.center().y()-amp,x,area.center().y()+amp);
+                    }
                 }
             }
             painter.restore();
@@ -1326,9 +1395,11 @@ void TimelineWidget::paintEvent(QPaintEvent *event)
         // Non-audio clip outlines and all existing trim hit areas are retained.
         painter.restore();
     };
-    for (int r = 0; r < tracks.size(); ++r) {
-        const Track &track = tracks[r]; const int y = rulerH + r * rowH;
+    for (int r = 0; r < model.size(); ++r) {
+        const Track &track = model[r]; const int y = rulerH + r * rowH;
         if(y+rowH<dirtyBounds.top() || y>dirtyBounds.bottom())continue;
+        const QRegion rowDirty=dirtyRegion.intersected(QRect(0,y,width(),rowH));
+        if(rowDirty.isEmpty())continue;
         painter.fillRect(QRect(0, y, labelW, rowH), r==selectedTrack ? QColor("#343e4c") : QColor("#22262D"));
         painter.fillRect(QRect(labelW, y, width()-labelW, rowH), QColor("#191C22"));
         if(r==selectedTrack&&selectedGap_){
@@ -1336,9 +1407,10 @@ void TimelineWidget::paintEvent(QPaintEvent *event)
             if(right>left)painter.fillRect(QRect(left,y+5,right-left,rowH-10),QColor("#354458"));
         }
         painter.setPen(QColor("#30343D"));
-        for (qint64 time = firstTick; time <= visibleEnd; time += step) {
+        for (const auto time:ticks) {
             const int x = qRound(timeToX(time)); painter.drawLine(x, y, x, y+rowH);
         }
+        if(rowDirty.intersects(QRect(0,y,labelW,rowH))){
         painter.setPen(QColor("#D9DEE7"));
         painter.drawText(QRect(6,y+2,46,20), Qt::AlignVCenter | Qt::AlignLeft,
             QFontMetrics(painter.font()).elidedText(track.name, Qt::ElideRight, 44));
@@ -1357,19 +1429,26 @@ void TimelineWidget::paintEvent(QPaintEvent *event)
         control(74, track.visible ? QStringLiteral("V") : QStringLiteral("H"), track.visible);
         if (track.kind=="Audio")
             control(94, track.enabled ? QStringLiteral("\u266A") : QStringLiteral("\u00D7"), track.enabled);
+        }
         painter.setPen(QColor("#30343D")); painter.drawLine(0,y+rowH-1,width(),y+rowH-1);
-        for (int j = 0; j < track.clips.size(); ++j) {
+        const auto candidates=paintIndexes_[std::size_t(r)].candidates(dirtyColumns(rowDirty));
+        if(profile){
+            paintProfile_.clipUniverse+=track.clips.size();
+            paintProfile_.clipCandidates+=qint64(candidates.size());
+        }
+        for(const auto index:candidates){
+            const int j=int(index);
             qreal opacity = !track.visible || !track.enabled ? 0.32 : 1.0;
             const bool selected = (r == selectedTrack && j == selectedClip) ||
-                (selectionValid() && tracks[selectedTrack].clips[selectedClip].linkedId==track.clips[j].id);
+                (selectedPartner && selectedPartner==track.clips[j].id);
             if (editing && selected) opacity *= 0.35;
             drawClip(track.clips[j], r, selected, opacity, false);
         }
     }
-    if (editing && dragTargetTrack >= 0 && dragTargetTrack < tracks.size())
+    if (editing && dragTargetTrack >= 0 && dragTargetTrack < model.size())
         drawClip(dragPreview, dragTargetTrack, true, 0.72, true);
     if(editing && dragOriginal.linkedId){int t=-1,i=-1;if(locateClip(dragOriginal.linkedId,t,i)){
-        Clip ghost=tracks[t].clips[i];ghost.start=dragPreview.start;ghost.duration=dragPreview.duration;ghost.sourceIn=dragPreview.sourceIn;
+        Clip ghost=model[t].clips[i];ghost.start=dragPreview.start;ghost.duration=dragPreview.duration;ghost.sourceIn=dragPreview.sourceIn;
         drawClip(ghost,t,true,0.72,true);}}
     // Exterior stroke: never reduce the selected clip's waveform rect.
     // At touching clips the vertical stroke serves as a one-pixel divider.
@@ -1406,6 +1485,13 @@ void TimelineWidget::paintEvent(QPaintEvent *event)
         QPen guide(QColor("#e6e8ec"),1,Qt::DashLine);
         guide.setCosmetic(true);painter.setPen(guide);
         painter.drawLine(cutGuideX_,0,cutGuideX_,height());
+    }
+    if(profile){
+        painter.end();
+        const auto ns=paintClock.nsecsElapsed();
+        ++paintProfile_.events;
+        paintProfile_.totalPaintNs+=ns;
+        paintProfile_.maxPaintNs=qMax(paintProfile_.maxPaintNs,ns);
     }
 }
 

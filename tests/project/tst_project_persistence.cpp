@@ -715,6 +715,54 @@ private slots:
         QCOMPARE(w->playheadPosition(),qint64(1790000));
         QCOMPARE(seek.count(),0);QCOMPARE(scrub.count(),0);QVERIFY(!w->canUndo());
     }
+    void indexedPaintTracksCommittedGeometry(){
+        QTemporaryDir dir;auto doc=sample(dir.path());QString error;
+        const auto prototype=doc.timeline.tracks[0].clips.front();
+        doc.timeline.tracks[0].clips.clear();
+        for(int i=0;i<1000;++i){
+            auto clip=prototype;clip.id=i+1;clip.timing={i*4000,4000,0,30000};
+            doc.timeline.tracks[0].clips.push_back(clip);
+        }
+        doc.timeline.duration=4000000;doc.timeline.zoom=240;doc.timeline.playhead=1000000;
+        QScrollArea area;auto *w=new TimelineWidget;
+        area.setWidgetResizable(false);area.setWidget(w);area.resize(640,240);w->bindScrollArea(&area);
+        area.show();QCoreApplication::processEvents();
+        w->setPaintProfilingEnabled(true);
+        QVERIFY2(w->restoreProjectTimeline(doc.timeline,&error),qPrintable(error));
+        auto *bar=area.horizontalScrollBar();bar->setValue(240000);
+        w->update();QCoreApplication::processEvents();
+        const auto stats=[&]{return w->resourceSnapshot().value("paint").toObject();};
+        const auto first=stats();
+        QVERIFY(first.value("events").toInteger()>0);
+        QVERIFY(first.value("indexRebuilds").toInteger()>0);
+        QVERIFY(first.value("clipUniverse").toInteger()>=1000);
+        QVERIFY(first.value("clipCandidates").toInteger()<first.value("clipUniverse").toInteger());
+        const auto rebuilds=first.value("indexRebuilds").toInteger();
+        w->setPlayhead(1000100);w->update();QCoreApplication::processEvents();
+        QCOMPARE(stats().value("indexRebuilds").toInteger(),rebuilds);
+        w->zoomBy(0.8);w->update();QCoreApplication::processEvents();
+        QVERIFY(stats().value("indexRebuilds").toInteger()>rebuilds);
+        auto count=stats().value("indexRebuilds").toInteger();
+        w->selectClip(0,0);QVERIFY(w->setSelectedClipTiming(0,3000,&error));
+        w->update();QCoreApplication::processEvents();
+        QVERIFY(stats().value("indexRebuilds").toInteger()>count);
+        count=stats().value("indexRebuilds").toInteger();
+        w->undo();w->update();QCoreApplication::processEvents();
+        QVERIFY(stats().value("indexRebuilds").toInteger()>count);
+        count=stats().value("indexRebuilds").toInteger();
+        w->redo();w->update();QCoreApplication::processEvents();
+        QVERIFY(stats().value("indexRebuilds").toInteger()>count);
+        auto empty=emptyDocument();
+        QVERIFY(w->restoreProjectTimeline(empty.timeline,&error));
+        w->update();QCoreApplication::processEvents();
+        const auto before=stats().value("clipCandidates").toInteger();
+        w->update();QCoreApplication::processEvents();
+        QCOMPARE(stats().value("clipCandidates").toInteger(),before);
+        w->setPaintProfilingEnabled(false);
+        const auto events=stats().value("events").toInteger();
+        w->update();QCoreApplication::processEvents();
+        QCOMPARE(stats().value("events").toInteger(),events);
+    }
     void idsAndNavigationFingerprint() {
         QTemporaryDir dir;auto doc=sample(dir.path());doc.timeline.tracks[0].clips[0].id=9007199254740993ULL;
         doc.timeline.selectedId=9007199254740993ULL;Document loaded;QString error;
