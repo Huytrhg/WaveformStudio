@@ -62,15 +62,17 @@ with tempfile.TemporaryDirectory(prefix="wfs-proxy-pts-") as tmp:
             label = kind + ("-flip" if rotate else "-plain")
             filters = "showinfo@wfs_source=checksum=0," + ("hflip,vflip," if rotate else "") + vf
             packs = {}
-            for mode, tb_args in (("default", []), ("coarse", ["-enc_time_base:v", "1:30"]),
-                                  ("fine", ["-enc_time_base:v", "1:1000000"])):
+            for mode, tb_args, quality in (("default", [], 5),
+                                           ("coarse", ["-enc_time_base:v", "1:30"], 5),
+                                           ("fine", ["-enc_time_base:v", "1:1000000"], 5),
+                                           ("fine-q20", ["-enc_time_base:v", "1:1000000"], 20)):
                 pack = root / (label + "-" + mode + ".mjpg")
                 log = root / (label + "-" + mode + ".log")
                 result = run([args.ffmpeg, "-hide_banner", "-nostdin", "-nostats", "-y",
                               "-loglevel", "info", "-xerror", "-threads", "1", "-filter_threads", "1",
                               "-copyts", "-noautorotate", "-i", src, "-map", "0:v:0", "-an", "-sn", "-dn",
                               "-vf", filters, "-fps_mode", "passthrough", *tb_args,
-                              "-c:v", "mjpeg", "-threads", "1", "-q:v", "5", "-pix_fmt", "yuvj420p",
+                              "-c:v", "mjpeg", "-threads", "1", "-q:v", str(quality), "-pix_fmt", "yuvj420p",
                               "-fs", "536870913", "-f", "mjpeg", pack], check=False)
                 log.write_text(result.stderr, encoding="utf-8")
                 if irregular and mode == "coarse":
@@ -96,4 +98,7 @@ with tempfile.TemporaryDirectory(prefix="wfs-proxy-pts-") as tmp:
                 packs[mode] = pack.read_bytes()
             if not irregular:
                 assert packs["fine"] == packs["default"] == packs["coarse"], label
-print("PASS FFmpeg timestamp regression (VFR collision, complete index, CFR byte parity)")
+            # Q20 is a bounded additional quantizer, not a timing change.
+            # The same source PTS and strict index checks above must pass.
+            assert len(packs["fine-q20"]) <= len(packs["fine"]), label
+print("PASS FFmpeg timestamp regression (VFR collision, Q20 index, CFR byte parity)")
