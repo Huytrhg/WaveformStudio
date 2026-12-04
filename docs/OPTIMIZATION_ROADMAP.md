@@ -11,13 +11,74 @@ Development branch: feature/b4.3.3-gaussian-glow-filled
 |---|---|---|---|
 | OPT-1 | Core Performance & Profiling | Optimize FFT, clip lookup and Export; add performance statistics. | Accepted as the working baseline for the reported tests; hotfix published. |
 | OPT-2 | Preview / Export Consistency | Align effects, colors, animation and audio response. | Accepted in agreed scope: OPT-2.1a accepted by user 2026-11-30 at runtime dc0d8b0 (Loading fixed, smoother Preview; Hybrid 27.8 rolling paint FPS, no GPU errors). OPT-2.1b accepted by user 2026-11-30 at 2854e77 (shared Spectrum state, Sensitivity and full six-item checklist). Shared Overlay Timing & Response accepted by user 2026-11-30 at 6b067bf (all six checklist items). Visual Consistency shared Bars/Particles shapes and Qt emit hotfix accepted by user 2026-11-30 at a1acc6e; both renderers visible and all six visual checklist items OK. Edge Glow & Bokeh Visual Consistency accepted by user 2026-11-30 at bd6a760 (all six checklist items); Filled & Lines Glow Optimization accepted by user 2026-11-30 at 69c4a3f (all seven checklist items); Timeline overlap handoff and thin clip borders accepted at 0ff628e (7/7, brief boundary Loading remains); brief boundary hold candidate 3d4f391 failed reported transition tests; Running Handoff Clock Recovery accepted by user 2026-11-30 at fc7ebe8 (all six items, including always-on Snap; no persistent Loading in reported cases, not gapless); Keyframes, Animation & A/V Consistency user-confirmed OK; OPT-2.3 Instant Seek & Seamless Playback approved, first candidate c8c42dd insufficient UX improvement; active image preload 032ada6 also insufficient; indexed proxy 2acfefe Seek/scrub user-confirmed very smooth after ready; OPT-2.3b Dual Decoder Promotion and Standby Stabilization ACCEPTED 2026-12-01 at 9d7c586 (3/3 targeted retests, including large overlap); OPT-2.3c diagnostics d63ab64 measured continuous audio epoch through five cuts; post-promotion software clock offset up to 184ms; Boundary Clock Compensation 375d84f one effective measured rate pulse; one reused standby fallback; Standby Decoder Recovery 84828b4 measured 14/15 promotions in three runs, one fresh retry also failed at adjacent frame; OPT-2.3c ACCEPTED 2026-12-01 at 47f8466: three full runs, 15/15 promotions and 18/18 interior cuts without fallback or boundary audio reset, five successful compensation pulses, user confirms smooth video/audio; direct detour return not independently successful, fresh recovery succeeded. Automatic Proxy Preparation & Status ACCEPTED 2026-12-02 at 0dfcfb1 (8/8, actual q5->9->15 recovery and successful project lifecycle retest); OPT-2.3d ACCEPTED at d1e8163; P1-P6 user PASS with earlier Lines reservation now resolved. OPT-2 ACCEPTED at d43190b on 2026-12-02 (R1-R5 PASS); Workspace Interaction Polish ACCEPTED at 85ef2c5 (U1-U5 PASS); Timeline Selection & Ripple Delete ACCEPTED at 21fdc73 (T1-T4 PASS, 2026-12-02); latest accepted baseline 21fdc73; OPT-3 ready to begin when requested, not started. NV12 conversion unchanged. |
-| OPT-3 | GPU Export Acceleration | Accelerate compositing, reduce CPU/GPU transfers, leverage Intel Quick Sync. | Next planned phase; OPT-2 and workspace follow-ups accepted. Start from 21fdc73 when requested; implementation not started. |
-| OPT-4 | Long Project Optimization | Manage cache, RAM, Timeline and Audio for long projects. | Planned. |
+| OPT-3 | GPU Export Acceleration | Accelerate compositing, reduce CPU/GPU transfers, leverage Intel Quick Sync. | Completed working phase; OPT-4 descends from release checkpoint ce50d59. Historical OPT-3 benchmark details are not reconstructed here. |
+| OPT-4 | Long Project Optimization | Manage cache, RAM, Timeline and Audio for long projects. | Active; accepted runtime 10b0b63; OPT-4.3b candidate 63368b6 pending. See current checkpoint below. |
 | OPT-5 | Stability & Release | Stress testing, error handling, project recovery and release preparation. | Planned. |
 
 Do not rename the phases or replace OPT-2 with a speed-only optimization pass.
 OPT-1 acceptance is not a claim that all media, effect combinations or long
 projects have passed release qualification. See OPT1_ACCEPTANCE_2026-11-29.md.
+
+## Current roadmap checkpoint — 2026-12-04 (Asia/Ho_Chi_Minh)
+
+The user supplied the original adjusted OPT-4 roadmap screenshot on 2026-12-04
+and confirmed they will update/test the OPT-4.3b candidate. This restores
+the agreed sequence; the candidate's paint/viewport work is a subset of the
+agreed many-clips-and-keyframes scope. Do not advance to OPT-4.4 before
+OPT-4.3b is accepted.
+
+Latest accepted runtime/rollback: `10b0b63` (Build and F1–F4 PASS, user report).
+Current runtime candidate: `63368b6` (Windows build and runtime pending).
+Full-source candidate branch: `delivery/opt4.3b-timeline-paint`.
+Application-build-only ZIP: https://github.com/Huytrhg/WaveformStudio/archive/3bfd09df8b32ec42efe7593ac8a0783bf2ee103c.zip
+(apply over `10b0b63`; never merge archive-only tree).
+
+| Step | Scope | Status / priority |
+|---|---|---|
+| OPT-4.1 | Resource Profiling | Data collected / accepted (`fa11663`) |
+| OPT-4.2a | Project Resource Lifecycle & Preview Reset | Accepted (`b7f127c`) |
+| OPT-4.2b | Proxy Compatibility & Idle Preparation | Accepted via scoped follow-ups |
+| OPT-4.2b.2 | Rotation Compatibility & Idle Retry | Accepted (`e5fdf4d`) |
+| OPT-4.2b.3 | Proxy Timestamp Compatibility | Accepted (`8cb6607`) |
+| OPT-4.2b.4 | Proxy Budget & Cache Retention | Accepted (`d6abe48`) |
+| OPT-4.3a | Fit Timeline & Follow Playhead | Accepted with recovery follow-up |
+| OPT-4.3a.1 | Follow Playhead Recovery | Build + F1–F4 PASS (`10b0b63`) |
+| OPT-4.3b | Timeline with many clips and keyframes | Active candidate `63368b6`; pending build/runtime and keyframe-heavy validation |
+| OPT-4.4 | Audio, Waveform and FFT | Next after OPT-4.3b acceptance |
+| OPT-4.5 | Long Playback & Export | Planned |
+| OPT-4.6 | Regression & Final Acceptance | Last step of OPT-4 |
+
+Acceptance at `10b0b63` follows the user-reported Windows results. The supplied
+Follow trace contains manual-scroll suspension, idle-timeout recovery, follow
+scrolling after zoom/fit, and clip boundary playback; no new independent Windows
+build or universal performance claim. Preserve prior accepted behavior.
+
+For OPT-4.3b, run the existing P1–P5 checklist and additionally exercise a
+representative many-clip, dense-keyframe timeline: paint/seek/zoom, edits and
+Undo/Redo, Save/Open, and animation parity in Preview/Export. Record actual
+clip/keyframe counts and WFS-OPT4.1 timeline.paint counters; do not infer FPS
+from synthetic candidate counts. Only implement additional keyframe changes
+if evidence warrants them. OPT-4.4–4.6 retain their original titles; detailed
+scope and acceptance criteria will be established before implementing each.
+
+## OPT-5 — Stability & Release
+
+Original agreed scope (2026-11-29): stress testing, error handling, project
+recovery and release preparation. Begin only after OPT-4.6 acceptance.
+The following subdivisions are a **proposed working outline**, not previously
+agreed substeps or authorization to implement new features:
+
+| Proposed step | Scope |
+|---|---|
+| OPT-5.1 | Stress & endurance testing: long sessions, repeated project open/close, playback/export/cancel, resource growth |
+| OPT-5.2 | Error handling: missing or unsupported media, disk/write failures, decoder/encoder failures, safe cancellation and fallback |
+| OPT-5.3 | Project recovery & data integrity: review Save/Open, interrupted saves and recovery behavior; propose scoped fixes only as needed |
+| OPT-5.4 | Release preparation: Release build, Windows deployment/dependencies, versioning and clean-machine smoke tests |
+| OPT-5.5 | Final release acceptance: regression checklist, documented limitations and frozen release/rollback baseline |
+
+Detailed OPT-5 priorities, release packaging choices and acceptance criteria
+remain to be confirmed after OPT-4; no release readiness or new recovery
+feature is implied.
 
 ## Agreed delivery workflow
 

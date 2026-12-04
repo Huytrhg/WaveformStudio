@@ -1,13 +1,34 @@
 # WaveformStudio - conversation handoff and continuation checkpoint
 
-Last updated: 2026-12-02 (Asia/Ho_Chi_Minh)
+Last updated: 2026-12-04 (Asia/Ho_Chi_Minh)
 Repository: Huytrhg/WaveformStudio
 Authoritative development branch: feature/b4.3.3-gaussian-glow-filled
 Read this document and docs/OPTIMIZATION_ROADMAP.md before continuing. Fetch
 the current branch HEAD and verify the source; this note is not a substitute
 for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37a3520f05f6dde4edbb.
-Latest accepted runtime: 21fdc737949b5858b50c8af249cdece405c18217 (Timeline Selection & Ripple Delete; T1-T4 PASS by user, 2026-12-02; see TIMELINE_SELECTION_RIPPLE_DELETE.md). Workspace U1-U5 accepted at 85ef2c5; OPT-2 accepted at d43190b.
-Current test candidate: none. Next planned phase: OPT-3 GPU Export Acceleration, starting from accepted 21fdc73 when requested. OPT-3 implementation not started.
+Latest accepted runtime: 10b0b638a69d32a2649f95ab5cbc88555b3cb956
+(OPT-4.3a.1; Build and F1–F4 PASS by user report).
+Current test candidate: 63368b66270836ff6c0c3692afac9658d45d73fc
+(OPT-4.3b Timeline with many clips and keyframes; paint/viewport subset).
+Full-source candidate branch: delivery/opt4.3b-timeline-paint. The historical
+feature branch is behind this full-source lineage; do not silently reset
+or force-push it. Apply only the five changed/new application build files:
+https://github.com/Huytrhg/WaveformStudio/archive/3bfd09df8b32ec42efe7593ac8a0783bf2ee103c.zip
+over 10b0b63. Never merge that archive-only snapshot.
+The original OPT-4 sequence is restored from the user-supplied screenshot:
+OPT-4.1 Resource Profiling; OPT-4.2a Project Resource Lifecycle & Preview Reset;
+OPT-4.2b Proxy Compatibility & Idle Preparation (including accepted .2–.4
+follow-ups); OPT-4.3a Fit Timeline & Follow Playhead (accepted with .1);
+OPT-4.3b Timeline with many clips and keyframes; OPT-4.4 Audio, Waveform and
+FFT; OPT-4.5 Long Playback & Export; OPT-4.6 Regression & Final Acceptance.
+Await OPT-4.3b P1–P5 plus representative dense-keyframe validation before
+advancing. OPT-5 Stability & Release: stress testing, error handling,
+project recovery and release preparation. Proposed OPT-5 substeps are
+documented in OPTIMIZATION_ROADMAP.md, not yet confirmed or implemented.
+Historical notes below retain their original chronology and may contain
+outdated status statements; use this checkpoint for current status.
+OPT-3 release checkpoint ce50d59 is an ancestor of the current runtime.
+Earlier accepted workspace and OPT-2 milestones: 21fdc73, 85ef2c5, d43190b.
 Earlier accepted OPT-2.3c: 47f8466bce01e963e3ed8b9729582a4067692ddb.
 Earlier accepted OPT-2.3b runtime: 9d7c58606682754b54093022f56306b9f300ee89.
 Acceptance: OPT2_3C_CONTINUOUS_TIMELINE_AV_CLOCK_ACCEPTANCE_2026-12-01.md.
@@ -111,7 +132,7 @@ exit criteria). This acceptance update is documentation only.
   Preview acceptance, one QSV smoke test is enough unless new evidence
   requires more. Do not advance to the next roadmap step without acceptance.
 
-## Roadmap and stable baseline
+## Historical roadmap and stable baseline (superseded by current checkpoint above)
 
 1. OPT-1 Core Performance & Profiling: accepted for user-tested export paths.
    Preserve the bounded loopback TCP raw-video decoder transport and Qt Network

@@ -1,9 +1,12 @@
 # OPT-4.3b — Timeline Paint & Viewport Optimization
 
 Baseline: 10b0b63 (OPT-4.3a.1 Build, F1–F4 PASS by user report).
-The repository roadmap at this baseline has no named step after OPT-4.3a.
-This candidate selects a scoped viewport-paint optimization as the next step,
+The original adjusted roadmap, restored from the user's screenshot on
+2026-12-04, names OPT-4.3b "Timeline with many clips and keyframes."
+This candidate is a scoped viewport-paint optimization within that step,
 not a retune of decoder, encoder, Follow, cache, waveform sampling or editing.
+The user confirmed they will test this candidate. Full step acceptance
+requires representative many-clip and dense-keyframe validation too.
 
 ## Changes
 - Derived per-track raster interval index, reusing the existing interval
@@ -47,6 +50,11 @@ At detail zoom clipCandidates should be smaller than clipUniverse when
 many clips are outside dirty rows/columns. At Fit it may approach universe.
 Index rebuilds should not rise for stable scale/model playback.
 P5 — Smoke test short export and Playback across cut, no change to A/V.
+Within P1–P5, include a representative dense-keyframe/many-clip project;
+record clip/keyframe counts, verify drawing/selection, seek, animation,
+Undo/Redo, Save/Open and Preview/Export parity. Do not claim keyframe-specific
+optimization beyond the paint changes. Investigate additional bottlenecks
+only if evidence warrants it.
 
 Delivery only new/changed application source and build configuration;
 exclude docs, tests, log and unchanged files from overlay ZIP.
