@@ -49,6 +49,7 @@ qt_add_executable(WaveformStudio
     timelineproxystore.cpp
     timelinewidget.cpp
     timelinewidget.h
+    timelineviewpolicy.h
     timelinecliprules.h
     timelineripple.h
     timelineaudio.h
