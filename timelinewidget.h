@@ -14,6 +14,7 @@
 #include "timelineripple.h"
 
 class QMouseEvent;
+class QScrollArea;
 class QKeyEvent;
 class QContextMenuEvent;
 class QPaintEvent;
@@ -83,7 +84,11 @@ public:
     void addImportedVideoClip(const QString &sourcePath, const QString &name, qint64 duration);
     bool addMediaClip(const QString &track, const QString &sourcePath,
                       const QString &name, qint64 duration);
-    void setPlayhead(qint64 position);
+    void setPlayhead(qint64 position,bool timelineRunning=false);
+    void bindScrollArea(QScrollArea *area);
+    void fitTimeline();
+    void setFollowPlayhead(bool enabled);
+    void endPlaybackFollow();
     qint64 playheadPosition() const { return playhead; }
     void setTimelineDuration(qint64 duration);
     void zoomBy(qreal factor);
@@ -149,6 +154,7 @@ protected:
     void dropEvent(QDropEvent *) override;
     void mouseDoubleClickEvent(QMouseEvent *) override;
     bool event(QEvent *) override;
+    bool eventFilter(QObject *,QEvent *) override;
 
 private:
     struct Clip {
@@ -184,6 +190,12 @@ private:
     qreal timeToX(qint64 time) const;
     qint64 xToTime(qreal x) const;
     void resizeContent();
+    QScrollArea *scrollArea() const;
+    qint64 fitEnd() const;
+    qreal fitScale() const;
+    void applyZoom(qreal nextScale,bool alignStart);
+    void suspendFollow(const char *reason);
+    void followPlayhead();
     int appendTrack(const QString &name, const QString &kind = QString());
     int findTrack(const QString &name) const;
     bool trackNameAvailable(const QString &name, int except = -1) const;
@@ -228,6 +240,7 @@ private:
     quint64 nextClipId = 1;
     qint64 duration = 60000, playhead = 0;
     qreal scale = 48;
+    bool followEnabled_=false,followRunning_=false,followSuspended_=false;
     int labelW = 116, rulerH = 28, rowH = 42;
     int selectedTrack = -1, selectedClip = -1, dragTargetTrack = -1;
     DragMode mode = Idle;
