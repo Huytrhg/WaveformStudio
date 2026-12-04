@@ -8,9 +8,10 @@ the current branch HEAD and verify the source; this note is not a substitute
 for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37a3520f05f6dde4edbb.
 Latest accepted runtime: 10b0b638a69d32a2649f95ab5cbc88555b3cb956
 (OPT-4.3a.1; Build and F1–F4 PASS by user report).
-Current working runtime: 5fafedd62845fbc22d417572804be5f7776d9a96
-(OPT-4.3b.1 Effect Controls / Keyframe Panel Refresh; user K1–K5 PASS, Build not confirmed; P6 pending).
-Full-source candidate branch: delivery/opt4.3b.1-effect-controls.
+Latest functionally accepted UI runtime: 5fafedd62845fbc22d417572804be5f7776d9a96 (K1–K5 PASS; Build not confirmed). P6 not accepted: Split and Trim defects.
+Current test candidate: 7169a6d26cf31b5c2f74b86c8952f586151f2e8a (OPT-4.3b.2a Keyframe Timing Preservation).
+Full-source candidate branch: delivery/opt4.3b.2a-keyframe-timing.
+Latest eight-file overlay: https://github.com/Huytrhg/WaveformStudio/archive/acf3e89e4fa531049872a20c1aff82615565972c.zip over 5fafedd. Never merge the overlay-only tree. Save a backup before saving a new anchored-animation version-8 project; old runtimes cannot read v8.
 Apply six changed/new application build files from
 https://github.com/Huytrhg/WaveformStudio/archive/8035d4b3232d661b8de28c0bce404002ddf9840c.zip
 over 63368b6. The following earlier ZIP is the 63368b6 prerequisite
@@ -1143,3 +1144,6 @@ P6 suggested workload: work on a Save As copy, aim for roughly 50–100 total cl
 
 ## P6 defect report — 2026-12-04
 User reports most checks pass on 5fafedd but Split repeats keyframe animation on the right clip and Trim stretches key times. Log has 40 samples over 192255 ms, 12 clips and 30 keyframes at stop, 1485 paints, 15678 universe, 8478 candidates, 9264004300 total paint ns, 22027100 max ns. At 135–140 s counts change 10/18 to 12/30; this is consistent with copied animation but does not identify the exact operation. P6 remains open. Fix only Split/Trim timing and validate both Video and Effect curves, linked A/V, persistence and shared Preview/Export sampling before advancing.
+
+## OPT-4.3b.2a delivery — 2026-12-04
+See docs/OPT4_3B_2A_KEYFRAME_TIMING.md. Runtime 7169a6d26cf31b5c2f74b86c8952f586151f2e8a, overlay https://github.com/Huytrhg/WaveformStudio/archive/acf3e89e4fa531049872a20c1aff82615565972c.zip (eight build files). 259487 pure C++ checks PASS optimized and ASan/UBSan; Qt build/runtime pending. Preserve earlier accepted rollback 10b0b63 and UI baseline 5fafedd. P6 still open.
