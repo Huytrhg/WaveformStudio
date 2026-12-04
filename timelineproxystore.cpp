@@ -222,6 +222,8 @@ bool validatePack(const QString &path,const std::vector<Entry> &index,
 bool ownedPackBytes(const QString &path,qint64 &bytes)
 {
     bytes=0;
+    const QFileInfo directory(path);
+    if(!directory.isDir() || directory.isSymLink() || !directory.isReadable())return false;
     const QDir sub(path);
     for(const auto &file:sub.entryInfoList(QDir::AllEntries|QDir::NoDotAndDotDot|QDir::Hidden|QDir::System)){
         if(file.isSymLink() || !file.isFile() ||
@@ -306,7 +308,9 @@ TimelineProxyStore::Result TimelineProxyStore::prepare(Source source,
     Result result;result.source=source;
     QElapsedTimer timer;timer.start();
     const auto fail=[&](const QString &reason){result.reason=reason;result.elapsedMs=timer.elapsed();return result;};
-    if(!sameFile(source) || cancel->load())return fail("source-changed");
+    if(cancel->load())return fail("cancelled");
+    if(!QFileInfo(localPath(source)).isFile())return fail("source-missing");
+    if(!sameFile(source))return fail("source-changed");
     const auto cache=QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
     if(cache.isEmpty())return fail("cache-location");
     const QString rootPath=QDir(cache).filePath("wfs-indexed-proxy-v1");
@@ -642,7 +646,8 @@ QString TimelineProxyStore::poll(bool allowStart,qint64 idleMs){
             <<"retryable="<<wanted<<"workerReason="<<result.reason;
         if(WfsProxyJobs::mayPublish(cancelled,wanted)){
             interruptions_.erase(key(result.source));
-            // A new job may have evicted earlier resident packs.
+            // Recheck external file changes; own reservation excludes
+            // all desired packs in the job's protection snapshot.
             refreshReady();
             if(result.index){
                 const auto reason=residentFailure(result);
