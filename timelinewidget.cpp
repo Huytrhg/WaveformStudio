@@ -38,6 +38,7 @@
 
 namespace {
 constexpr qint64 maxTime = TimelineClipRules::MaxTimeMs;
+constexpr qint64 followManualIdleMs = 2000;
 void setError(QString *out, const QString &text) { if (out) *out = text; }
 QCursor makeTrimCursor()
 {
@@ -979,8 +980,9 @@ void TimelineWidget::bindScrollArea(QScrollArea *area)
     auto *bar=area->horizontalScrollBar();
     // User actions, not valueChanged: programmatic follow, restore and zoom
     // must not feed back into the manual-scroll suspension.
-    connect(bar,&QScrollBar::sliderPressed,this,[this]{suspendFollow("manual-scroll");});
-    connect(bar,&QScrollBar::actionTriggered,this,[this](int){suspendFollow("manual-scroll");});
+    connect(bar,&QScrollBar::sliderPressed,this,&TimelineWidget::suspendFollowForManualScroll);
+    connect(bar,&QScrollBar::sliderReleased,this,&TimelineWidget::suspendFollowForManualScroll);
+    connect(bar,&QScrollBar::actionTriggered,this,[this](int){suspendFollowForManualScroll();});
     resizeContent();
 }
 
@@ -999,31 +1001,58 @@ void TimelineWidget::setFollowPlayhead(bool enabled)
 {
     if(followEnabled_==enabled)return;
     followEnabled_=enabled;
-    followSuspended_=false;
-    qInfo().noquote()<<"WFS-OPT4.3a follow"<<"state="<<(enabled?"enabled":"disabled");
+    clearFollowHold();
+    qInfo().noquote()<<"WFS-OPT4.3a.1 follow"<<"state="<<(enabled?"enabled":"disabled")<<"reason= user-toggle";
     if(enabled && followRunning_)followPlayhead();
+}
+
+void TimelineWidget::clearFollowHold()
+{
+    followHold_=FollowHold::None;
+    followManualIdle_.invalidate();
 }
 
 void TimelineWidget::endPlaybackFollow()
 {
     followRunning_=false;
-    followSuspended_=false;
+    clearFollowHold();
 }
 
 void TimelineWidget::suspendFollow(const char *reason)
 {
-    if(followEnabled_ && followRunning_ && !followSuspended_){
-        followSuspended_=true;
-        qInfo().noquote()<<"WFS-OPT4.3a follow state= suspended reason="<<reason;
-    }
+    // Editing/scrubbing/menu holds retain the existing explicit-resume policy.
+    // In particular, a subsequent scrollbar action must not turn an edit hold
+    // into an automatic resume while the user's Timeline interaction is active.
+    if(!followEnabled_ || !followRunning_ || followHold_==FollowHold::TimelineInteraction)return;
+    followHold_=FollowHold::TimelineInteraction;
+    followManualIdle_.invalidate();
+    qInfo().noquote()<<"WFS-OPT4.3a.1 follow state= suspended reason="<<reason;
+}
+
+void TimelineWidget::suspendFollowForManualScroll()
+{
+    if(!followEnabled_ || !followRunning_ || followHold_==FollowHold::TimelineInteraction)return;
+    if(followHold_!=FollowHold::ManualScroll)
+        qInfo().noquote()<<"WFS-OPT4.3a.1 follow state= suspended reason= manual-scroll";
+    followHold_=FollowHold::ManualScroll;
+    // Each user action (including thumb release) restarts the quiet interval.
+    followManualIdle_.start();
 }
 
 void TimelineWidget::followPlayhead()
 {
-    if(!followEnabled_ || !followRunning_ || followSuspended_ || mode!=Idle || !isVisible())return;
+    if(!followEnabled_ || !followRunning_ || mode!=Idle || !isVisible() ||
+       followHold_==FollowHold::TimelineInteraction)return;
     auto *area=scrollArea();if(!area)return;
     auto *bar=area->horizontalScrollBar();
-    if(bar->isSliderDown()){suspendFollow("manual-scroll");return;}
+    // A stationary held thumb is still an active user gesture. Never scroll
+    // underneath it, even after the nominal quiet interval expires.
+    if(bar->isSliderDown()){suspendFollowForManualScroll();return;}
+    if(followHold_==FollowHold::ManualScroll){
+        if(!followManualIdle_.isValid() || followManualIdle_.elapsed()<followManualIdleMs)return;
+        clearFollowHold();
+        qInfo().noquote()<<"WFS-OPT4.3a.1 follow state= resumed reason= idle-timeout";
+    }
     const int relativeX=mapTo(area->viewport(),QPoint(qRound(timeToX(playhead)),0)).x();
     const int oldValue=bar->value();
     const int next=WfsTimelineView::followScroll(relativeX,area->viewport()->width(),oldValue,bar->maximum());
@@ -1031,7 +1060,7 @@ void TimelineWidget::followPlayhead()
     // View movement only. Never emit a seek, edit the model, or change
     // the transport position from a scrollbar update.
     bar->setValue(next);
-    qInfo().noquote()<<"WFS-OPT4.3a follow-scroll"<<"playheadMs="<<playhead
+    qInfo().noquote()<<"WFS-OPT4.3a.1 follow-scroll"<<"playheadMs="<<playhead
         <<"from="<<oldValue<<"to="<<bar->value()<<"viewportWidth="<<area->viewport()->width();
 }
 
@@ -1039,8 +1068,8 @@ void TimelineWidget::setPlayhead(qint64 position,bool timelineRunning)
 {
     if(!timelineRunning)endPlaybackFollow();
     else if(!followRunning_){
-        followRunning_=true;followSuspended_=false;
-        if(followEnabled_)qInfo().noquote()<<"WFS-OPT4.3a follow state= playback-start";
+        followRunning_=true;clearFollowHold();
+        if(followEnabled_)qInfo().noquote()<<"WFS-OPT4.3a.1 follow state= playback-start";
     }
     if(mode==Scrub)return;
     const qint64 next=qBound<qint64>(0,position,duration);
@@ -1077,7 +1106,8 @@ void TimelineWidget::fitTimeline()
     if(mode!=Idle)return;
     const auto next=fitScale();
     if(!WfsTimelineView::validZoom(next))return;
-    suspendFollow("fit");
+    // Fit is a synchronous view command, not a user-scroll or edit hold.
+    // The next playback update follows at the new scale if needed.
     applyZoom(next,true);
     qInfo().noquote()<<"WFS-OPT4.3a fit"<<"clipEndMs="<<fitEnd()<<"zoomPxPerSec="<<scale
         <<"viewportWidth="<<scrollArea()->viewport()->width();
@@ -1089,7 +1119,8 @@ void TimelineWidget::zoomBy(qreal factor)
     const auto next=WfsTimelineView::zoomBy(scale,factor,fit);
     const bool alignStart=factor<1 && WfsTimelineView::validZoom(fit) &&
         (next<=fit || qFuzzyCompare(next,fit));
-    suspendFollow("zoom");
+    // Preserve follow intent and any existing manual-scroll quiet interval.
+    // Programmatic anchor changes do not start a new suspension.
     applyZoom(next,alignStart);
 }
 void TimelineWidget::applyZoom(qreal nextScale,bool alignStart)
