@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QVector>
 #include <QString>
+#include <QStringList>
 #include <QProcess>
 #include <QByteArray>
 #include <QJsonObject>
