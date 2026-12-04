@@ -579,6 +579,8 @@ private slots:
         area.show();QCoreApplication::processEvents();
         QVERIFY2(w->restoreProjectTimeline(doc.timeline,&error),qPrintable(error));
         QCoreApplication::processEvents();
+        // Normalize legacy track kinds through the actual restored model.
+        doc.timeline=w->projectTimeline();
         const auto original=contentFingerprint(doc);
         QSignalSpy seek(w,&TimelineWidget::seekRequested),scrub(w,&TimelineWidget::scrubRequested);
         auto *bar=area.horizontalScrollBar();bar->setValue(bar->maximum());
@@ -634,6 +636,17 @@ private slots:
         w->endPlaybackFollow();const int paused=bar->value();
         w->setPlayhead(140000,false);QCOMPARE(bar->value(),paused);
         QCOMPARE(seek.count(),0);QCOMPARE(scrub.count(),0);QVERIFY(!w->canUndo());
+        w->setPlayhead(140000,true);
+        const int beforeGesture=bar->value();
+        const QPoint point(beforeGesture+area.viewport()->width()/2,12);
+        QTest::mousePress(w,Qt::LeftButton,Qt::NoModifier,point);
+        QVERIFY(w->hasActiveGesture());
+        w->setPlayhead(180000,true);QCOMPARE(bar->value(),beforeGesture);
+        QTest::mouseRelease(w,Qt::LeftButton,Qt::NoModifier,point);
+        QVERIFY(!w->hasActiveGesture());
+        const int afterGesture=bar->value();
+        w->setPlayhead(180000,true);QCOMPARE(bar->value(),afterGesture);
+        QCOMPARE(seek.count(),2);QCOMPARE(scrub.count(),0);QVERIFY(!w->canUndo());
     }
     void idsAndNavigationFingerprint() {
         QTemporaryDir dir;auto doc=sample(dir.path());doc.timeline.tracks[0].clips[0].id=9007199254740993ULL;
