@@ -47,7 +47,8 @@ Earlier prerequisite ZIP: https://github.com/Huytrhg/WaveformStudio/archive/3bfd
 | OPT-4.3a.1 | Follow Playhead Recovery | Build + F1–F4 PASS (`10b0b63`) |
 | OPT-4.3b | Timeline with many clips and keyframes | Paint candidate `63368b6`: P1–P5 working, P4 verified; UI follow-up functional PASS; P6 pending |
 | OPT-4.3b.1 | Effect Controls / Keyframe Panel Refresh | Functional PASS `5fafedd` (K1–K5); Build not confirmed |
-| OPT-4.3b.2 | Many Clips & Keyframes Validation | Active validation on `5fafedd`; no code change required |
+| OPT-4.3b.2 | Many Clips & Keyframes Validation | User reports mostly PASS but Split/Trim change key timing; not accepted |
+| OPT-4.3b.2a | Keyframe Timing Preservation | Scoped fix in progress; retest before P6 closure |
 | OPT-4.4 | Audio, Waveform and FFT | Next after OPT-4.3b acceptance |
 | OPT-4.5 | Long Playback & Export | Planned |
 | OPT-4.6 | Regression & Final Acceptance | Last step of OPT-4 |

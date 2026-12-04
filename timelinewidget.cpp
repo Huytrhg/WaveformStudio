@@ -304,6 +304,11 @@ bool TimelineWidget::linkedPlacement(const Clip &clip,int track,QString *error) 
         setError(error,tr("Linked clips require unlocked matching tracks. Unlink to edit separately."));return false;
     }
     Clip partner=tracks[pt].clips[pc];
+    if(partner.duration!=clip.duration||partner.sourceIn!=clip.sourceIn){
+        if(!WfsAnimation::reframe(partner.animation,partner.duration,mode==TrimStart?clip.start-partner.start:0)){
+            setError(error,tr("Keyframe time limit reached."));return false;
+        }
+    }
     partner.start=clip.start;partner.duration=clip.duration;partner.sourceIn=clip.sourceIn;
     return validPlacement(partner,pt,partner.id,error);
 }
@@ -311,7 +316,13 @@ void TimelineWidget::applyLinkedTiming(const Clip &clip)
 {
     int t=-1,i=-1;
     if(locateClip(clip.linkedId,t,i)){
-        auto &p=tracks[t].clips[i];p.start=clip.start;p.duration=clip.duration;p.sourceIn=clip.sourceIn;
+        auto &p=tracks[t].clips[i];
+        if(p.duration!=clip.duration||p.sourceIn!=clip.sourceIn){
+            // linkedPlacement already validated this exact operation.
+            const bool ok=WfsAnimation::reframe(p.animation,p.duration,mode==TrimStart?clip.start-p.start:0);
+            Q_ASSERT(ok);if(!ok)return;
+        }
+        p.start=clip.start;p.duration=clip.duration;p.sourceIn=clip.sourceIn;
     }
 }
 bool TimelineWidget::canUnlinkSelected() const
@@ -423,7 +434,16 @@ bool TimelineWidget::splitClipAt(int track,int clip,qint64 at)
     int pt=-1,pc=-1;
     if(original.linkedId && (!hasRoomFor(2) || !locateClip(original.linkedId,pt,pc) || tracks[pt].locked))
         return rejectEdit(tr("Unlock both linked tracks before splitting."));
-    Clip a=original,b=original;
+    Clip a=original,b=original,pa,pb;
+    if(!WfsAnimation::reframe(a.animation,original.duration,0)||
+       !WfsAnimation::reframe(b.animation,original.duration,left.duration))
+        return rejectEdit(tr("Keyframe time limit reached."));
+    if(original.linkedId){
+        pa=tracks[pt].clips[pc];pb=pa;
+        if(!WfsAnimation::reframe(pa.animation,pa.duration,0)||
+           !WfsAnimation::reframe(pb.animation,pb.duration,left.duration))
+            return rejectEdit(tr("Keyframe time limit reached."));
+    }
     a.duration=left.duration;
     a.animation.fadeOut=0;b.animation.fadeIn=0;
     if(!a.animation.fadeIn)a.animation.transition=0;
@@ -433,7 +453,6 @@ bool TimelineWidget::splitClipAt(int track,int clip,qint64 at)
     b.start=right.start; b.duration=right.duration; b.sourceIn=right.sourceIn; b.id=nextClipId++;
     b.fadeOut=qMin(b.fadeOut,b.duration);
     if(original.linkedId){
-        Clip pa=tracks[pt].clips[pc],pb=pa;
         pa.duration=left.duration;pa.fadeOut=0;pa.fadeIn=qMin(pa.fadeIn,pa.duration);
         pa.animation.fadeOut=0;if(!pa.animation.fadeIn)pa.animation.transition=0;
         pb.start=right.start;pb.duration=right.duration;pb.sourceIn=right.sourceIn;pb.id=nextClipId++;
@@ -969,6 +988,9 @@ bool TimelineWidget::setSelectedClipTiming(qint64 start, qint64 length, QString 
     setError(error, QString());
     Clip &clip = tracks[selectedTrack].clips[selectedClip];
     if (clip.start == start && clip.duration == length) return true;
+    if(clip.duration!=length&&!WfsAnimation::reframe(clip.animation,clip.duration,0)){
+        const auto reason=tr("Keyframe time limit reached.");setError(error,reason);emit editRejected(reason);return false;
+    }
     clip.start = start;
     clip.duration = length;
     applyLinkedTiming(clip);
@@ -1454,10 +1476,12 @@ void TimelineWidget::paintEvent(QPaintEvent *event)
         if(clip.linkedId){painter.setPen(QColor("#d3f2ff"));painter.drawText(box.adjusted(4,0,-6,-2),Qt::AlignRight|Qt::AlignBottom,QStringLiteral("AV"));}
         if(!clip.animation.empty()){
             painter.setPen(Qt::NoPen);painter.setBrush(QColor("#ffd86b"));
-            std::set<int> positions;
-            for(const auto &curve:clip.animation.curves)for(const auto &key:curve.second)positions.insert(key.position);
-            for(int pos:positions){
-                const int x=box.left()+qRound((box.width()-1)*pos/10000.0),y=box.bottom()-6;
+            std::set<WfsAnimation::Position> positions;
+            for(const auto &curve:clip.animation.curves)for(const auto &key:curve.second)
+                if(WfsAnimation::visibleKey(clip.animation,key,clip.duration))positions.insert(key.position);
+            const auto keyDomain=WfsAnimation::domainEnd(clip.animation,clip.duration);
+            for(auto pos:positions){
+                const int x=box.left()+qRound((box.width()-1)*double(pos)/keyDomain),y=box.bottom()-6;
                 QPolygon diamond;diamond<<QPoint(x,y-3)<<QPoint(x+3,y)<<QPoint(x,y+3)<<QPoint(x-3,y);
                 painter.drawPolygon(diamond);
             }
@@ -1523,7 +1547,10 @@ void TimelineWidget::paintEvent(QPaintEvent *event)
     if (editing && dragTargetTrack >= 0 && dragTargetTrack < model.size())
         drawClip(dragPreview, dragTargetTrack, true, 0.72, true);
     if(editing && dragOriginal.linkedId){int t=-1,i=-1;if(locateClip(dragOriginal.linkedId,t,i)){
-        Clip ghost=model[t].clips[i];ghost.start=dragPreview.start;ghost.duration=dragPreview.duration;ghost.sourceIn=dragPreview.sourceIn;
+        Clip ghost=model[t].clips[i];
+        if(dragValid&&(ghost.duration!=dragPreview.duration||ghost.sourceIn!=dragPreview.sourceIn))
+            WfsAnimation::reframe(ghost.animation,ghost.duration,mode==TrimStart?dragPreview.start-ghost.start:0);
+        ghost.start=dragPreview.start;ghost.duration=dragPreview.duration;ghost.sourceIn=dragPreview.sourceIn;
         drawClip(ghost,t,true,0.72,true);}}
     // Exterior stroke: never reduce the selected clip's waveform rect.
     // At touching clips the vertical stroke serves as a one-pixel divider.
@@ -1651,6 +1678,10 @@ void TimelineWidget::updateDrag(const QPointF &position, Qt::KeyboardModifiers m
     dragValid = !tracks[selectedTrack].locked &&
                 validPlacement(dragPreview, dragTargetTrack, dragOriginal.id, &dragError) &&
                 linkedPlacement(dragPreview,dragTargetTrack,&dragError);
+    if(dragValid&&(dragPreview.duration!=dragOriginal.duration||dragPreview.sourceIn!=dragOriginal.sourceIn)&&
+       !WfsAnimation::reframe(dragPreview.animation,dragOriginal.duration,mode==TrimStart?dragPreview.start-dragOriginal.start:0)){
+        dragValid=false;dragError=tr("Keyframe time limit reached.");
+    }
     if (tracks[selectedTrack].locked) dragError = tr("The source track is locked.");
     updateAlignmentGuides();
     update(); emit selectedClipChanged();

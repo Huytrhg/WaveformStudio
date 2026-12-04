@@ -25,6 +25,7 @@ constexpr int AudioSchemaVersion = 4;
 constexpr int EffectClipSchemaVersion = 5;
 constexpr int AnimationSchemaVersion = 6;
 constexpr int LinkedMediaSchemaVersion = 7;
+constexpr int AnchoredAnimationSchemaVersion = 8;
 struct Clip {
     std::uint64_t id = 0;
     std::string name, path, color;
@@ -140,7 +141,7 @@ inline bool validate(const Document &doc, std::string *error = nullptr)
                     const auto *spec=WfsAnimation::videoSpec(curve.first);
                     if(!validText(curve.first) || (video && !spec) ||
                        (!video && spec) || !WfsAnimation::validCurve(curve.second,
-                            spec?spec->minimum:0,spec?spec->maximum:200))
+                            spec?spec->minimum:0,spec?spec->maximum:200,animation.anchored))
                         return fail("Invalid animation curve.");
                 }
             }

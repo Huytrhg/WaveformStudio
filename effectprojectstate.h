@@ -229,7 +229,7 @@ inline bool validateAnimation(const QString &type,const WfsAnimation::Settings &
     if(type=="Video"){
         for(const auto &curve:animation.curves){
             const auto *spec=WfsAnimation::videoSpec(curve.first);
-            if(!spec || !WfsAnimation::validCurve(curve.second,spec->minimum,spec->maximum))return false;
+            if(!spec || !WfsAnimation::validCurve(curve.second,spec->minimum,spec->maximum,animation.anchored))return false;
         }
         return true;
     }
@@ -238,7 +238,7 @@ inline bool validateAnimation(const QString &type,const WfsAnimation::Settings &
         bool ok=false;
         for(const auto &spec:integerSpecs)if(curve.first==spec.key && animatable(spec) &&
             groupForKey(QString::fromLatin1(spec.key))==type){
-            ok=WfsAnimation::validCurve(curve.second,spec.minimum,spec.maximum);break;
+            ok=WfsAnimation::validCurve(curve.second,spec.minimum,spec.maximum,animation.anchored);break;
         }
         if(!ok)return false;
     }
@@ -247,7 +247,7 @@ inline bool validateAnimation(const QString &type,const WfsAnimation::Settings &
 inline QJsonObject animatedProperties(QJsonObject base,const WfsAnimation::Settings &animation,
                                        std::int64_t local,std::int64_t duration)
 {
-    const double p=WfsAnimation::fraction(local,duration)*WfsAnimation::PositionMax;
+    const double p=WfsAnimation::samplePosition(animation,local,duration);
     for(const auto &curve:animation.curves)
         base.insert(QString::fromStdString(curve.first),int(std::lround(WfsAnimation::sample(curve.second,p,0))));
     return base;

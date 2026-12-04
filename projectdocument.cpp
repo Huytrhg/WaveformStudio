@@ -75,16 +75,22 @@ QJsonObject animationJson(const WfsAnimation::Settings &s)
     QJsonObject curves;
     for(const auto &curve:s.curves){
         QJsonArray keys;
-        for(const auto &k:curve.second)keys.append(QJsonObject{{"position",k.position},{"value",k.value},{"easing",k.easing}});
+        for(const auto &k:curve.second)keys.append(QJsonObject{{"position",double(k.position)},{"value",k.value},{"easing",k.easing}});
         curves.insert(q(curve.first),keys);
     }
-    return {{"curves",curves},{"fadeIn",double(s.fadeIn)},{"fadeOut",double(s.fadeOut)},{"transition",s.transition}};
+    QJsonObject result{{"curves",curves},{"fadeIn",double(s.fadeIn)},{"fadeOut",double(s.fadeOut)},{"transition",s.transition}};
+    if(s.anchored&&!s.curves.empty())result.insert("anchored",true);
+    return result;
 }
-bool readAnimation(const QJsonValue &value,WfsAnimation::Settings &s)
+bool readAnimation(const QJsonValue &value,WfsAnimation::Settings &s,bool allowAnchored)
 {
     if(!value.isObject())return false;
     const auto obj=value.toObject();
     if(!obj.value("curves").isObject())return false;
+    if(obj.contains("anchored")){
+        if(!allowAnchored||!obj.value("anchored").isBool()||!obj.value("anchored").toBool())return false;
+        s.anchored=true;
+    }
     const auto integer=[](const QJsonValue &v,int minimum,int maximum,int &out){
         if(!v.isDouble())return false;
         const double n=v.toDouble();
@@ -105,9 +111,14 @@ bool readAnimation(const QJsonValue &value,WfsAnimation::Settings &s)
         for(const auto &v:a){
             if(!v.isObject())return false;
             const auto k=v.toObject();WfsAnimation::Key key;
-            if(!integer(k.value("position"),0,10000,key.position) ||
+            const auto position=k.value("position");
+            const double p=position.toDouble();
+            const auto lower=s.anchored?-WfsAnimation::TimePositionLimit:0;
+            const auto upper=s.anchored?WfsAnimation::TimePositionLimit:WfsAnimation::PositionMax;
+            if(!position.isDouble()||!std::isfinite(p)||p<lower||p>upper||std::floor(p)!=p ||
                !integer(k.value("value"),-180,300,key.value) ||
                !integer(k.value("easing"),0,2,key.easing))return false;
+            key.position=WfsAnimation::Position(p);
             keys.push_back(key);
         }
     }
@@ -153,6 +164,9 @@ QByteArray encode(const Document &doc, const QString &projectPath)
     const bool animation=std::any_of(doc.timeline.tracks.begin(),doc.timeline.tracks.end(),[](const auto &t){
         return std::any_of(t.clips.begin(),t.clips.end(),[](const auto &c){return !c.animation.empty();});
     });
+    const bool anchored=std::any_of(doc.timeline.tracks.begin(),doc.timeline.tracks.end(),[](const auto &t){
+        return std::any_of(t.clips.begin(),t.clips.end(),[](const auto &c){return c.animation.anchored&&!c.animation.curves.empty();});
+    });
     const bool linked=std::any_of(doc.media.begin(),doc.media.end(),[](const auto &m){return m.hasAudio>=0;}) ||
         std::any_of(doc.timeline.tracks.begin(),doc.timeline.tracks.end(),[](const auto &t){
             return std::any_of(t.clips.begin(),t.clips.end(),[](const auto &c){return c.linkedId!=0;});
@@ -181,7 +195,7 @@ QByteArray encode(const Document &doc, const QString &projectPath)
         {"playhead",double(t.playhead)}, {"zoom",t.zoom}, {"selectedId",QString::number(qulonglong(t.selectedId))},
         {"scrollX",t.scrollX}, {"scrollY",t.scrollY}};
     const bool hasEffects = !doc.effectsJson.empty();
-    QJsonObject root{{"format","WaveformStudio.Project"}, {"version",linked?LinkedMediaSchemaVersion:(animation?AnimationSchemaVersion:(effectClips?EffectClipSchemaVersion:(audio?AudioSchemaVersion:(typed?TrackSchemaVersion:(hasEffects?EffectSchemaVersion:SchemaVersion)))))},
+    QJsonObject root{{"format","WaveformStudio.Project"}, {"version",anchored?AnchoredAnimationSchemaVersion:linked?LinkedMediaSchemaVersion:(animation?AnimationSchemaVersion:(effectClips?EffectClipSchemaVersion:(audio?AudioSchemaVersion:(typed?TrackSchemaVersion:(hasEffects?EffectSchemaVersion:SchemaVersion)))))},
         {"scope",hasEffects?"timeline-media-effects":"timeline-media"}, {"media",media}, {"timeline",timeline},
         {"preview",QJsonObject{{"source",pathJson(doc.previewPath,projectPath)},
                                {"position",double(doc.previewPosition)}}}};
@@ -202,7 +216,8 @@ bool decode(const QByteArray &json, const QString &path, Document *out, QString 
     const QJsonObject root = parsed.object();
     const bool legacy = root.value("version")==QJsonValue(SchemaVersion) &&
         root.value("scope")==QJsonValue("timeline-media") && !root.contains("effects");
-    const bool linked=root.value("version")==QJsonValue(LinkedMediaSchemaVersion);
+    const bool anchored=root.value("version")==QJsonValue(AnchoredAnimationSchemaVersion);
+    const bool linked=anchored||root.value("version")==QJsonValue(LinkedMediaSchemaVersion);
     const bool animation=linked || root.value("version")==QJsonValue(AnimationSchemaVersion);
     const bool effectClips=animation || root.value("version")==QJsonValue(EffectClipSchemaVersion);
     const bool audio = effectClips || root.value("version")==QJsonValue(AudioSchemaVersion);
@@ -278,7 +293,7 @@ bool decode(const QByteArray &json, const QString &path, Document *out, QString 
                     .toJson(QJsonDocument::Compact).toStdString();
             }
             if(co.contains("animation")){
-                if(!animation || !readAnimation(co.value("animation"),clip.animation) ||
+                if(!animation || !readAnimation(co.value("animation"),clip.animation,anchored) ||
                     !WfsEffects::validateAnimation(clip.effectType.empty()?QStringLiteral("Video"):q(clip.effectType),clip.animation))
                     return fail(error,"Invalid animation data.");
             }

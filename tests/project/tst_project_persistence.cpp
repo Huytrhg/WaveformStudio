@@ -58,7 +58,8 @@ private slots:
         QCOMPARE(changed.value("historyStates").toInteger(),qint64(2));
         QCOMPARE(changed.value("historyClipRefs").toInteger(),qint64(2));
         QCOMPARE(changed.value("clips").toInteger(),qint64(1));
-        QCOMPARE(changed.value("keyframes").toInteger(),qint64(2));
+        QCOMPARE(changed.value("keyframes").toInteger(),qint64(1));
+        QCOMPARE(changed.value("storedKeyframes").toInteger(),qint64(2));
         for(int i=0;i<3;++i)QCOMPARE(timeline.resourceSnapshot(),changed);
         QVERIFY(timeline.canUndo());QVERIFY(!timeline.canRedo());
         timeline.undo();QVERIFY(timeline.canRedo());
@@ -398,7 +399,7 @@ private slots:
         QCOMPARE(scale->value(),100);QCOMPARE(seek.count(),0);QVERIFY(!timeline->canUndo());
         scale->setValue(125);
         auto model=[&]{return timeline->projectTimeline().tracks[0].clips[0].animation;};
-        QCOMPARE(model().curves.at("VideoScale").front().position,500);
+        QCOMPARE(model().curves.at("VideoScale").front().position,WfsAnimation::Position(500));
         QCOMPARE(model().curves.at("VideoScale").front().value,125);
         timeline->setPlayhead(15000);QCOMPARE(scale->value(),125);QCOMPARE(seek.count(),0);
         scale->setValue(175);
@@ -406,7 +407,7 @@ private slots:
         previous->click();QCOMPARE(timeline->playheadPosition(),qint64(6000));QCOMPARE(scale->value(),125);
         next->click();QCOMPARE(timeline->playheadPosition(),qint64(15000));QCOMPARE(scale->value(),175);
         end->click();QCOMPARE(timeline->playheadPosition(),qint64(24999));QCOMPARE(position->value(),100.0);
-        key->click();QCOMPARE(model().curves.at("VideoScale").back().position,10000);
+        key->click();QCOMPARE(model().curves.at("VideoScale").back().position,WfsAnimation::Position(10000));
         fade->setValue(500);QCOMPARE(model().fadeIn,std::int64_t(500));
         timeline->undo();QCOMPARE(fade->value(),0);timeline->redo();QCOMPARE(fade->value(),500);
         timeline->setPlayhead(17000,true);QVERIFY(!scale->isEnabled());
@@ -421,6 +422,73 @@ private slots:
         QVERIFY(replacement&&replacement->isVisible());
         QVERIFY(timeline->restoreProjectTimeline(doc.timeline,&error));
         QVERIFY(!replacement||!replacement->isVisible());QVERIFY(model().empty());
+    }
+    void keyframeTimingSplitTrimAndRoundTrip(){
+        QTemporaryDir dir;QVERIFY(dir.isValid());QString error;
+        auto doc=sample(dir.path());
+        auto &source=doc.timeline.tracks[0].clips[0];
+        source.animation.curves["VideoScale"]={{1000,100,1},{3000,160,0},{8000,220,2}};
+        source.animation.curves["VideoOpacity"]={{0,100,2},{5000,50,0},{10000,100,0}};
+        const auto original=source.animation;
+        const auto oldDuration=source.timing.duration;
+        TimelineWidget w;QVERIFY2(w.restoreProjectTimeline(doc.timeline,&error),qPrintable(error));
+        w.setPlayhead(15000);QVERIFY(w.splitSelectedClip());
+        const auto split=w.projectTimeline();
+        const auto &left=split.tracks[0].clips[0],&right=split.tracks[0].clips[1];
+        QVERIFY(left.animation.anchored&&right.animation.anchored);
+        QCOMPARE(right.timing.sourceIn,Time(15000));
+        QCOMPARE(left.animation.curves.at("VideoScale")[1].position,WfsAnimation::Position(60000000));
+        QCOMPARE(right.animation.curves.at("VideoScale")[1].position,WfsAnimation::Position(-40000000));
+        QCOMPARE(right.animation.curves.at("VideoScale")[2].position,WfsAnimation::Position(60000000));
+        QCOMPARE(w.resourceSnapshot().value("keyframes").toInteger(),qint64(7)); // exact cut key at both touching edges
+        QCOMPARE(w.resourceSnapshot().value("storedKeyframes").toInteger(),qint64(12));
+        for(Time ms=0;ms<oldDuration;ms+=17){
+            const auto &clip=ms<10000?left:right;
+            const auto frame=WfsAnimation::videoAt(clip.animation,ms<10000?ms:ms-10000,10000);
+            const auto expected=WfsAnimation::videoAt(original,ms,oldDuration);
+            QVERIFY(std::abs(frame.scale-expected.scale)<1e-9);
+            QVERIFY(std::abs(frame.opacity-expected.opacity)<1e-9);
+        }
+        w.showSelectedAnimationControls();
+        auto *panel=w.findChild<QDialog *>("wfsEffectControls");QVERIFY(panel);
+        auto *next=panel->findChild<QToolButton *>("VideoScale.next");
+        auto *previous=panel->findChild<QToolButton *>("VideoScale.previous");
+        QVERIFY(next&&previous);QVERIFY(!previous->isEnabled());QVERIFY(next->isEnabled());
+        next->click();QCOMPARE(w.playheadPosition(),qint64(21000));
+        panel->close();
+        w.undo();QVERIFY(w.projectTimeline().tracks[0].clips[0].animation==original);
+        w.redo();QVERIFY(w.projectTimeline().tracks[0].clips[1].animation==right.animation);
+        w.selectClip(0,1);QVERIFY(w.setSelectedClipTiming(15000,4000,&error));
+        QCOMPARE(w.resourceSnapshot().value("keyframes").toInteger(),qint64(5));
+        QCOMPARE(w.projectTimeline().tracks[0].clips[1].animation.curves.at("VideoScale")[2].position,WfsAnimation::Position(60000000));
+        QVERIFY(w.setSelectedClipTiming(15000,10000,&error));
+        QCOMPARE(w.resourceSnapshot().value("keyframes").toInteger(),qint64(7));
+        doc.timeline=w.projectTimeline();const auto path=dir.filePath("anchored-v8.wfsproject");Document loaded;
+        QVERIFY2(write(path,doc,&error),qPrintable(error));QVERIFY2(read(path,&loaded,&error),qPrintable(error));
+        QCOMPARE(root(loaded,path).value("version").toInt(),AnchoredAnimationSchemaVersion);
+        QCOMPARE(contentFingerprint(doc),contentFingerprint(loaded));
+        QVERIFY(loaded.timeline.tracks[0].clips[1].animation==right.animation);
+        auto bad=root(doc,path);bad["version"]=LinkedMediaSchemaVersion;
+        const auto before=encode(loaded,path);
+        QVERIFY(!decode(QJsonDocument(bad).toJson(),path,&loaded,&error));QCOMPARE(encode(loaded,path),before);
+    }
+    void linkedAudioSplitPreservesVideoKeys(){
+        QTemporaryDir dir;const auto path=dir.filePath("linked.mp4");put(path);QString error;
+        TimelineWidget w;QVERIFY(w.insertDroppedMedia("Video",path,"Linked",10000,true,0,0));
+        WfsAnimation::Settings s;s.curves["VideoScale"]={{1000,100,1},{4000,180,0}};
+        const auto id=w.projectTimeline().tracks[0].clips[0].id;QVERIFY(w.setClipAnimation(id,s));
+        w.selectClip(1,0);w.setPlayhead(5000);QVERIFY(w.splitSelectedClip());
+        auto split=w.projectTimeline();
+        QCOMPARE(split.tracks[0].clips.size(),std::size_t(2));QCOMPARE(split.tracks[1].clips.size(),std::size_t(2));
+        const auto &right=split.tracks[0].clips[1];
+        QVERIFY(right.animation.anchored);
+        QCOMPARE(WfsAnimation::visibleKeyCount(right.animation,right.animation.curves.at("VideoScale"),5000),std::size_t(0));
+        QCOMPARE(WfsAnimation::videoAt(right.animation,0,5000).scale,180.0);
+        QCOMPARE(w.resourceSnapshot().value("keyframes").toInteger(),qint64(2));
+        w.selectClip(1,1);QVERIFY(w.setSelectedClipTiming(5000,3000,&error));
+        QCOMPARE(w.projectTimeline().tracks[0].clips[1].timing.duration,Time(3000));
+        QCOMPARE(WfsAnimation::videoAt(w.projectTimeline().tracks[0].clips[1].animation,1000,3000).scale,180.0);
+        w.undo();QCOMPARE(w.projectTimeline().tracks[0].clips[1].timing.duration,Time(5000));
     }
     void animationSchemaRoundTrip() {
         QTemporaryDir dir;QVERIFY(dir.isValid());QString error;

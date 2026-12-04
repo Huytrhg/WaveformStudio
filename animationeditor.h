@@ -26,6 +26,7 @@
 #include <utility>
 
 namespace WfsAnimationUi {
+using Position=WfsAnimation::Position;
 inline QString timeLabel(qint64 ms){
     return QStringLiteral("%1:%2.%3").arg(ms/60000,2,10,QLatin1Char('0'))
         .arg(ms/1000%60,2,10,QLatin1Char('0')).arg(ms%1000,3,10,QLatin1Char('0'));
@@ -38,12 +39,13 @@ public:
         if(kind!=Group)setCursor(Qt::PointingHandCursor);
         setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
     }
-    std::function<void(int,bool)> seek;
+    std::function<void(Position,bool)> seek;
     void setKeys(const std::vector<WfsAnimation::Key> &keys){if(keys_!=keys){keys_=keys;update();}}
     void setClip(const QString &name,qint64 duration,qint64 fade){
         name_=name;duration_=duration;fade_=fade;update();
     }
-    void setPosition(int p){if(position_!=p){position_=p;update();}}
+    void setDomain(Position maximum){maximum_=std::max<Position>(1,maximum);update();}
+    void setPosition(Position p){if(position_!=p){position_=p;update();}}
 protected:
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);p.fillRect(rect(),QColor(kind_==Group?"#292d34":"#202328"));
@@ -83,7 +85,7 @@ protected:
     }
     void mousePressEvent(QMouseEvent *e) override {
         if(e->button()!=Qt::LeftButton||kind_==Group||!seek)return;
-        int pos=positionFor(e->position().x());dragged_=false;
+        Position pos=positionFor(e->position().x());dragged_=false;
         if(kind_==Keys){
             int distance=8;
             for(const auto &k:keys_){
@@ -104,9 +106,10 @@ protected:
         }
     }
 private:
-    int xFor(int p)const{return 10+qRound(qMax(1,width()-21)*p/double(WfsAnimation::PositionMax));}
-    int positionFor(qreal x)const{return qBound(0,qRound((x-10)*WfsAnimation::PositionMax/qMax(1,width()-21)),WfsAnimation::PositionMax);}
-    Kind kind_;bool dragged_=false;int position_=0;qint64 duration_=1,fade_=0;QString name_;
+    int xFor(Position p)const{return 10+qRound(qMax(1,width()-21)*double(std::clamp<Position>(p,0,maximum_))/maximum_);}
+    Position positionFor(qreal x)const{return std::clamp<Position>(qRound64((x-10)*double(maximum_)/qMax(1,width()-21)),0,maximum_);}
+    Kind kind_;bool dragged_=false;Position position_=0,maximum_=WfsAnimation::PositionMax;
+    qint64 duration_=1,fade_=0;QString name_;
     std::vector<WfsAnimation::Key> keys_;
 };
 
@@ -140,11 +143,11 @@ public:
         positionInput_->setSuffix("%");positionInput_->setKeyboardTracking(false);
         positionInput_->setObjectName(QStringLiteral("keyframePosition"));
         positionInput_->setToolTip(tr("Exact clip position (0.01% increments)"));header->addWidget(positionInput_);
-        connect(positionInput_,qOverload<double>(&QDoubleSpinBox::valueChanged),this,[this](double p){go(int(std::lround(p*100)),false);});
+        connect(positionInput_,qOverload<double>(&QDoubleSpinBox::valueChanged),this,[this](double p){go(qRound64(p*double(maximum())/100.0),false);});
         for(int i=0;i<2;++i){
             auto *b=new QPushButton(i?tr("End"):tr("Start"));b->setAutoDefault(false);
             b->setObjectName(i?QStringLiteral("keyframeEnd"):QStringLiteral("keyframeStart"));header->addWidget(b);
-            connect(b,&QPushButton::clicked,this,[this,i]{go(i?WfsAnimation::PositionMax:0,false);});
+            connect(b,&QPushButton::clicked,this,[this,i]{go(i?maximum():0,false);});
         }
         auto *scroll=new QScrollArea;scroll->setWidgetResizable(true);outer->addWidget(scroll,1);
         auto *body=new QWidget;scroll->setWidget(body);
@@ -194,7 +197,7 @@ public:
     void syncModel(const QString &name,const QJsonObject &base,qint64 start,qint64 duration,
                    const WfsAnimation::Settings &s,qint64 absolute,bool running){
         if(!live_)return;
-        const bool geometry=start_!=start||duration_!=duration;
+        const bool geometry=start_!=start||duration_!=duration||settings_.anchored!=s.anchored;
         if(geometry||settings_!=s||base_!=base||title_->text()!=name){
             if(geometry){exactSeek_=false;lastAbsolute_=-1;}
             title_->setText(name);setWindowTitle(tr("Effect Controls - %1").arg(name));
@@ -209,7 +212,7 @@ public:
         if(!force&&running&&running_==running&&uiClock_.isValid()&&uiClock_.elapsed()<80)return;
         if(!force&&absolute==lastAbsolute_&&running_==running)return;
         if(running||!exactSeek_||absolute!=seekAbsolute_){
-            exactSeek_=false;position_=WfsAnimationEditor::positionAt(absolute-start_,duration_);
+            exactSeek_=false;position_=WfsAnimationEditor::positionAt(settings_,absolute-start_,duration_);
         }
         lastAbsolute_=absolute;running_=running;uiClock_.restart();refreshPosition();
     }
@@ -230,7 +233,7 @@ private:
     }
     Lane *addLane(Lane::Kind kind){
         auto *lane=new Lane(kind);grid_->addWidget(lane,row_++,1);lanes_.push_back(lane);
-        lane->seek=[this](int p,bool drag){go(p,drag);};return lane;
+        lane->seek=[this](Position p,bool drag){go(p,drag);};return lane;
     }
     void group(const QString &name){
         auto *label=new QLabel(name);label->setTextFormat(Qt::PlainText);label->setContentsMargins(7,0,0,0);
@@ -284,23 +287,24 @@ private:
         auto *layout=new QHBoxLayout(left);layout->setContentsMargins(8,1,5,1);
         layout->addWidget(new QLabel(name));layout->addStretch();layout->addWidget(control);grid_->addWidget(left,row_,0);return addLane(kind);
     }
+    Position maximum()const{return WfsAnimation::domainEnd(settings_,duration_);}
     bool editable()const{return live_&&!running_&&!blocked_&&lastAbsolute_>=start_&&lastAbsolute_<start_+duration_;}
     int sampled(const Row &r)const{
         const auto initial=type_=="Video"?r.initial:base_.value(QString::fromStdString(r.key)).toInt(r.initial);
         return qBound(r.lo,int(std::lround(WfsAnimation::sample(settings_,r.key,position_,initial))),r.hi);
     }
-    void go(int p,bool coalesced){
+    void go(Position p,bool coalesced){
         if(!live_||blocked_)return;
-        p=qBound(0,p,WfsAnimation::PositionMax);
-        const auto target=start_+WfsAnimationEditor::seekLocal(p,duration_);
+        p=std::clamp<Position>(p,0,maximum());
+        const auto target=start_+WfsAnimationEditor::seekLocal(settings_,p,duration_);
         const auto actual=seek_(target,coalesced);
         if(!live_||actual<0)return;
         if(actual==target){position_=p;exactSeek_=true;seekAbsolute_=target;}
-        else{exactSeek_=false;position_=WfsAnimationEditor::positionAt(actual-start_,duration_);}
+        else{exactSeek_=false;position_=WfsAnimationEditor::positionAt(settings_,actual-start_,duration_);}
         lastAbsolute_=actual;running_=false;refreshPosition();
     }
     void navigate(std::size_t i,bool next){
-        const int p=WfsAnimationEditor::neighbor(settings_,rows_[i].key,position_,next);
+        const auto p=WfsAnimationEditor::neighbor(settings_,rows_[i].key,position_,next,maximum());
         if(p>=0)go(p,false);
     }
     void put(std::size_t i,int value,int easing){
@@ -327,9 +331,14 @@ private:
         refreshModel();
     }
     void refreshModel(){
+        position_=std::clamp<Position>(position_,0,maximum());
+        for(auto *lane:lanes_)lane->setDomain(maximum());
         for(auto &r:rows_){
+            std::vector<WfsAnimation::Key> visible;
             const auto it=settings_.curves.find(r.key);
-            r.lane->setKeys(it==settings_.curves.end()?std::vector<WfsAnimation::Key>{}:it->second);
+            if(it!=settings_.curves.end())for(const auto &key:it->second)
+                if(WfsAnimation::visibleKey(settings_,key,duration_))visible.push_back(key);
+            r.lane->setKeys(visible);
         }
         ruler_->setClip(title_->text(),duration_,0);
         if(transition_){
@@ -345,14 +354,14 @@ private:
     void refreshPosition(){
         if(!live_)return;const bool enabled=editable();
         for(auto *lane:lanes_)lane->setPosition(position_);
-        time_->setText(timeLabel(qRound64(double(duration_)*position_/WfsAnimation::PositionMax))+" / "+timeLabel(duration_));
-        {const QSignalBlocker b(positionInput_);positionInput_->setValue(position_/100.0);positionInput_->setEnabled(!blocked_);}
+        time_->setText(timeLabel(qRound64(double(duration_)*position_/maximum()))+" / "+timeLabel(duration_));
+        {const QSignalBlocker b(positionInput_);positionInput_->setValue(100.0*position_/maximum());positionInput_->setEnabled(!blocked_);}
         for(auto &r:rows_){
             const QSignalBlocker a(r.on),b(r.value),c(r.easing);
             const auto *key=WfsAnimationEditor::exact(settings_,r.key,position_);const bool active=settings_.curves.count(r.key)!=0;
             r.on->setChecked(active);r.on->setEnabled(enabled);r.value->setValue(sampled(r));r.value->setEnabled(enabled);
-            r.prev->setEnabled(!blocked_&&WfsAnimationEditor::neighbor(settings_,r.key,position_,false)>=0);
-            r.next->setEnabled(!blocked_&&WfsAnimationEditor::neighbor(settings_,r.key,position_,true)>=0);
+            r.prev->setEnabled(!blocked_&&WfsAnimationEditor::neighbor(settings_,r.key,position_,false,maximum())>=0);
+            r.next->setEnabled(!blocked_&&WfsAnimationEditor::neighbor(settings_,r.key,position_,true,maximum())>=0);
             r.diamond->setText(key?QStringLiteral("\u25c6"):QStringLiteral("\u25c7"));
             if(r.diamond->property("atKey").toBool()!=bool(key)){
                 r.diamond->setProperty("atKey",bool(key));
@@ -369,7 +378,7 @@ private:
     }
     quint64 id_;QString type_;QJsonObject base_;qint64 start_,duration_;
     WfsAnimation::Settings settings_;Commit commit_;Seek seek_;
-    bool live_=true,running_=false,exactSeek_=false,blocked_=false;int position_=0,row_=0;
+    bool live_=true,running_=false,exactSeek_=false,blocked_=false;Position position_=0;int row_=0;
     qint64 lastAbsolute_=-1,seekAbsolute_=-1;QElapsedTimer uiClock_;
     QGridLayout *grid_=nullptr;QLabel *title_=nullptr,*time_=nullptr,*status_=nullptr;
     QDoubleSpinBox *positionInput_=nullptr;
