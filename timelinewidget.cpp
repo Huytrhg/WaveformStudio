@@ -1,4 +1,6 @@
 #include "timelinewidget.h"
+#include "timelineviewpolicy.h"
+#include <QDebug>
 #include "timelinealignment.h"
 #include "timelinecliprules.h"
 #include "effectprojectstate.h"
@@ -540,7 +542,9 @@ bool TimelineWidget::setEffectClipProperties(quint64 id,const QJsonObject &prope
 }
 void TimelineWidget::dragEnterEvent(QDragEnterEvent *event)
 {
-    if(event->mimeData()->hasFormat("application/x-wfs-effect") || event->mimeData()->hasFormat("application/x-wfs-media"))event->acceptProposedAction();
+    if(event->mimeData()->hasFormat("application/x-wfs-effect") || event->mimeData()->hasFormat("application/x-wfs-media")){
+        suspendFollow("timeline-drop");event->acceptProposedAction();
+    }
 }
 void TimelineWidget::dragMoveEvent(QDragMoveEvent *event)
 {
@@ -959,49 +963,162 @@ void TimelineWidget::restoreHistoryState()
 void TimelineWidget::undo() { if (canUndo()) { --historyIndex; restoreHistoryState(); } }
 void TimelineWidget::redo() { if (canRedo()) { ++historyIndex; restoreHistoryState(); } }
 
-void TimelineWidget::setPlayhead(qint64 position)
+QScrollArea *TimelineWidget::scrollArea() const
 {
-    if (mode == Scrub) return;
+    auto *viewport=parentWidget();
+    auto *area=viewport?qobject_cast<QScrollArea *>(viewport->parentWidget()):nullptr;
+    return area && area->widget()==this && area->viewport()==viewport?area:nullptr;
+}
+
+void TimelineWidget::bindScrollArea(QScrollArea *area)
+{
+    if(!area || area!=scrollArea())return;
+    area->viewport()->installEventFilter(this);
+    auto *bar=area->horizontalScrollBar();
+    // User actions, not valueChanged: programmatic follow, restore and zoom
+    // must not feed back into the manual-scroll suspension.
+    connect(bar,&QScrollBar::sliderPressed,this,[this]{suspendFollow("manual-scroll");});
+    connect(bar,&QScrollBar::actionTriggered,this,[this](int){suspendFollow("manual-scroll");});
+    resizeContent();
+}
+
+bool TimelineWidget::eventFilter(QObject *watched,QEvent *event)
+{
+    auto *area=scrollArea();
+    if(area && watched==area->viewport() && event->type()==QEvent::Resize){
+        // Resize the canvas floor after scrollbar layout settles. Fit is
+        // a one-shot view command, not a persistent auto-zoom mode.
+        QTimer::singleShot(0,this,[this]{if(mode==Idle)resizeContent();});
+    }
+    return QWidget::eventFilter(watched,event);
+}
+
+void TimelineWidget::setFollowPlayhead(bool enabled)
+{
+    if(followEnabled_==enabled)return;
+    followEnabled_=enabled;
+    followSuspended_=false;
+    qInfo().noquote()<<"WFS-OPT4.3a follow"<<"state="<<(enabled?"enabled":"disabled");
+    if(enabled && followRunning_)followPlayhead();
+}
+
+void TimelineWidget::endPlaybackFollow()
+{
+    followRunning_=false;
+    followSuspended_=false;
+}
+
+void TimelineWidget::suspendFollow(const char *reason)
+{
+    if(followEnabled_ && followRunning_ && !followSuspended_){
+        followSuspended_=true;
+        qInfo().noquote()<<"WFS-OPT4.3a follow state= suspended reason="<<reason;
+    }
+}
+
+void TimelineWidget::followPlayhead()
+{
+    if(!followEnabled_ || !followRunning_ || followSuspended_ || mode!=Idle || !isVisible())return;
+    auto *area=scrollArea();if(!area)return;
+    auto *bar=area->horizontalScrollBar();
+    if(bar->isSliderDown()){suspendFollow("manual-scroll");return;}
+    const int relativeX=mapTo(area->viewport(),QPoint(qRound(timeToX(playhead)),0)).x();
+    const int oldValue=bar->value();
+    const int next=WfsTimelineView::followScroll(relativeX,area->viewport()->width(),oldValue,bar->maximum());
+    if(next==oldValue)return;
+    // View movement only. Never emit a seek, edit the model, or change
+    // the transport position from a scrollbar update.
+    bar->setValue(next);
+    qInfo().noquote()<<"WFS-OPT4.3a follow-scroll"<<"playheadMs="<<playhead
+        <<"from="<<oldValue<<"to="<<bar->value()<<"viewportWidth="<<area->viewport()->width();
+}
+
+void TimelineWidget::setPlayhead(qint64 position,bool timelineRunning)
+{
+    if(!timelineRunning)endPlaybackFollow();
+    else if(!followRunning_){
+        followRunning_=true;followSuspended_=false;
+        if(followEnabled_)qInfo().noquote()<<"WFS-OPT4.3a follow state= playback-start";
+    }
+    if(mode==Scrub)return;
     const qint64 next=qBound<qint64>(0,position,duration);
-    if(next==playhead)return;
-    const int oldX=qRound(timeToX(playhead)),newX=qRound(timeToX(next));
-    playhead=next;
-    update(QRect(oldX-9,0,19,height()));
-    update(QRect(newX-9,0,19,height()));
+    if(next!=playhead){
+        const int oldX=qRound(timeToX(playhead)),newX=qRound(timeToX(next));
+        playhead=next;
+        if(oldX!=newX){
+            update(QRect(oldX-9,0,19,height()));
+            update(QRect(newX-9,0,19,height()));
+        }
+    }
+    if(timelineRunning)followPlayhead();
 }
 void TimelineWidget::setTimelineDuration(qint64 length)
 {
     if (length > 0) duration = qMax(duration, qMin(maxTime, length));
     resizeContent(); update();
 }
+qint64 TimelineWidget::fitEnd() const
+{
+    qint64 end=0;
+    for(const auto &track:tracks)
+        for(const auto &clip:track.clips)end=qMax(end,clip.start+clip.duration);
+    // Ignore accumulated edit headroom when fitting actual clips.
+    return end>0?end:qMax<qint64>(1000,duration);
+}
+qreal TimelineWidget::fitScale() const
+{
+    const auto *area=scrollArea();
+    return area?WfsTimelineView::fitZoom(fitEnd(),area->viewport()->width(),labelW):0;
+}
+void TimelineWidget::fitTimeline()
+{
+    if(mode!=Idle)return;
+    const auto next=fitScale();
+    if(!WfsTimelineView::validZoom(next))return;
+    suspendFollow("fit");
+    applyZoom(next,true);
+    qInfo().noquote()<<"WFS-OPT4.3a fit"<<"clipEndMs="<<fitEnd()<<"zoomPxPerSec="<<scale
+        <<"viewportWidth="<<scrollArea()->viewport()->width();
+}
 void TimelineWidget::zoomBy(qreal factor)
 {
-    if (!qIsFinite(factor) || factor <= 0) return;
-    if (mode != Idle) endDrag(false);
-    const qreal nextScale=qBound<qreal>(12,scale*factor,240);
-    if(qFuzzyCompare(scale,nextScale))return;
-
-    // QScrollArea reparents its content widget into the viewport.
-    // Preserve the Playhead's screen X, not the old horizontal scrollbar value.
-    auto *viewport=parentWidget();
-    auto *scroll=viewport?qobject_cast<QScrollArea *>(viewport->parentWidget()):nullptr;
-    if(scroll && (scroll->widget()!=this || scroll->viewport()!=viewport))scroll=nullptr;
+    if(mode!=Idle || !qIsFinite(factor) || factor<=0)return;
+    const auto fit=fitScale();
+    const auto next=WfsTimelineView::zoomBy(scale,factor,fit);
+    const bool alignStart=factor<1 && WfsTimelineView::validZoom(fit) &&
+        (next<=fit || qFuzzyCompare(next,fit));
+    suspendFollow("zoom");
+    applyZoom(next,alignStart);
+}
+void TimelineWidget::applyZoom(qreal nextScale,bool alignStart)
+{
+    auto *area=scrollArea();
+    if(qFuzzyCompare(scale,nextScale)){
+        if(alignStart && area)area->horizontalScrollBar()->setValue(0);
+        return;
+    }
+    auto *viewport=area?area->viewport():nullptr;
     int anchor=0;
-    if(scroll){
+    if(viewport){
         anchor=mapTo(viewport,QPoint(qRound(timeToX(playhead)),0)).x();
-        // If the Playhead is currently outside the viewport, bring it into view.
+        // At detail zoom preserve the visible playhead anchor, or center it.
         if(anchor<0 || anchor>=viewport->width())anchor=viewport->width()/2;
     }
     scale=nextScale;
     resizeContent();
-    if(scroll){
-        auto *bar=scroll->horizontalScrollBar();
-        const int newX=mapTo(viewport,QPoint(qRound(timeToX(playhead)),0)).x();
-        bar->setValue(bar->value()+newX-anchor); // QScrollBar clamps at the two ends.
+    if(area){
+        auto *bar=area->horizontalScrollBar();
+        if(alignStart)bar->setValue(0);
+        else{
+            const int newX=mapTo(viewport,QPoint(qRound(timeToX(playhead)),0)).x();
+            bar->setValue(bar->value()+newX-anchor);
+        }
     }
     if(underMouse())updatePointerFeedback(mapFromGlobal(QCursor::pos()));
     else clearPointerFeedback();
     update();
+    qInfo().noquote()<<"WFS-OPT4.3a zoom"<<"zoomPxPerSec="<<scale
+        <<"clipEndMs="<<fitEnd()<<"alignedStart="<<alignStart;
 }
 qreal TimelineWidget::timeToX(qint64 time) const { return labelW + time / 1000.0 * scale; }
 qint64 TimelineWidget::xToTime(qreal x) const
@@ -1031,6 +1148,9 @@ int TimelineWidget::clipAt(int x, int y) const
 TimelineWidget::DragMode TimelineWidget::trimModeFor(const Clip &clip,qreal x) const
 {
     const qreal left=timeToX(clip.start),right=timeToX(clip.start+clip.duration);
+    // At overview scale a sub-6px clip has no usable pair of trim handles.
+    // Keep it selectable/movable; zoom in for precision trim.
+    if(scale<WfsTimelineView::legacyMinZoom && right-left<6)return MoveClip;
     const qreal edge=qMin<qreal>(8,qMax<qreal>(1,(right-left)/3));
     return x-left<edge?TrimStart:(right-x<edge?TrimEnd:MoveClip);
 }
@@ -1075,9 +1195,14 @@ void TimelineWidget::setCutMode(bool enabled)
 }
 void TimelineWidget::resizeContent()
 {
-    const int w = qMax(900, qRound(timeToX(qMin(maxTime, duration + 30000))));
+    const auto *area=scrollArea();
+    const int floor=area?qMax(1,area->viewport()->width()):900;
+    const int w=qMax(floor,qCeil(timeToX(qMin(maxTime,duration+30000))));
+    // Keep the existing padded editing canvas and at least the viewport.
+    // Fitting clips changes only the scale/scroll, not project duration.
     const int h = rulerH + int(tracks.size()) * rowH;
-    setMinimumSize(w, h); resize(w, h);
+    if(minimumSize()!=QSize(w,h))setMinimumSize(w,h);
+    if(size()!=QSize(w,h))resize(w,h);
 }
 
 void TimelineWidget::paintEvent(QPaintEvent *event)
@@ -1087,14 +1212,15 @@ void TimelineWidget::paintEvent(QPaintEvent *event)
     painter.fillRect(rect(), QColor("#17191E"));
     painter.fillRect(QRect(0, 0, width(), rulerH), QColor("#22252B"));
     painter.setFont(QFont("Segoe UI", 8));
-    const qint64 step = scale < 28 ? 10000 : 5000;
+    const int spacing=qMax(80,QFontMetrics(painter.font()).horizontalAdvance(QStringLiteral("720:00"))+16);
+    const qint64 step=WfsTimelineView::rulerStep(scale,spacing);
     const QRect dirtyBounds=event->region().boundingRect();
     const qint64 firstTick=(xToTime(dirtyBounds.left()-100)/step)*step;
     const qint64 visibleEnd=qMin(qMin(maxTime,duration+30000),xToTime(dirtyBounds.right()+100)+step);
     for (qint64 time = firstTick; time <= visibleEnd; time += step) {
         const int x = qRound(timeToX(time));
         painter.setPen(QColor("#AAB1BC"));
-        painter.drawText(x + 4, 18, QString("%1s").arg(time / 1000));
+        painter.drawText(x + 4, 18, QString::fromStdString(WfsTimelineView::rulerLabel(time,step)));
     }
     const bool editing = mode == MoveClip || mode == TrimStart || mode == TrimEnd;
     struct AudioOutline {QRect box;qreal opacity;QColor color;};
@@ -1252,6 +1378,7 @@ void TimelineWidget::paintEvent(QPaintEvent *event)
 
 void TimelineWidget::mousePressEvent(QMouseEvent *event)
 {
+    suspendFollow("timeline-interaction");
     if (event->button() != Qt::LeftButton) { QWidget::mousePressEvent(event); return; }
     if (mode != Idle) endDrag(false);
     setFocus(Qt::MouseFocusReason);
@@ -1355,7 +1482,7 @@ void TimelineWidget::snapDrag()
     if (dragTargetTrack<0 || dragTargetTrack>=tracks.size() || tracks[dragTargetTrack].locked) return;
     struct Candidate { qint64 distance, edge, offset; };
     std::vector<Candidate> candidates;
-    const qint64 threshold=qRound64(8.0*1000.0/scale);
+    const qint64 threshold=WfsTimelineView::snapThreshold(scale);
     const auto consider=[&](qint64 edge,qint64 movingEdge) {
         const qint64 offset=edge-movingEdge;
         if (qAbs(offset)<=threshold) candidates.push_back({qAbs(offset),edge,offset});
