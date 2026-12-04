@@ -21,8 +21,10 @@ OPT-4.2b Proxy Compatibility & Idle Preparation (including accepted .2–.4
 follow-ups); OPT-4.3a Fit Timeline & Follow Playhead (accepted with .1);
 OPT-4.3b Timeline with many clips and keyframes; OPT-4.4 Audio, Waveform and
 FFT; OPT-4.5 Long Playback & Export; OPT-4.6 Regression & Final Acceptance.
-Await OPT-4.3b P1–P5 plus representative dense-keyframe validation before
-advancing. OPT-5 Stability & Release: stress testing, error handling,
+P1–P5 at 63368b6 reported working (P4 confirmed via log on 19 clips,
+0 keyframes). User approved OPT-4.3b.1 Effect Controls / Keyframe Panel
+Refresh before the remaining OPT-4.3b.2 many-clip/keyframe validation.
+See docs/OPT4_3B_1_EFFECT_CONTROLS.md. Await K1–K5 and P6 before advancing. OPT-5 Stability & Release: stress testing, error handling,
 project recovery and release preparation. Proposed OPT-5 substeps are
 documented in OPTIMIZATION_ROADMAP.md, not yet confirmed or implemented.
 Historical notes below retain their original chronology and may contain

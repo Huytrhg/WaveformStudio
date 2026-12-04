@@ -3,6 +3,8 @@
 
 #include <QWidget>
 #include <QElapsedTimer>
+#include <QPointer>
+#include <QDialog>
 #include <QColor>
 #include <QVector>
 #include <QString>
@@ -79,6 +81,7 @@ public:
     EffectSelection selectedEffectProperties() const;
     bool setEffectClipProperties(quint64 id,const QJsonObject &properties);
     bool setClipAnimation(quint64 id,const WfsAnimation::Settings &animation);
+    void showSelectedAnimationControls();
     void setWaveform(const QString &path, const QVector<float> &peaks);
     void clearWaveforms();
     bool snappingEnabled() const { return true; }
@@ -214,6 +217,9 @@ private:
     void suspendFollowForManualScroll();
     void clearFollowHold();
     void followPlayhead();
+    void closeAnimationPanel();
+    void syncAnimationPanel();
+    void syncAnimationPanelTime();
     int appendTrack(const QString &name, const QString &kind = QString());
     int findTrack(const QString &name) const;
     bool trackNameAvailable(const QString &name, int except = -1) const;
@@ -271,6 +277,7 @@ private:
     bool followEnabled_=false,followRunning_=false;
     FollowHold followHold_=FollowHold::None;
     QElapsedTimer followManualIdle_;
+    QPointer<QDialog> animationPanel_;
     int labelW = 116, rulerH = 28, rowH = 42;
     int selectedTrack = -1, selectedClip = -1, dragTargetTrack = -1;
     DragMode mode = Idle;

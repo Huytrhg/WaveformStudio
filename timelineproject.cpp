@@ -78,6 +78,7 @@ bool TimelineWidget::restoreProjectTimeline(const WfsProject::Timeline &saved, Q
         replacement.append(track);
     }
     // Commit only after validation/construction. Never merge a loaded project into the current one.
+    closeAnimationPanel();
     endPlaybackFollow();
     resetDrag();setCutMode(false);clearPointerFeedback();tracks.swap(replacement);nextClipId=next;
     clipboardValid=false; clipboardClip=Clip();clipboardPartner=Clip();clipboardKind.clear();waveforms.clear();

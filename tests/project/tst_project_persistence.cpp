@@ -10,6 +10,11 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QImage>
+#include <QToolButton>
+#include <QPushButton>
+#include <QSpinBox>
+#include <QDoubleSpinBox>
+#include <QComboBox>
 #include <QtTest>
 using namespace WfsProject;
 namespace {
@@ -372,6 +377,50 @@ private slots:
         clip["effectProperties"]=QJsonObject{};clips[0]=clip;track["clips"]=clips;tracks[2]=track;t["tracks"]=tracks;bad["timeline"]=t;
         const auto before=encode(loaded,path);
         QVERIFY(!decode(QJsonDocument(bad).toJson(),path,&loaded,&error));QCOMPARE(encode(loaded,path),before);
+    }
+    void effectControlsLiveCommitAndNavigation(){
+        QTemporaryDir dir;auto doc=sample(dir.path());QString error;
+        QScrollArea area;auto *timeline=new TimelineWidget;
+        area.setWidgetResizable(false);area.setWidget(timeline);area.resize(800,260);
+        timeline->bindScrollArea(&area);area.show();
+        QVERIFY2(timeline->restoreProjectTimeline(doc.timeline,&error),qPrintable(error));
+        QSignalSpy seek(timeline,&TimelineWidget::seekRequested),scrub(timeline,&TimelineWidget::scrubRequested);
+        timeline->showSelectedAnimationControls();
+        auto *panel=timeline->findChild<QDialog *>("wfsEffectControls");QVERIFY(panel&&panel->isVisible());
+        auto *scale=panel->findChild<QSpinBox *>("VideoScale.value");
+        auto *previous=panel->findChild<QToolButton *>("VideoScale.previous");
+        auto *next=panel->findChild<QToolButton *>("VideoScale.next");
+        auto *key=panel->findChild<QToolButton *>("VideoScale.key");
+        auto *position=panel->findChild<QDoubleSpinBox *>("keyframePosition");
+        auto *end=panel->findChild<QPushButton *>("keyframeEnd");
+        auto *fade=panel->findChild<QSpinBox *>("transitionIn");
+        QVERIFY(scale&&previous&&next&&key&&position&&end&&fade);
+        QCOMPARE(scale->value(),100);QCOMPARE(seek.count(),0);QVERIFY(!timeline->canUndo());
+        scale->setValue(125);
+        auto model=[&]{return timeline->projectTimeline().tracks[0].clips[0].animation;};
+        QCOMPARE(model().curves.at("VideoScale").front().position,500);
+        QCOMPARE(model().curves.at("VideoScale").front().value,125);
+        timeline->setPlayhead(15000);QCOMPARE(scale->value(),125);QCOMPARE(seek.count(),0);
+        scale->setValue(175);
+        QCOMPARE(model().curves.at("VideoScale").size(),std::size_t(2));
+        previous->click();QCOMPARE(timeline->playheadPosition(),qint64(6000));QCOMPARE(scale->value(),125);
+        next->click();QCOMPARE(timeline->playheadPosition(),qint64(15000));QCOMPARE(scale->value(),175);
+        end->click();QCOMPARE(timeline->playheadPosition(),qint64(24999));QCOMPARE(position->value(),100.0);
+        key->click();QCOMPARE(model().curves.at("VideoScale").back().position,10000);
+        fade->setValue(500);QCOMPARE(model().fadeIn,std::int64_t(500));
+        timeline->undo();QCOMPARE(fade->value(),0);timeline->redo();QCOMPARE(fade->value(),500);
+        timeline->setPlayhead(17000,true);QVERIFY(!scale->isEnabled());
+        timeline->setPlayhead(18000,false);QVERIFY(scale->isEnabled());
+        const auto before=model();timeline->showSelectedAnimationControls();
+        QCOMPARE(timeline->findChildren<QDialog *>("wfsEffectControls").size(),qsizetype(1));
+        QCOMPARE(seek.count(),3);QCOMPARE(scrub.count(),0);QVERIFY(model()==before);
+        timeline->selectClip(0,-1);QVERIFY(!panel->isVisible());
+        QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);
+        timeline->selectClip(0,0);timeline->showSelectedAnimationControls();
+        QPointer<QDialog> replacement=timeline->findChild<QDialog *>("wfsEffectControls");
+        QVERIFY(replacement&&replacement->isVisible());
+        QVERIFY(timeline->restoreProjectTimeline(doc.timeline,&error));
+        QVERIFY(!replacement||!replacement->isVisible());QVERIFY(model().empty());
     }
     void animationSchemaRoundTrip() {
         QTemporaryDir dir;QVERIFY(dir.isValid());QString error;

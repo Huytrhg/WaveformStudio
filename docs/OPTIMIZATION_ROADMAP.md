@@ -53,7 +53,13 @@ Follow trace contains manual-scroll suspension, idle-timeout recovery, follow
 scrolling after zoom/fit, and clip boundary playback; no new independent Windows
 build or universal performance claim. Preserve prior accepted behavior.
 
-For OPT-4.3b, run the existing P1–P5 checklist and additionally exercise a
+P1–P5 for 63368b6 were reported working; P4 profiling confirmed culling
+on 19 clips with no keyframes. User approved OPT-4.3b.1 Effect Controls /
+Keyframe Panel Refresh before P6. K1–K5 for this UI candidate are pending;
+OPT-4.3b.2 is the remaining many-clips/keyframes validation, not a new
+optimization phase. The agreed OPT-4.4–4.6 and OPT-5 sequence is unchanged.
+
+For OPT-4.3b, retain P1–P5 evidence and additionally exercise a
 representative many-clip, dense-keyframe timeline: paint/seek/zoom, edits and
 Undo/Redo, Save/Open, and animation parity in Preview/Export. Record actual
 clip/keyframe counts and WFS-OPT4.1 timeline.paint counters; do not infer FPS
