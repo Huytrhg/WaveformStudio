@@ -563,9 +563,77 @@ private slots:
         QVERIFY(qAbs(x()-area.viewport()->width()/2)<=1);
         QCOMPARE(timeline->playheadPosition(),qint64(20000));QVERIFY(!timeline->canUndo());
         timeline->setPlayhead(0);bar->setValue(0);timeline->zoomBy(0.001);
-        QCOMPARE(timeline->projectTimeline().zoom,12.0);QCOMPARE(bar->value(),0);
+        const auto minimum=std::min(12.0,WfsTimelineView::fitZoom(60000,area.viewport()->width(),116));
+        QVERIFY(qAbs(timeline->projectTimeline().zoom-minimum)<1e-6);QCOMPARE(bar->value(),0);
         timeline->zoomBy(1000);QCOMPARE(timeline->projectTimeline().zoom,240.0);
         QCOMPARE(timeline->playheadPosition(),qint64(0));
+    }
+    void fitLongTimelineAndPersistOverview(){
+        QTemporaryDir dir;QVERIFY(dir.isValid());auto doc=sample(dir.path());QString error;
+        doc.timeline.duration=2000000; // Deliberately longer than the actual clips.
+        auto &clip=doc.timeline.tracks[0].clips[0];
+        clip.timing={0,1447174,0,1447174};
+        doc.timeline.playhead=1200000;
+        QScrollArea area;auto *w=new TimelineWidget;
+        area.setWidgetResizable(false);area.setWidget(w);area.resize(900,240);w->bindScrollArea(&area);
+        area.show();QCoreApplication::processEvents();
+        QVERIFY2(w->restoreProjectTimeline(doc.timeline,&error),qPrintable(error));
+        QCoreApplication::processEvents();
+        const auto original=contentFingerprint(doc);
+        QSignalSpy seek(w,&TimelineWidget::seekRequested),scrub(w,&TimelineWidget::scrubRequested);
+        auto *bar=area.horizontalScrollBar();bar->setValue(bar->maximum());
+        double last=w->projectTimeline().zoom;
+        for(int i=0;i<100;++i){
+            w->zoomBy(0.8);QCoreApplication::processEvents();
+            const auto now=w->projectTimeline().zoom;
+            QVERIFY(now<=last);
+            if(now==last)break;
+            last=now;
+        }
+        QVERIFY(last<1.0);QCOMPARE(bar->value(),0);
+        QVERIFY(qRound(116+1447.174*last)<area.viewport()->width());
+        QCOMPARE(w->playheadPosition(),qint64(1200000));
+        QVERIFY(!w->canUndo());QCOMPARE(seek.count(),0);QCOMPARE(scrub.count(),0);
+        w->zoomBy(1.25);QVERIFY(w->projectTimeline().zoom>last);
+        w->fitTimeline();QCoreApplication::processEvents();
+        QCOMPARE(bar->value(),0);
+        auto fitted=doc;fitted.timeline=w->projectTimeline();
+        QCOMPARE(contentFingerprint(fitted),original);
+        const auto path=dir.filePath("overview.wfsproject");Document loaded;
+        QVERIFY2(write(path,fitted,&error),qPrintable(error));
+        QVERIFY2(read(path,&loaded,&error),qPrintable(error));
+        QCOMPARE(loaded.timeline.zoom,fitted.timeline.zoom);
+        QVERIFY(w->restoreProjectTimeline(loaded.timeline,&error));
+        QCOMPARE(w->projectTimeline().zoom,fitted.timeline.zoom);
+        area.resize(640,240);QCoreApplication::processEvents();
+        w->fitTimeline();QCoreApplication::processEvents();
+        QVERIFY(qRound(116+1447.174*w->projectTimeline().zoom)<area.viewport()->width());
+        QCOMPARE(w->playheadPosition(),qint64(1200000));
+    }
+    void followPlaybackWithoutSeekOrEdit(){
+        QScrollArea area;auto *w=new TimelineWidget;
+        area.setWidgetResizable(false);area.setWidget(w);area.resize(640,240);w->bindScrollArea(&area);
+        area.show();QCoreApplication::processEvents();
+        w->setTimelineDuration(1800000);
+        auto *bar=area.horizontalScrollBar();QVERIFY(bar->maximum()>0);
+        QSignalSpy seek(w,&TimelineWidget::seekRequested),scrub(w,&TimelineWidget::scrubRequested);
+        w->setPlayhead(20000,true);QCOMPARE(bar->value(),0); // Off by default.
+        w->setFollowPlayhead(true);QVERIFY(bar->value()>0);
+        const int first=bar->value();
+        w->setPlayhead(20100,true);QCOMPARE(bar->value(),first);
+        w->setPlayhead(40000,true);QVERIFY(bar->value()>first); // No self-suspension.
+        bar->triggerAction(QAbstractSlider::SliderSingleStepSub);
+        const int manual=bar->value();
+        w->setPlayhead(80000,true);QCOMPARE(bar->value(),manual);
+        w->setPlayhead(80000,false);QCOMPARE(bar->value(),manual);
+        w->setPlayhead(80000,true);QVERIFY(bar->value()>manual);
+        w->zoomBy(1.25);const int zoomed=bar->value();
+        w->setPlayhead(120000,true);QCOMPARE(bar->value(),zoomed);
+        w->setFollowPlayhead(false);w->setFollowPlayhead(true);
+        QVERIFY(bar->value()>zoomed);
+        w->endPlaybackFollow();const int paused=bar->value();
+        w->setPlayhead(140000,false);QCOMPARE(bar->value(),paused);
+        QCOMPARE(seek.count(),0);QCOMPARE(scrub.count(),0);QVERIFY(!w->canUndo());
     }
     void idsAndNavigationFingerprint() {
         QTemporaryDir dir;auto doc=sample(dir.path());doc.timeline.tracks[0].clips[0].id=9007199254740993ULL;
