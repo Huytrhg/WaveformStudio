@@ -8,7 +8,7 @@ the current branch HEAD and verify the source; this note is not a substitute
 for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37a3520f05f6dde4edbb.
 Latest accepted runtime: 10b0b638a69d32a2649f95ab5cbc88555b3cb956
 (OPT-4.3a.1; Build and F1–F4 PASS by user report).
-Latest functionally accepted runtime: 7169a6d26cf31b5c2f74b86c8952f586151f2e8a (OPT-4.3b.2a Keyframe Timing Preservation, user H1–H4 PASS 2026-12-04; Build not separately confirmed). Earlier UI checkpoint 5fafedd (K1–K5 PASS). P6 remains open for representative many-clips/keyframes profiling; no additional defect reported.
+Latest functionally accepted runtime: 7169a6d26cf31b5c2f74b86c8952f586151f2e8a (OPT-4.3b.2a Keyframe Timing Preservation, user H1–H4 PASS 2026-12-04; Build not separately confirmed). Earlier UI checkpoint 5fafedd (K1–K5 PASS). P6 user PASS; OPT-4.3b functionally accepted. Latest trace measures 8 clips/12 keys rather than a dense workload; carry representative load into OPT-4.5/4.6 before final acceptance. No additional defect reported.
 Full-source candidate branch: delivery/opt4.3b.2a-keyframe-timing.
 Latest eight-file overlay: https://github.com/Huytrhg/WaveformStudio/archive/acf3e89e4fa531049872a20c1aff82615565972c.zip over 5fafedd. Never merge the overlay-only tree. Save a backup before saving a new anchored-animation version-8 project; old runtimes cannot read v8.
 Apply six changed/new application build files from
@@ -28,7 +28,7 @@ FFT; OPT-4.5 Long Playback & Export; OPT-4.6 Regression & Final Acceptance.
 P1–P5 at 63368b6 reported working (P4 confirmed via log on 19 clips,
 0 keyframes). User approved OPT-4.3b.1 Effect Controls / Keyframe Panel
 Refresh before the remaining OPT-4.3b.2 many-clip/keyframe validation.
-See docs/OPT4_3B_1_EFFECT_CONTROLS.md. K1–K5 PASS by user report; await P6 before advancing. OPT-5 Stability & Release: stress testing, error handling,
+See docs/OPT4_3B_1_EFFECT_CONTROLS.md. K1–K5, P6 and H1–H4 PASS by user report; OPT-4.4 ready to begin from 7169a6d, not yet implemented. OPT-5 Stability & Release: stress testing, error handling,
 project recovery and release preparation. Proposed OPT-5 substeps are
 documented in OPTIMIZATION_ROADMAP.md, not yet confirmed or implemented.
 Historical notes below retain their original chronology and may contain
@@ -1149,3 +1149,26 @@ See docs/OPT4_3B_2A_KEYFRAME_TIMING.md. Runtime 7169a6d26cf31b5c2f74b86c8952f586
 
 ## OPT-4.3b.2a functional acceptance — 2026-12-04
 User reports "Đã đạt" in response to H1–H4 checklist on runtime 7169a6d26cf31b5c2f74b86c8952f586151f2e8a, interpreted as functional PASS for the four groups. Separate Build result not supplied; no new independent Qt/Windows tests. New WFS-OPT4.1 log: 21 samples over 99776 ms, initial 10 clips/18 visible/18 stored keys, at 10002 ms 12/18/30, at 40003 ms 14/30/42 and stable through stop. First count change supports intended hidden-key behavior after Split; exact edit operations not explicitly logged. Stop paint counters: 915 events, 11460 universe, 5520 candidates, 6240 drawn, 6339290000 total ns, 19883100 max ns; mean 6.928 ms, candidate reduction 51.832%. Sampled frame cache maximum 20736000 bytes, 8/8 proxies ready, process peak working set 441421824 bytes. One QWidgetWindow panelWindow top-level warning; no corresponding user-reported symptom. Log includes Playback, two successful promotions (one from gap), but no Export or active effectItems; H4 accepted on user report, not independent parity proof. Workload peaked at 14 clips/30 visible keys, below the suggested P6 representative workload of roughly 50–100 clips and 100–300 keys (suggestions, not hard thresholds). Preserve earlier accepted evidence; P6 remains open for one representative workload on 7169a6d, no OPT-4.4 implementation yet. Docs-only acceptance, no runtime changes or new ZIP. Historical feature branch not moved; continue full-source delivery lineage, verify head before new work.
+
+## P6 acceptance — 2026-12-04
+# OPT-4.3b / P6 functional acceptance — 2026-12-04
+
+User explicitly reports "P6 ổn. Tôi gửi log và profile nhé" after prior H1–H4 acceptance. Accept P6 and close OPT-4.3b in reported functional scope at 7169a6d26cf31b5c2f74b86c8952f586151f2e8a. Latest accepted functional baseline for OPT-4.4 is 7169a6d. Separate Build PASS not supplied; user runtime log shows Qt 6.12.0 and Windows 11 Version 26H2, not a separately verified clean build. Preserve earlier fully accepted Build/F1–F4 rollback 10b0b63. No application changes.
+
+## Evidence from p6.txt
+
+WFS-OPT4.1: complete start/stop, 37 samples in 176672 ms. Timeline remained 8 clips, 4 tracks, content end 32000 ms (display duration 60000 ms). Keys grew from 0 to 12 visible/12 stored (one animated video clip in playback plan), no active effectItems. Thus no representative dense workload measured; earlier keyframe fix retest peaked at 14 clips/30 visible/42 stored. Suggested 50–100 clips and 100–300 keys were not hard acceptance thresholds. Functional acceptance follows the user report; no claim that performance at those larger counts has been verified. Proposed sequencing decision: carry representative long/dense workload into OPT-4.5/4.6 instead of holding OPT-4.4, retain requirement before final OPT-4 acceptance.
+
+Paint: 1006 events, universe 8048, candidates/drawn 2850, total 2927601800 ns, max 13675300 ns; mean 2.910 ms, 5198 candidate visits avoided (64.587%). Universe is theoretical unfiltered candidate count, not a measured old-runtime benchmark. Index 85 rebuilds, 2837800 ns total; from 90005 to 100015 ms 241 paints, 1.792 ms mean, zero new rebuilds. Zoom and Follow exercised; two manual-scroll suspension/idle-timeout recovery pairs; three handoff promotions at 8000/16000/24000 ms (2 ms each; first live frame 57/60/63 ms). One QWidgetWindow panelWindow top-level warning recurs; no related user-reported symptom; track for OPT-5 unless functional issue reported. Whole-file 227 proxy-hit read measurements (median 4 ms, p95 6 ms, max 11 ms); 229 cache-paint-start measurements (median 17 ms, includes final seek debounce). No claim of actual display FPS or acoustic latency.
+
+Memory: sampled working set 279.3 MiB start, 425.8 MiB highest sample, 235.3 MiB stop; sampled private commit 264.5/406.8/226.5 MiB. Reported process peak 461910016 bytes (440.5 MiB). Frame cache max sample 62208000 B (59.3 MiB) under 134217728 B limit; proxies 8/8 ready, audio sources 5/5 ready and PCM disk 7680000 B. History capped at 100 states during this run. No monotonic memory growth observed, not proof of leak-free long sessions.
+
+## Export profile
+
+Intel QSV H.264 1920x1080@30, 32 s / 960 frames, total 30.66 s, 31.31 fps, real-time 1.04x. Render/encode 29.90 s. Per frame decode/read 9.040 ms, FFT/read 0.024 ms, compose 10.983 ms, encoder pipe 10.993 ms. Direct 721/960, held 0; raw frames 960, decoder and encoder each 7962624000 logical RGBA bytes. Four regular decoder starts, zero recovery starts. Receive buffers 8 fresh/952 reused, canvas 1 fresh/238 reused. Profile, canvas and copy accounting PASS. CPU QPainter compositor, FFmpeg software RGBA decoder, QSV encoder; this is not fully GPU compositing. No active effectItems in timeline profile; do not generalize FFT cost to Spectrum/effect-heavy projects. No controlled old/new benchmark, pixel-difference or independent Qt/Windows test. Export report supports successful short export, not long-project endurance.
+
+## Next scope
+
+OPT-4.4 Audio, Waveform and FFT: ready to start when requested, from 7169a6d/full-source delivery lineage. Proposed first step: inspect existing audio disk PCM/cache and read-ahead, waveform peak generation/viewport drawing, FFT data access and repeated work; identify bounded-memory and latency bottlenecks with diagnostics before changing algorithms. Preserve accepted playback clock, linked A/V, Proxy, animation timing and Preview/Export audio-reactive parity. Do not optimize FFT solely because it appears in roadmap: current short no-effect export already reports very low FFT/read cost. OPT-4.5 long playback/export and OPT-4.6 final acceptance remain open. OPT-5 Stability & Release unchanged.
+
+Docs-only checkpoint; no runtime ZIP or rebuild. Historical feature branch remains untouched. Verify full-source head and exact runtime delta before new work.
