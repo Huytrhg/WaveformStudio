@@ -53,7 +53,9 @@ public:
     qint64 sourcePosition() const;
     void resetProxyPreparation();
     void stopProxyPreparation();
-    void cancelProxyWork(){proxyIdleClock_.invalidate();proxyStore_.cancelWork();}
+    void cancelProxyWork(const char *reason="foreground-request"){
+        proxyIdleClock_.invalidate();proxyStore_.cancelWork(reason);
+    }
 signals:
     void modeChanged(bool timelineMode);
 private:
@@ -95,6 +97,7 @@ private:
     MainWindow *window_;
     QTimer tickTimer_, seekTimer_, proxyTimer_;
     bool proxySourcesDirty_=true;
+    QString proxyWaitState_; // Diagnostic transition suppression, not a scheduler gate.
     QElapsedTimer proxyIdleClock_,proxyValidationClock_;
     WfsFrameCache::Source selectedProxySource_;
     bool selectedProxyVideo_=false;
