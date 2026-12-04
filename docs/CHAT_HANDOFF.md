@@ -8,8 +8,8 @@ the current branch HEAD and verify the source; this note is not a substitute
 for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37a3520f05f6dde4edbb.
 Latest accepted runtime: 10b0b638a69d32a2649f95ab5cbc88555b3cb956
 (OPT-4.3a.1; Build and F1–F4 PASS by user report).
-Current test candidate: 5fafedd62845fbc22d417572804be5f7776d9a96
-(OPT-4.3b.1 Effect Controls / Keyframe Panel Refresh; Windows build and K1-K5 pending).
+Current working runtime: 5fafedd62845fbc22d417572804be5f7776d9a96
+(OPT-4.3b.1 Effect Controls / Keyframe Panel Refresh; user K1–K5 PASS, Build not confirmed; P6 pending).
 Full-source candidate branch: delivery/opt4.3b.1-effect-controls.
 Apply six changed/new application build files from
 https://github.com/Huytrhg/WaveformStudio/archive/8035d4b3232d661b8de28c0bce404002ddf9840c.zip
@@ -28,7 +28,7 @@ FFT; OPT-4.5 Long Playback & Export; OPT-4.6 Regression & Final Acceptance.
 P1–P5 at 63368b6 reported working (P4 confirmed via log on 19 clips,
 0 keyframes). User approved OPT-4.3b.1 Effect Controls / Keyframe Panel
 Refresh before the remaining OPT-4.3b.2 many-clip/keyframe validation.
-See docs/OPT4_3B_1_EFFECT_CONTROLS.md. Await K1–K5 and P6 before advancing. OPT-5 Stability & Release: stress testing, error handling,
+See docs/OPT4_3B_1_EFFECT_CONTROLS.md. K1–K5 PASS by user report; await P6 before advancing. OPT-5 Stability & Release: stress testing, error handling,
 project recovery and release preparation. Proposed OPT-5 substeps are
 documented in OPTIMIZATION_ROADMAP.md, not yet confirmed or implemented.
 Historical notes below retain their original chronology and may contain
@@ -1125,3 +1125,18 @@ User confirms T1-T4 PASS on 21fdc737949b5858b50c8af249cdece405c18217, with no ad
 
 ## OPT-4.3b.1 delivery — 2026-12-04
 Runtime 5fafedd62845fbc22d417572804be5f7776d9a96; six-file overlay https://github.com/Huytrhg/WaveformStudio/archive/8035d4b3232d661b8de28c0bce404002ddf9840c.zip over 63368b6. 200267 standalone policy checks each optimized and ASan/UBSan PASS; exact tested hashes verified. Qt/Windows build, UI and playback tests pending. Accepted rollback remains 10b0b63. See OPT4_3B_1_EFFECT_CONTROLS.md. K1–K5 then P6, no OPT-4.4 before acceptance.
+
+## OPT-4.3b.1 functional acceptance and OPT-4.3b.2 validation — 2026-12-04
+
+User report for runtime 5fafedd62845fbc22d417572804be5f7776d9a96:
+- Build: not confirmed (preserve the report as given).
+- K1 Panel & Layout: PASS.
+- K2 Keyframe Editing: PASS.
+- K3 Timeline & Preview Synchronization: PASS.
+- K4 Undo/Redo & Save/Open: PASS.
+- K5 Regression & Export: PASS.
+- Note: all checks passed; no additional issue reported.
+
+Functional acceptance of OPT-4.3b.1 only. Use 5fafedd for remaining P6 / OPT-4.3b.2, with 10b0b63 retained as the earlier fully accepted rollback. No new application changes, build package or independent Qt test execution. Full OPT-4.3b remains open.
+
+P6 suggested workload: work on a Save As copy, aim for roughly 50–100 total clips and 100–300 keys (not strict acceptance thresholds). Create a short animated Video clip with two or three keys per property, duplicate with Ctrl+D (existing duplicate copies clip animation), and verify a duplicate retains keys. Include an animated effect clip if practical. Enable Help > Long Project Profiling (5 s). Exercise 30–60 seconds of detail-zoom playback, 30–60 seconds of Fit/zoom/scroll/seek and editing with Effect Controls, then pause and stop profiling. Verify Undo/Redo, Save/Open and a short export including animated clips. Send WFS-OPT4.1 start/sample/stop lines, actual counts and observed responsiveness/errors; no need to compute metrics. Assess candidate ratio, mean/max paint, stable-playback index rebuild deltas, memory and keyframe behavior. No numeric FPS gain or leak-free claim without comparative evidence. Advance to OPT-4.4 only after P6 acceptance; record Build confirmation separately if available.

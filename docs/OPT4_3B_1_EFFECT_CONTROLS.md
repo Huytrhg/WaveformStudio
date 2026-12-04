@@ -62,3 +62,18 @@ Exact policy, timelineanimation dependency and test Git blobs matched
 local sources; 200267 standalone C++ checks PASS in optimized and
 ASan/UBSan builds. Qt integration fixture added but not executed here;
 no Qt/Windows build, visual inspection or playback/export measurements.
+
+## OPT-4.3b.1 functional acceptance and OPT-4.3b.2 validation — 2026-12-04
+
+User report for runtime 5fafedd62845fbc22d417572804be5f7776d9a96:
+- Build: not confirmed (preserve the report as given).
+- K1 Panel & Layout: PASS.
+- K2 Keyframe Editing: PASS.
+- K3 Timeline & Preview Synchronization: PASS.
+- K4 Undo/Redo & Save/Open: PASS.
+- K5 Regression & Export: PASS.
+- Note: all checks passed; no additional issue reported.
+
+Functional acceptance of OPT-4.3b.1 only. Use 5fafedd for remaining P6 / OPT-4.3b.2, with 10b0b63 retained as the earlier fully accepted rollback. No new application changes, build package or independent Qt test execution. Full OPT-4.3b remains open.
+
+P6 suggested workload: work on a Save As copy, aim for roughly 50–100 total clips and 100–300 keys (not strict acceptance thresholds). Create a short animated Video clip with two or three keys per property, duplicate with Ctrl+D (existing duplicate copies clip animation), and verify a duplicate retains keys. Include an animated effect clip if practical. Enable Help > Long Project Profiling (5 s). Exercise 30–60 seconds of detail-zoom playback, 30–60 seconds of Fit/zoom/scroll/seek and editing with Effect Controls, then pause and stop profiling. Verify Undo/Redo, Save/Open and a short export including animated clips. Send WFS-OPT4.1 start/sample/stop lines, actual counts and observed responsiveness/errors; no need to compute metrics. Assess candidate ratio, mean/max paint, stable-playback index rebuild deltas, memory and keyframe behavior. No numeric FPS gain or leak-free claim without comparative evidence. Advance to OPT-4.4 only after P6 acceptance; record Build confirmation separately if available.
