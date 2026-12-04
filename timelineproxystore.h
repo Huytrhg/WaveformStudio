@@ -4,6 +4,7 @@
 #include "timelineframecache.h"
 #include "timelineproxypolicy.h"
 #include <QFuture>
+#include <QElapsedTimer>
 #include <QImage>
 #include <QJsonObject>
 #include <QString>
@@ -21,8 +22,12 @@ public:
     TimelineProxyStore &operator=(const TimelineProxyStore &)=delete;
     void setSources(const std::vector<WfsFrameCache::Source> &sources);
     void prioritize(const WfsFrameCache::Source &source);
-    void reset();
-    void cancelWork();
+    void reset(const char *reason="project-reset");
+    void cancelWork(const char *reason="foreground-request");
+    // Only for status/diagnostics. Does not grant permission to start a job.
+    bool hasPendingWork() const {
+        return jobActive_ || ready_.size()+failed_.size()<desired_.size();
+    }
     QString status(const WfsFrameCache::Source &source) const;
     QString summary() const;
     // GUI-thread metadata only: no filesystem walk, future wait or pack read.
@@ -57,11 +62,15 @@ private:
     };
     static bool resident(const Result &result);
     static Result prepare(WfsFrameCache::Source source,
-                          const std::shared_ptr<std::atomic_bool> &cancel);
+                          const std::shared_ptr<std::atomic_bool> &cancel,quint64 jobId);
     QFuture<Result> work_;
     std::shared_ptr<std::atomic_bool> cancel_;
     WfsFrameCache::Source working_;
     bool jobActive_=false;
+    quint64 jobId_=0; // Monotonic per store; not reset on New/Open.
+    QElapsedTimer jobClock_;
+    QString cancellationReason_;
+    qint64 cancelRequestAgeMs_=-1;
     std::vector<WfsFrameCache::Source> desired_;
     std::vector<Result> ready_;
     std::set<QString> attempted_;
