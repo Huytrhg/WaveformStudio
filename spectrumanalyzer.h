@@ -28,6 +28,8 @@ public:
 
     void analyzeFile(const QString &videoFile);
     void stop();
+    // Project/source replacement, unlike an ordinary stop, discards PCM.
+    void resetForProject();
 
     int durationMs() const;
     int sampleRate() const;
@@ -43,7 +45,8 @@ signals:
     void analysisError(const QString &message);
 
 private:
-    QProcess *process;
+    QProcess *process = nullptr;
+    quint64 processGeneration_ = 0;
     QByteArray pcmData;
     WfsLines::ActivityBank linesLevels_;
 
@@ -54,6 +57,8 @@ private:
     bool ready;
     bool parsingOutput;
 
+    void startAnalysisProcess(const QString &program,const QStringList &arguments);
+    friend class SpectrumAnalyzerLifecycleTest;
     void processFinished(int exitCode, QProcess::ExitStatus status);
     void processError(QProcess::ProcessError error);
 
