@@ -286,12 +286,10 @@ void ProjectController::applyDocument(const WfsProject::Document &doc, const QSt
 {
     QScopedValueRollback<bool> guard(applying_, true);
     ++generation_; restoreTimeout_.stop(); positionPending_ = false;
-    if(window_->timelinePlayback){
-        window_->timelinePlayback->leave(false);
-        window_->timelinePlayback->resetProxyPreparation();
-    }
     window_->cancelMediaImports(); window_->spectrumTimer->stop();
-    originalNew_->trigger(); // The exact, existing renderer/analyzer reset code remains unchanged.
+    // One shared reset for New/Open, before publishing the new document.
+    // The reset also clears inactive playback state and replaces the old sink.
+    originalNew_->trigger();
     window_->isSeeking = false;
     QString error;
     // decode() has already validated this state and no event loop runs before this commit.
