@@ -4,6 +4,7 @@
 #include <QAudioDevice>
 #include <QMediaDevices>
 #include <QFileInfo>
+#include <QStorageInfo>
 #include <QIODevice>
 #include <QDebug>
 #include <QtEndian>
@@ -13,7 +14,8 @@
 #include <algorithm>
 namespace {
 using namespace WfsAudioRules;
-constexpr qint64 PerSourceLimit=512LL*1024*1024, CacheLimit=2LL*1024*1024*1024;
+constexpr qint64 PerSourceLimit=WfsPcmCache::PerSourceLimit, CacheLimit=WfsPcmCache::DiskLimit;
+static_assert(WfsPcmCache::BytesPerFrame==BytesPerFrame && WfsPcmCache::BlockFrames==SampleRate);
 constexpr int ChunkFrames=960;
 using WfsTimelineFft::FftSize;
 QString pathText(const std::string &s){return QString::fromUtf8(s.data(),int(s.size()));}
@@ -43,7 +45,10 @@ void TimelineAudio::reset()
         delete scanner_;scanner_=nullptr;scanCancel_.reset();
     }
     decoding_.clear();
-    for(auto &pair:cache_){pair.second->pcm.close();QFile::remove(pair.second->filename);}
+    pcmBlocks_.clear();pcmReadNs_=pcmMaxReadNs_=mixNs_=maxMixNs_=0;
+    mixPlaybackCalls_=mixSpectrumCalls_=mixActivityCalls_=underrunTransitions_=0;lastUnderrun_=false;
+    decodeLimit_=0;decodeFreeBytes_=-1;decodeFailureReason_.clear();
+    for(auto &pair:cache_)QFile::remove(pair.second->filename);
     linesLevels_.reset();cache_.clear();regions_.clear();regionIndex_.rebuild(regions_,FramesPerMs);totalBytes_=0;deviceFailed_=false;resetting_=false;
 }
 void TimelineAudio::setTimeline(const WfsProject::Timeline &timeline,bool preview)
@@ -82,12 +87,22 @@ void TimelineAudio::startNext()
     if(resetting_ || !decoding_.isEmpty() || decoder_.state()!=QProcess::NotRunning || queue_.isEmpty())return;
     decoding_=queue_.takeFirst();
     auto &entry=*cache_.at(decoding_);
-    entry.filename=directory_.filePath(QString("pcm-%1.raw").arg(++serial_));
-    entry.pcm.setFileName(entry.filename);
-    decodeFailed_=false;decodeLimit_=qMin(PerSourceLimit,CacheLimit-totalBytes_);
+    entry.id=++serial_;
+    entry.filename=directory_.filePath(QString("pcm-%1.raw").arg(entry.id));
+    decodeFailed_=false;decodeFailureReason_.clear();
+    const QStorageInfo storage(directory_.path());
+    decodeFreeBytes_=directory_.isValid()&&storage.isValid()&&storage.isReady()?storage.bytesAvailable():-1;
+    decodeLimit_=WfsPcmCache::decodeBudget(totalBytes_,decodeFreeBytes_);
     const QString ffmpeg=QStringLiteral("C:/ffmpeg/bin/ffmpeg.exe");
-    if(!directory_.isValid() || !QFileInfo(ffmpeg).isFile() || !QFileInfo(decoding_).isFile() ||
-        decodeLimit_<=BytesPerFrame){finish(false);return;}
+    if(!directory_.isValid() || !QFileInfo(ffmpeg).isFile() || !QFileInfo(decoding_).isFile()){
+        decodeFailureReason_=QStringLiteral("source-or-decoder-unavailable");finish(false);return;
+    }
+    if(decodeLimit_<=BytesPerFrame){
+        decodeFailureReason_=QStringLiteral("disk-budget-or-free-space");finish(false);return;
+    }
+    qInfo().noquote()<<"WFS-OPT4.4a pcm-prepare"
+        <<"source="<<QFileInfo(decoding_).fileName()<<"limitBytes="<<decodeLimit_
+        <<"readyDiskBytes="<<totalBytes_<<"freeBytes="<<decodeFreeBytes_;
     emit notice(tr("Preparing audio cache: %1").arg(QFileInfo(decoding_).fileName()));
     decoder_.setProgram(ffmpeg);
     // FFmpeg writes PCM directly to disk, not into the GUI event queue.
@@ -124,7 +139,11 @@ void TimelineAudio::finish(bool success)
     decodeTimeout_.stop();decoder_.readAllStandardOutput();decoder_.readAllStandardError();
     const auto &entry=*cache_.at(decoding_);
     const qint64 size=QFileInfo(entry.filename).size();
-    if(!success || decodeFailed_ || size<=0 || size>decodeLimit_){finalizeDecode(ScanResult{});return;}
+    if(!success || decodeFailed_ || size<=0 || size>decodeLimit_){
+        if(decodeFailureReason_.isEmpty())decodeFailureReason_=size>decodeLimit_?QStringLiteral("pcm-limit-exceeded"):
+            decodeFailed_?QStringLiteral("decode-timeout"):QStringLiteral("decode-failed-or-no-audio");
+        finalizeDecode(ScanResult{});return;
+    }
     scanCancel_=std::make_shared<std::atomic_bool>(false);
     scanner_=new QFutureWatcher<ScanResult>(this);
     auto *watcher=scanner_;
@@ -140,16 +159,28 @@ void TimelineAudio::finalizeDecode(const ScanResult &result)
 {
     if(resetting_ || decoding_.isEmpty())return;
     const QString path=decoding_;decoding_.clear();auto &entry=*cache_.at(path);
-    if(result.ok && result.frames*BytesPerFrame<=decodeLimit_ &&
-        entry.pcm.open(QIODevice::ReadOnly)){
+    // Do not retain one open QFile handle for every decoded source.
+    QFile verify(entry.filename);
+    const bool readable=result.ok&&result.frames*BytesPerFrame<=decodeLimit_&&
+        verify.open(QIODevice::ReadOnly)&&verify.size()==result.frames*BytesPerFrame;
+    verify.close();
+    if(readable){
         entry.frames=result.frames;entry.bytes=result.frames*BytesPerFrame;totalBytes_+=entry.bytes;
         entry.peaks=result.peaks;entry.ready=true;linesLevels_.reset();
+        qInfo().noquote()<<"WFS-OPT4.4a pcm-ready"<<"source="<<QFileInfo(path).fileName()
+            <<"bytes="<<entry.bytes<<"readyDiskBytes="<<totalBytes_;
         emit waveformReady(path,entry.peaks);
         emit notice(tr("Audio cache ready: %1").arg(QFileInfo(path).fileName()));
         if(importPath_==path)completeImport(path,entry);
     }else{
         entry.failed=true;QFile::remove(entry.filename);
-        const QString reason=tr("No readable audio, FFmpeg unavailable, or PCM cache limit exceeded: %1").arg(QFileInfo(path).fileName());
+        if(decodeFailureReason_.isEmpty())decodeFailureReason_=QStringLiteral("pcm-validation-failed");
+        qWarning().noquote()<<"WFS-OPT4.4a pcm-unavailable"<<"source="<<QFileInfo(path).fileName()
+            <<"reason="<<decodeFailureReason_<<"limitBytes="<<decodeLimit_
+            <<"readyDiskBytes="<<totalBytes_<<"freeBytes="<<decodeFreeBytes_;
+        const QString reason=decodeFailureReason_=="disk-budget-or-free-space"||decodeFailureReason_=="pcm-limit-exceeded"
+            ?tr("Audio PCM disk budget or free space exceeded: %1").arg(QFileInfo(path).fileName())
+            :tr("No readable audio, FFmpeg unavailable, or PCM cache validation failed: %1").arg(QFileInfo(path).fileName());
         if(importPath_==path){importPath_.clear();emit importFailed(reason);}
         else emit notice(reason);
     }
@@ -157,15 +188,33 @@ void TimelineAudio::finalizeDecode(const ScanResult &result)
 }
 QByteArray TimelineAudio::readFrames(Cache &entry,qint64 source,qint64 count)
 {
-    const qint64 offset=source*BytesPerFrame,bytes=qMin(count,entry.frames-source)*BytesPerFrame;
-    if(bytes<=0)return {};
-    if(entry.readAheadStart<0 || offset<entry.readAheadStart ||
-       offset+bytes>entry.readAheadStart+entry.readAhead.size()){
-        if(!entry.pcm.seek(offset))return {};
-        entry.readAhead=entry.pcm.read(qMax(bytes,qint64(SampleRate*BytesPerFrame)));
-        entry.readAheadStart=offset;
+    if(source<0||source>=entry.frames||count<=0)return {};
+    count=qMin(count,entry.frames-source);
+    QByteArray result;result.resize(qsizetype(count*BytesPerFrame));
+    const bool ok=pcmBlocks_.read(entry.id,entry.frames,source,count,result.data(),
+        [this,&entry](std::uint64_t,WfsPcmCache::Time first,char *dest,std::size_t bytes){
+            QElapsedTimer timer;timer.start();
+            QFile file(entry.filename);
+            bool loaded=file.open(QIODevice::ReadOnly)&&file.size()==entry.bytes&&
+                file.seek(qint64(first)*BytesPerFrame);
+            qint64 done=0;
+            while(loaded&&done<qint64(bytes)){
+                const qint64 n=file.read(dest+done,qint64(bytes)-done);
+                if(n<=0){loaded=false;break;}done+=n;
+            }
+            file.close();
+            const qint64 ns=timer.nsecsElapsed();pcmReadNs_+=ns;pcmMaxReadNs_=qMax(pcmMaxReadNs_,ns);
+            return loaded&&done==qint64(bytes);
+        });
+    if(!ok){
+        if(!entry.readErrorReported){
+            entry.readErrorReported=true;
+            qWarning().noquote()<<"WFS-OPT4.4a pcm-read-failed"<<"sourceId="<<entry.id
+                <<"sourceFrame="<<source<<"frames="<<count;
+        }
+        return {};
     }
-    return entry.readAhead.mid(qsizetype(offset-entry.readAheadStart),qsizetype(bytes));
+    return result;
 }
 void TimelineAudio::completeImport(const QString &path,Cache &entry)
 {
@@ -174,8 +223,14 @@ void TimelineAudio::completeImport(const QString &path,Cache &entry)
     if(duration<=0 || duration>WfsProject::MaxTime){emit importFailed(tr("Audio duration is outside Timeline limits."));return;}
     emit imported(path,duration);
 }
-QByteArray TimelineAudio::mix(qint64 startFrame,int frames)
+QByteArray TimelineAudio::mix(qint64 startFrame,int frames,MixUse use)
 {
+    QElapsedTimer timer;timer.start();
+    switch(use){
+        case MixUse::Playback:++mixPlaybackCalls_;break;
+        case MixUse::Spectrum:++mixSpectrumCalls_;break;
+        case MixUse::Activity:++mixActivityCalls_;break;
+    }
     std::vector<float> sum(std::size_t(frames)*Channels,0.0f);
     for(const auto i:regionIndex_.overlap(startFrame,startFrame+frames)){
         const auto &r=regions_[i];
@@ -200,6 +255,7 @@ QByteArray TimelineAudio::mix(qint64 startFrame,int frames)
     QByteArray pcm(frames*BytesPerFrame,'\0');
     auto *dest=reinterpret_cast<uchar*>(pcm.data());
     for(std::size_t i=0;i<sum.size();++i)qToLittleEndian<qint16>(toPcm(sum[i]),dest+i*2);
+    const auto ns=timer.nsecsElapsed();mixNs_+=ns;maxMixNs_=qMax(maxMixNs_,ns);
     return pcm;
 }
 void TimelineAudio::suspend()
@@ -210,7 +266,7 @@ void TimelineAudio::suspendWithReason(const char *reason)
 {
     const bool wasStarted=sink_ && output_;
     if(sink_)sink_->reset();
-    output_=nullptr;sink_.reset();pending_.clear();driftClock_.invalidate();
+    output_=nullptr;sink_.reset();pending_.clear();driftClock_.invalidate();lastUnderrun_=false;
     if(wasStarted)qInfo().noquote()<<"WFS-AV audio-stop"
         <<"epoch="<<sinkEpoch_<<"reason="<<reason;
 }
@@ -227,13 +283,27 @@ TimelineAudio::ClockSnapshot TimelineAudio::clockSnapshot() const
 }
 QJsonObject TimelineAudio::resourceSnapshot() const
 {
-    qint64 ready=0,failed=0,peaks=0,readAhead=0;
+    qint64 ready=0,failed=0,peaks=0;
     for(const auto &pair:cache_){
         const auto &entry=*pair.second;
         ready+=entry.ready;failed+=entry.failed;
         peaks+=qint64(entry.peaks.size())*qint64(sizeof(float));
-        readAhead+=entry.readAhead.size();
     }
+    const auto &s=pcmBlocks_.stats();
+    const QJsonObject pcmProfile{
+        {"blocks",qint64(pcmBlocks_.size())},{"blockLimit",qint64(WfsPcmCache::BlockLimit)},
+        {"blockBytes",qint64(WfsPcmCache::BlockBytes)},
+        {"limitBytes",qint64(WfsPcmCache::BlockLimit*WfsPcmCache::BlockBytes)},
+        {"residentBytes",qint64(s.residentBytes)},{"peakResidentBytes",qint64(s.peakResidentBytes)},
+        {"requests",qint64(s.requests)},{"requestedBytes",qint64(s.requestedBytes)},
+        {"blockHits",qint64(s.blockHits)},{"blockMisses",qint64(s.blockMisses)},
+        {"loadedBytes",qint64(s.loadedBytes)},{"evictions",qint64(s.evictions)},
+        {"readFailures",qint64(s.readFailures)},{"requestFailures",qint64(s.requestFailures)},
+        {"readNs",pcmReadNs_},{"maxReadNs",pcmMaxReadNs_}};
+    const QJsonObject mixProfile{
+        {"playbackCalls",qint64(mixPlaybackCalls_)},{"spectrumCalls",qint64(mixSpectrumCalls_)},
+        {"activityCalls",qint64(mixActivityCalls_)},{"totalNs",mixNs_},{"maxNs",maxMixNs_},
+        {"underrunTransitions",qint64(underrunTransitions_)}};
     // totalBytes_ counts successfully published PCM files on disk, not RAM
     // or a staging decode. Peak vectors may share storage with TimelineWidget.
     return {{"sources",qint64(cache_.size())},{"ready",ready},{"failed",failed},
@@ -241,7 +311,10 @@ QJsonObject TimelineAudio::resourceSnapshot() const
         {"scanning",scanner_!=nullptr},{"regions",qint64(regions_.size())},
         {"readyPcmDiskBytes",totalBytes_},{"perSourceLimitBytes",PerSourceLimit},
         {"cacheLimitBytes",CacheLimit},{"peakPayloadBytes",peaks},
-        {"readAheadPayloadBytes",readAhead},{"pendingPayloadBytes",qint64(pending_.size())},
+        {"readAheadPayloadBytes",qint64(s.residentBytes)},{"pendingPayloadBytes",qint64(pending_.size())},
+        {"pcmReadAhead",pcmProfile},{"mixProfile",mixProfile},
+        {"diskReserveBytes",qint64(WfsPcmCache::FreeReserve)},{"lastDecodeFreeBytes",decodeFreeBytes_},
+        {"decodeLimitBytes",decodeLimit_},
         {"sinkActive",sink_!=nullptr},{"deviceFailed",deviceFailed_}};
 }
 
@@ -272,7 +345,11 @@ void TimelineAudio::sync(qint64 position,bool playing,float volume)
         return;
     }
     if(!sink_ && !startSink(position,volume))return;
-    if(sink_->error()!=QAudio::NoError && sink_->error()!=QAudio::UnderrunError){
+    const auto error=sink_->error();
+    const bool underrun=error==QAudio::UnderrunError;
+    if(underrun&&!lastUnderrun_)++underrunTransitions_;
+    lastUnderrun_=underrun;
+    if(error!=QAudio::NoError && error!=QAudio::UnderrunError){
         suspendWithReason("device-error");deviceFailed_=true;emit notice(tr("Timeline audio output failed."));return;
     }
     sink_->setVolume(volume);
@@ -295,7 +372,7 @@ void TimelineAudio::sync(qint64 position,bool playing,float volume)
             const qint64 free=sink_->bytesFree();
             const qint64 queued=qMax<qint64>(0,qint64(sink_->bufferSize())-free);
             if(free<ChunkFrames*BytesPerFrame || queued>=8*ChunkFrames*BytesPerFrame)break;
-            pending_=mix(cursor_,ChunkFrames);cursor_+=ChunkFrames;
+            pending_=mix(cursor_,ChunkFrames,MixUse::Playback);cursor_+=ChunkFrames;
         }
         const qint64 count=output_->write(pending_);
         if(count<0){suspendWithReason("write-error");return;}
@@ -306,7 +383,7 @@ void TimelineAudio::sync(qint64 position,bool playing,float volume)
 }
 QVector<float> TimelineAudio::spectrum(qint64 position)
 {
-    const auto pcm=mix(position*FramesPerMs,FftSize);
+    const auto pcm=mix(position*FramesPerMs,FftSize,MixUse::Spectrum);
     const auto values=WfsTimelineFft::bands(reinterpret_cast<const unsigned char*>(pcm.constData()),std::size_t(pcm.size()));
     return QVector<float>(values.begin(),values.end());
 }
@@ -320,7 +397,7 @@ double TimelineAudio::linesLevel(qint64 start,qint64 position,int)
             const auto it=cache_.find(pathText(regions_[i].path));
             if(it==cache_.end() || !it->second->ready)return std::nullopt;
         }
-        const auto pcm=mix(frame,frames);
+        const auto pcm=mix(frame,frames,MixUse::Activity);
         return WfsLines::activityFromStereo16(reinterpret_cast<const unsigned char*>(pcm.constData()),std::size_t(pcm.size()),frames);
     });
 }

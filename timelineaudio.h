@@ -1,6 +1,8 @@
 #ifndef WFSTIMELINEAUDIO_H
 #define WFSTIMELINEAUDIO_H
 #include "timelineaudiorules.h"
+#include "timelinepcmcache.h"
+#include <QByteArray>
 #include "spectrumlinesresponse.h"
 #include "timelineintervalindex.h"
 #include <QObject>
@@ -52,12 +54,10 @@ signals:
 private:
     struct Cache {
         QString filename;
-        QFile pcm;
         QVector<float> peaks;
         qint64 bytes=0,frames=0;
-        QByteArray readAhead;
-        qint64 readAheadStart=-1;
-        bool ready=false,failed=false;
+        quint64 id=0;
+        bool ready=false,failed=false,readErrorReported=false;
     };
     void request(const QString &path);
     void startNext();
@@ -67,7 +67,8 @@ private:
     void finalizeDecode(const ScanResult &result);
     QByteArray readFrames(Cache &entry,qint64 source,qint64 count);
     void completeImport(const QString &path,Cache &entry);
-    QByteArray mix(qint64 startFrame,int frames);
+    enum class MixUse { Playback, Spectrum, Activity };
+    QByteArray mix(qint64 startFrame,int frames,MixUse use);
     bool startSink(qint64 position,float volume);
     void suspendWithReason(const char *reason);
     WfsLines::ActivityBank linesLevels_;
@@ -79,7 +80,12 @@ private:
     QTimer decodeTimeout_;
     QFutureWatcher<ScanResult> *scanner_=nullptr;
     std::shared_ptr<std::atomic_bool> scanCancel_;
-    qint64 decodeLimit_=0;
+    qint64 decodeLimit_=0,decodeFreeBytes_=-1;
+    QString decodeFailureReason_;
+    WfsPcmCache::Blocks pcmBlocks_;
+    qint64 pcmReadNs_=0,pcmMaxReadNs_=0,mixNs_=0,maxMixNs_=0;
+    quint64 mixPlaybackCalls_=0,mixSpectrumCalls_=0,mixActivityCalls_=0,underrunTransitions_=0;
+    bool lastUnderrun_=false;
     QElapsedTimer driftClock_;
     std::vector<WfsAudioRules::Region> regions_;
     WfsIntervals::Index regionIndex_;
@@ -88,7 +94,7 @@ private:
     QByteArray pending_;
     qint64 cursor_=0,anchor_=0,totalBytes_=0;
     quint64 sinkEpoch_=0;
-    int serial_=0;
+    quint64 serial_=0;
     bool resetting_=false,decodeFailed_=false,deviceFailed_=false;
 };
 #endif
