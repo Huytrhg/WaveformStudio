@@ -44,6 +44,23 @@ inline bool mayStart(bool busy,bool dirty,Time idleMs)
 {
     return !busy && !dirty && idleMs>=idleDelayMs;
 }
+// Delays measure continuous idle, not wall time since cancellation.
+// Saturate at the fourth foreground interruption. Lifecycle resets
+// and sources leaving the bounded desired queue do not accumulate debt.
+inline constexpr unsigned maxInterruptions=4;
+inline unsigned nextInterruptions(unsigned count)
+{
+    return count>=maxInterruptions?maxInterruptions:count+1;
+}
+inline Time retryIdleMs(unsigned interruptions)
+{
+    return interruptions==0?idleDelayMs:interruptions==1?3000:
+           interruptions==2?6000:interruptions==3?12000:15000;
+}
+inline bool mayRetry(bool allowStart,Time idleMs,unsigned interruptions)
+{
+    return allowStart && idleMs>=retryIdleMs(interruptions);
+}
 inline bool mayPublish(bool cancelled,bool wanted)
 {
     return !cancelled && wanted;
