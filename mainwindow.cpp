@@ -888,6 +888,45 @@ public:
 #endif
         update();
     }
+    // Only called at a project boundary. Normal Pause, seek and clip
+    // promotion intentionally keep their existing presentation state.
+    void resetProjectPresentation()
+    {
+        setTimelineBlank(true,QString(),true);
+        // Do not leave Source mode in Timeline Loading/blank mode.
+        setTimelineBlank(false,QString(),false);
+        setTimelineStillPresentation(false);
+        setTimelineEffectLayers(false,false,{});
+        setTimelineOverlayFrame({});
+        setTimelineVideoFrame({});
+        setBands(QVector<float>());
+        frameZoomEnergy=frameShakeEnergy=framePulseEnergy=bokehSmoothedEnergy=0.0;
+        gradientPhase=curvePhase=0.0;sourceLinesTime=sourceLinesLevel=0.0;
+        effectOverlayRenderer.reset();effectClock.restart();
+        videoCallbackClock.invalidate();
+        firstPendingVideoUpdateNs=lastPendingVideoUpdateNs=-1;
+        videoSourceFrameRate=0.0;
+        presentationTracePending=true;gpuBackgroundDirty=true;
+        update();
+    }
+    QJsonObject projectPresentationSnapshot() const
+    {
+        QJsonObject state{
+            {"committed",!videoImage.isNull()},
+            {"committedPtsUs",committedFrameStartUs},
+            {"videoPayloadBytes",qint64(videoImage.sizeInBytes())},
+            {"seekPayloadBytes",qint64(timelineSeekImage.sizeInBytes())},
+            {"holdPayloadBytes",qint64(boundaryHoldImage.sizeInBytes())},
+            {"backgroundPayloadBytes",qint64(cachedGpuBackground.sizeInBytes())},
+            {"sinkFrameValid",videoSink && videoSink->videoFrame().isValid()},
+            {"timelineBlank",timelineBlank},{"timelineStill",timelineStillPresentation}};
+#ifdef Q_OS_WIN
+        state.insert("nativeVisible",nativePreviewHwnd &&
+            (GetWindowLongPtrW(nativePreviewHwnd,GWL_STYLE)&WS_VISIBLE)!=0);
+        state.insert("nativeHudVisible",nativeHudVisible);
+#endif
+        return state;
+    }
     ~SpectrumDisplay() override
     {
 #ifdef Q_OS_WIN
@@ -5069,13 +5108,30 @@ MainWindow::MainWindow(QWidget *parent)
         &QAction::triggered,
         this,
         [this]() {
-            if(timelinePlayback)timelinePlayback->leave(false);
+            if(timelinePlayback)timelinePlayback->resetForProject();
+            spectrumTimer->stop();
             if(timelineAudio)timelineAudio->reset();
-            player->stop();
-            player->setSource(QUrl());
-            spectrumAnalyzer->stop();
-            spectrumDisplay->setBands(QVector<float>());
-            spectrumOverlay->setBands(QVector<float>());
+            spectrumAnalyzer->resetForProject();
+
+            // The old backend may emit a late valid frame even after stop
+            // or an empty source. Isolate it, not merely its last QImage.
+            // All player UI signals already use the generation-bound facade.
+            spectrumOverlay->bindVideoSink(nullptr);
+            auto *oldPlayer=player;
+            player=new QMediaPlayer(this);
+            bindPreviewPlayerSignals();
+            oldPlayer->stop();
+            oldPlayer->setVideoOutput(nullptr);
+            oldPlayer->setAudioOutput(nullptr);
+            delete oldPlayer; // its private QVideoSink is owned by the player
+            spectrumOverlay->resetProjectPresentation();
+            spectrumDisplay->resetProjectPresentation();
+            auto *freshSink=new QVideoSink(player);
+            spectrumOverlay->bindVideoSink(freshSink);
+            player->setVideoOutput(freshSink);
+            player->setAudioOutput(audioOutput);
+            isSeeking=false;
+            updatePlaybackState(player->playbackState());
             spectrumDisplay->setMessage("Import a video to analyze its audio spectrum");
             spectrumOverlay->setMessage("Drag media to the Timeline to preview");
             analyzerStatusLabel->setText("Waiting for media");
@@ -5085,6 +5141,17 @@ MainWindow::MainWindow(QWidget *parent)
             positionSlider->setEnabled(false);
 
             updateTimeLabel(0, 0);
+            // This is BEFORE the new document is restored. Old media-list
+            // and Timeline model counts are intentionally not sampled here.
+            QJsonObject resetState{
+                {"phase","before-document-restore"},
+                {"playerSourcePresent",!player->source().isEmpty()},
+                {"preview",spectrumOverlay->projectPresentationSnapshot()},
+                {"sourceAnalyzer",spectrumAnalyzer->resourceSnapshot()}};
+            if(timelinePlayback)resetState.insert("playback",timelinePlayback->resourceSnapshot());
+            if(timelineAudio)resetState.insert("timelineAudio",timelineAudio->resourceSnapshot());
+            qInfo().noquote()<<"WFS-OPT4.2a project-reset"
+                <<QString::fromUtf8(QJsonDocument(resetState).toJson(QJsonDocument::Compact));
 
             statusBar()->showMessage(
                 "New project started",
@@ -5170,6 +5237,8 @@ MainWindow::MainWindow(QWidget *parent)
         if(timelinePlayback)snapshot.insert("playback",timelinePlayback->resourceSnapshot());
         if(timelineAudio)snapshot.insert("timelineAudio",timelineAudio->resourceSnapshot());
         if(spectrumAnalyzer)snapshot.insert("sourceAnalyzer",spectrumAnalyzer->resourceSnapshot());
+        if(spectrumOverlay)snapshot.insert("preview",spectrumOverlay->projectPresentationSnapshot());
+        snapshot.insert("playerSourcePresent",player && !player->source().isEmpty());
         snapshot.insert("sampleBuildMs",double(cost.nsecsElapsed())/1000000.0);
         qInfo().noquote()<<"WFS-OPT4.1"<<QString::fromUtf8(QJsonDocument(snapshot).toJson(QJsonDocument::Compact));
     };
