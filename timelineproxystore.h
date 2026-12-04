@@ -50,7 +50,8 @@ public:
     void refreshReady();
     // Harvest an asynchronous result and start at most one idle job.
     // Return a short status message for the status bar, never Preview.
-    QString poll(bool allowStart);
+    QString poll(bool allowStart,qint64 idleMs);
+    bool waitingForRetry(qint64 idleMs) const;
     bool find(const WfsFrameCache::Source &source,qint64 targetMs,Hit &hit);
 private:
     struct Result {
@@ -75,6 +76,8 @@ private:
     std::vector<Result> ready_;
     std::set<QString> attempted_;
     std::map<QString,QString> failed_;
+    std::map<QString,unsigned> interruptions_; // Only desired source identities.
+    unsigned interruptions(const QString &id) const;
 };
 
 #endif
