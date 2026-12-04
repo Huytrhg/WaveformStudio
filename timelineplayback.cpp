@@ -173,6 +173,7 @@ void TimelinePlayback::leave(bool restoreSource)
     traceAvClock("leave",true);avRunClock_.invalidate();
     stopClockCompensation("leave");
     running_=false;promotionClock_.invalidate();promotionFirstPts_=-1;
+    window_->timelineWidget->endPlaybackFollow();
     tickTimer_.stop();seekTimer_.stop();stopSeekFrameWatch();
     QObject::disconnect(frameTraceConnection_);frameTraceConnection_={};
     window_->player->pause();
@@ -211,6 +212,7 @@ void TimelinePlayback::resetForProject()
     leave(false);
     stopClockCompensation("project-reset");
     active_=false;running_=false;phase_=Phase::End;
+    window_->timelineWidget->endPlaybackFollow();
     tickTimer_.stop();seekTimer_.stop();stopSeekFrameWatch();
     QObject::disconnect(frameTraceConnection_);frameTraceConnection_={};
     refreshQueued_=false;
@@ -1078,7 +1080,7 @@ void TimelinePlayback::updateUi()
     if(!effectPlan_.items.empty() && spectrumReady && (!spectrumClock_.isValid() || (running_ && spectrumClock_.elapsed()>=50))){
         spectrumClock_.restart();window_->showTimelineSpectrum(window_->sampleTimelineSpectrum(position_));
     }
-    window_->timelineWidget->setPlayhead(position_);
+    window_->timelineWidget->setPlayhead(position_,running_);
     if(!window_->isSeeking){
         const QSignalBlocker block(window_->positionSlider);
         window_->positionSlider->setRange(0,int(plan_.end));
