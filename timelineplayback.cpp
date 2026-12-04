@@ -79,7 +79,7 @@ TimelinePlayback::TimelinePlayback(MainWindow *window) : QObject(window),window_
     connect(&proxyTimer_,&QTimer::timeout,this,[this]{serviceProxy();});
     proxyTimer_.start();
     connect(window_,&MainWindow::previewPlaybackStateChanged,this,[this](QMediaPlayer::PlaybackState state){
-        if(state==QMediaPlayer::PlayingState)cancelProxyWork();
+        if(state==QMediaPlayer::PlayingState)cancelProxyWork("player-playing");
     });
     connect(window_,&MainWindow::timelinePreviewImageCommitted,this,
             [this](qint64,qint64,double){rememberCurrentFrame();});
@@ -401,11 +401,12 @@ void TimelinePlayback::resetProxyPreparation()
 {
     proxyStore_.reset();proxySourcesDirty_=true;proxyIdleClock_.invalidate();
     proxyValidationClock_.invalidate();selectedProxySource_={};selectedProxyVideo_=false;
+    proxyWaitState_.clear();
 }
 
 void TimelinePlayback::stopProxyPreparation()
 {
-    proxyTimer_.stop();proxyStore_.reset();
+    proxyTimer_.stop();proxyStore_.reset("shutdown");proxyWaitState_.clear();
 }
 
 void TimelinePlayback::queueProxySources()
@@ -452,20 +453,26 @@ void TimelinePlayback::serviceProxy()
     // No work starts while playback, import, editing, modal dialogs or
     // either export path is active. Running jobs cancel cooperatively;
     // a cancelled source is eligible again, but not a genuine failure.
-    bool processBusy=false;
-    for(auto *process:window_->findChildren<QProcess *>(QString(),Qt::FindDirectChildrenOnly))
-        if(process->state()!=QProcess::NotRunning || process->property("wfsSourceExport").toBool()){
-            processBusy=true;break;
-        }
+    WfsProxyJobs::Blockers blockers;
+    for(auto *process:window_->findChildren<QProcess *>(QString(),Qt::FindDirectChildrenOnly)){
+        if(process->state()!=QProcess::NotRunning)blockers.windowProcess=true;
+        if(process->property("wfsSourceExport").toBool())blockers.sourceExport=true;
+    }
     for(auto *process:window_->spectrumAnalyzer->findChildren<QProcess *>(QString(),Qt::FindDirectChildrenOnly))
-        if(process->state()!=QProcess::NotRunning){processBusy=true;break;}
-    const bool busy=window_->timelineExportRunning || processBusy || running_ ||
-        window_->player->playbackState()==QMediaPlayer::PlayingState ||
-        (active_ && phase_==Phase::Waiting) || seekTimer_.isActive() ||
-        window_->isSeeking || window_->timelineWidget->hasActiveGesture() ||
-        window_->mediaImportBusy() || window_->timelineAudio->preparingCache() ||
-        QApplication::activeModalWidget()!=nullptr;
-    if(busy)cancelProxyWork();
+        if(process->state()!=QProcess::NotRunning){blockers.sourceAnalysis=true;break;}
+    blockers.timelineExport=window_->timelineExportRunning;
+    blockers.timelineRunning=running_;
+    blockers.playerPlaying=window_->player->playbackState()==QMediaPlayer::PlayingState;
+    blockers.timelineWaiting=active_ && phase_==Phase::Waiting;
+    blockers.seekTimer=seekTimer_.isActive();
+    blockers.sourceSeeking=window_->isSeeking;
+    blockers.gesture=window_->timelineWidget->hasActiveGesture();
+    blockers.mediaImport=window_->mediaImportBusy();
+    blockers.audioCache=window_->timelineAudio->preparingCache();
+    blockers.modal=QApplication::activeModalWidget()!=nullptr;
+    const char *blocker=WfsProxyJobs::busyReason(blockers);
+    const bool busy=blocker!=nullptr;
+    if(busy)cancelProxyWork(blocker);
     else{
         if(!proxyIdleClock_.isValid())proxyIdleClock_.start();
         if(proxySourcesDirty_)queueProxySources();
@@ -473,13 +480,27 @@ void TimelinePlayback::serviceProxy()
             proxyStore_.refreshReady();proxyValidationClock_.restart();
         }
     }
-    proxyStore_.poll(WfsProxyJobs::mayStart(busy,proxySourcesDirty_,
-        proxyIdleClock_.isValid()?proxyIdleClock_.elapsed():-1));
+    const qint64 idleMs=proxyIdleClock_.isValid()?proxyIdleClock_.elapsed():-1;
+    const bool allowStart=WfsProxyJobs::mayStart(busy,proxySourcesDirty_,idleMs);
+    proxyStore_.poll(allowStart);
+    const bool pending=proxySourcesDirty_ || proxyStore_.hasPendingWork();
+    const QString waitState=!pending?QStringLiteral("settled"):
+        busy?QStringLiteral("blocked:")+QString::fromLatin1(blocker):
+        proxySourcesDirty_?QStringLiteral("queue-update"):
+        allowStart?QStringLiteral("idle-permitted"):QStringLiteral("idle-debounce");
+    // State transitions only, never one log line per 250 ms poll.
+    if(waitState!=proxyWaitState_){
+        proxyWaitState_=waitState;
+        qInfo().noquote()<<"WFS-OPT4.2b idle-state"<<"state="<<waitState
+            <<"queueDirty="<<proxySourcesDirty_<<"idleMs="<<idleMs
+            <<"allowStart="<<allowStart;
+    }
     // Separate label: never modify media item text/data (project identity).
     if(auto *label=window_->findChild<QLabel *>("projectProxyStatus")){
         QString message=proxyStore_.summary();
-        if(busy)message+=QStringLiteral(" (idle-only preparation)");
-        if(proxySourcesDirty_)message+=QStringLiteral("\nUpdating media queue when idle");
+        if(pending && busy)message+=QStringLiteral(" (paused: ")+QString::fromLatin1(blocker)+QStringLiteral(")");
+        else if(pending && !allowStart)message+=QStringLiteral(" (waiting for idle window)");
+        if(proxySourcesDirty_)message+=QStringLiteral("\nMedia queue update deferred until idle");
         else if(selectedProxyVideo_)
             message+=QStringLiteral("\nSelected: ")+proxyStore_.status(selectedProxySource_);
         if(label->text()!=message)label->setText(message);
@@ -609,7 +630,7 @@ void TimelinePlayback::toggle()
             return;
         }
     }
-    cancelProxyWork();
+    cancelProxyWork("timeline-play-request");
     running_=true;traceSeek("play-request");
     ++avRunId_;avRunClock_.restart();avLastLogMs_=avLastPositionMs_=-1;
     traceAvClock("play-request",true);
@@ -631,7 +652,7 @@ void TimelinePlayback::pause()
     traceAvClock("pause-request",true);avRunClock_.invalidate();
     stopClockCompensation("pause");
     promotionClock_.invalidate();promotionFirstPts_=-1;
-    if(window_->timelineExportRunning){cancelPreload();proxyStore_.cancelWork();}
+    if(window_->timelineExportRunning){cancelPreload();proxyStore_.cancelWork("timeline-export");}
     else cancelPreload(true);
     window_->clearTimelineBoundaryHold();
     window_->setTimelineStillPresentation(true);
