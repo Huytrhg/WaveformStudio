@@ -45,6 +45,7 @@ public:
     }
     void enter();
     void leave(bool restoreSource=true);
+    void resetForProject(); // Also clears inactive plans and pending callbacks.
     void seek(qint64 position,bool coalesce=false);
     void toggle();
     void pause();
@@ -128,6 +129,7 @@ private:
     QString analyzedPath_;
     bool active_=false, running_=false, seekIssued_=false;
     bool refreshQueued_=false;
+    quint64 projectGeneration_=0;
     bool sourceMuted_=false;
     QElapsedTimer spectrumClock_;
     // Diagnostics only: reset on each user Play request.
