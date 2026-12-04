@@ -2,6 +2,7 @@
 #define WFSPROJECTRULES_H
 
 #include "timelinecliprules.h"
+#include "timelineviewpolicy.h"
 #include "timelineanimation.h"
 #include <algorithm>
 #include <cmath>
@@ -101,7 +102,7 @@ inline bool validate(const Document &doc, std::string *error = nullptr)
     if (t.tracks.empty() || t.tracks.size() > MaxTracks || doc.media.size() > MaxMedia)
         return fail("Invalid project size (1-256 tracks, up to 10000 media assets).");
     if (t.duration < 0 || t.duration > MaxTime || t.playhead < 0 || t.playhead > t.duration ||
-        !std::isfinite(t.zoom) || t.zoom < 12 || t.zoom > 240 ||
+        !WfsTimelineView::validZoom(t.zoom) ||
         t.scrollX < 0 || t.scrollX > 16777215 || t.scrollY < 0 || t.scrollY > 16777215)
         return fail("Invalid Timeline duration, Playhead, zoom or scroll position.");
     if (!validText(doc.previewPath, true) || doc.previewPosition < 0 || doc.previewPosition > MaxTime)
