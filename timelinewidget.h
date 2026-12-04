@@ -102,20 +102,22 @@ public:
     // OPT-4.1: GUI-thread, read-only logical counts. Never copy or serialize
     // the project, detach implicitly shared history, or scan waveform samples.
     QJsonObject resourceSnapshot() const {
-        qint64 clips=0,keyframes=0,clipEndMs=0,historyClipRefs=0,waveformBytes=0;
+        qint64 clips=0,keyframes=0,storedKeyframes=0,clipEndMs=0,historyClipRefs=0,waveformBytes=0;
         for(const auto &track:tracks){
             clips+=track.clips.size();
             for(const auto &clip:track.clips){
                 clipEndMs=qMax(clipEndMs,clip.start+clip.duration);
-                for(const auto &curve:clip.animation.curves)
-                    keyframes+=qint64(curve.second.size());
+                for(const auto &curve:clip.animation.curves){
+                    storedKeyframes+=qint64(curve.second.size());
+                    keyframes+=qint64(WfsAnimation::visibleKeyCount(clip.animation,curve.second,clip.duration));
+                }
             }
         }
         for(const auto &state:history)
             for(const auto &track:state.tracks)historyClipRefs+=track.clips.size();
         for(auto it=waveforms.cbegin();it!=waveforms.cend();++it)
             waveformBytes+=qint64(it.value().size())*qint64(sizeof(float));
-        return {{"tracks",qint64(tracks.size())},{"clips",clips},{"keyframes",keyframes},
+        return {{"tracks",qint64(tracks.size())},{"clips",clips},{"keyframes",keyframes},{"storedKeyframes",storedKeyframes},
             {"durationMs",duration},{"clipEndMs",clipEndMs},{"playheadMs",playhead},
             {"historyStates",qint64(history.size())},{"historyIndex",historyIndex},
             {"historyClipRefs",historyClipRefs},{"waveformSources",qint64(waveforms.size())},
