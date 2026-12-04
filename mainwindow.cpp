@@ -5255,11 +5255,13 @@ MainWindow::MainWindow(QWidget *parent)
     connect(longProjectProfileTimer_,&QTimer::timeout,this,[sample]{sample("sample");});
     connect(resourceAction,&QAction::toggled,this,[this,session,sample](bool enabled){
         if(enabled){
+            if(timelineWidget)timelineWidget->setPaintProfilingEnabled(true);
             session->clock.start();session->lastMs=-1;session->sequence=0;
             sample("start");longProjectProfileTimer_->start();
             statusBar()->showMessage(tr("Long Project Profiling enabled. Copy WFS-OPT4.1 lines from Application Output."),6000);
         }else{
             longProjectProfileTimer_->stop();sample("stop");
+            if(timelineWidget)timelineWidget->setPaintProfilingEnabled(false);
             statusBar()->showMessage(tr("Long Project Profiling stopped."),3000);
         }
     });

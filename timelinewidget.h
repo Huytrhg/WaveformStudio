@@ -12,6 +12,7 @@
 #include <QJsonObject>
 #include "projectrules.h"
 #include "timelinealignment.h"
+#include "timelinepaintpolicy.h"
 #include "timelineripple.h"
 
 class QMouseEvent;
@@ -93,6 +94,7 @@ public:
     qint64 playheadPosition() const { return playhead; }
     void setTimelineDuration(qint64 duration);
     void zoomBy(qreal factor);
+    void setPaintProfilingEnabled(bool enabled);
 
     // OPT-4.1: GUI-thread, read-only logical counts. Never copy or serialize
     // the project, detach implicitly shared history, or scan waveform samples.
@@ -115,7 +117,18 @@ public:
             {"historyStates",qint64(history.size())},{"historyIndex",historyIndex},
             {"historyClipRefs",historyClipRefs},{"waveformSources",qint64(waveforms.size())},
             {"waveformPayloadBytes",waveformBytes},{"zoomPxPerSec",double(scale)},
-            {"gesture",mode!=Idle}};
+            {"gesture",mode!=Idle},
+            {"paint",QJsonObject{
+                {"enabled",paintProfiling_},{"events",paintProfile_.events},
+                {"indexRebuilds",paintProfile_.indexRebuilds},
+                {"indexBuildNs",paintProfile_.indexBuildNs},
+                {"clipUniverse",paintProfile_.clipUniverse},
+                {"clipCandidates",paintProfile_.clipCandidates},
+                {"clipsDrawn",paintProfile_.clipsDrawn},
+                {"waveformColumns",paintProfile_.waveformColumns},
+                {"rulerTicks",paintProfile_.rulerTicks},
+                {"totalPaintNs",paintProfile_.totalPaintNs},
+                {"maxPaintNs",paintProfile_.maxPaintNs}}}};
     }
 
     WfsProject::Timeline projectTimeline() const;
@@ -191,6 +204,8 @@ private:
     qreal timeToX(qint64 time) const;
     qint64 xToTime(qreal x) const;
     void resizeContent();
+    void invalidatePaintIndexes();
+    void ensurePaintIndexes();
     QScrollArea *scrollArea() const;
     qint64 fitEnd() const;
     qreal fitScale() const;
@@ -238,6 +253,15 @@ private:
     void notifySelection();
 
     QVector<Track> tracks;
+    // View-only, derived geometry: no Clip copies, waveform or history payload.
+    std::vector<WfsTimelinePaint::ClipIndex> paintIndexes_;
+    qreal paintIndexScale_=0;
+    struct PaintProfile {
+        qint64 events=0,indexRebuilds=0,indexBuildNs=0;
+        qint64 clipUniverse=0,clipCandidates=0,clipsDrawn=0,waveformColumns=0,rulerTicks=0;
+        qint64 totalPaintNs=0,maxPaintNs=0;
+    } paintProfile_;
+    bool paintProfiling_=false;
     QVector<State> history;
     int historyIndex = -1;
     quint64 nextClipId = 1;
