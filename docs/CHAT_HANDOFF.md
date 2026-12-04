@@ -8,8 +8,7 @@ the current branch HEAD and verify the source; this note is not a substitute
 for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37a3520f05f6dde4edbb.
 Latest accepted runtime: 10b0b638a69d32a2649f95ab5cbc88555b3cb956
 (OPT-4.3a.1; Build and F1–F4 PASS by user report).
-Latest functionally accepted UI runtime: 5fafedd62845fbc22d417572804be5f7776d9a96 (K1–K5 PASS; Build not confirmed). P6 not accepted: Split and Trim defects.
-Current test candidate: 7169a6d26cf31b5c2f74b86c8952f586151f2e8a (OPT-4.3b.2a Keyframe Timing Preservation).
+Latest functionally accepted runtime: 7169a6d26cf31b5c2f74b86c8952f586151f2e8a (OPT-4.3b.2a Keyframe Timing Preservation, user H1–H4 PASS 2026-12-04; Build not separately confirmed). Earlier UI checkpoint 5fafedd (K1–K5 PASS). P6 remains open for representative many-clips/keyframes profiling; no additional defect reported.
 Full-source candidate branch: delivery/opt4.3b.2a-keyframe-timing.
 Latest eight-file overlay: https://github.com/Huytrhg/WaveformStudio/archive/acf3e89e4fa531049872a20c1aff82615565972c.zip over 5fafedd. Never merge the overlay-only tree. Save a backup before saving a new anchored-animation version-8 project; old runtimes cannot read v8.
 Apply six changed/new application build files from
@@ -1147,3 +1146,6 @@ User reports most checks pass on 5fafedd but Split repeats keyframe animation on
 
 ## OPT-4.3b.2a delivery — 2026-12-04
 See docs/OPT4_3B_2A_KEYFRAME_TIMING.md. Runtime 7169a6d26cf31b5c2f74b86c8952f586151f2e8a, overlay https://github.com/Huytrhg/WaveformStudio/archive/acf3e89e4fa531049872a20c1aff82615565972c.zip (eight build files). 259487 pure C++ checks PASS optimized and ASan/UBSan; Qt build/runtime pending. Preserve earlier accepted rollback 10b0b63 and UI baseline 5fafedd. P6 still open.
+
+## OPT-4.3b.2a functional acceptance — 2026-12-04
+User reports "Đã đạt" in response to H1–H4 checklist on runtime 7169a6d26cf31b5c2f74b86c8952f586151f2e8a, interpreted as functional PASS for the four groups. Separate Build result not supplied; no new independent Qt/Windows tests. New WFS-OPT4.1 log: 21 samples over 99776 ms, initial 10 clips/18 visible/18 stored keys, at 10002 ms 12/18/30, at 40003 ms 14/30/42 and stable through stop. First count change supports intended hidden-key behavior after Split; exact edit operations not explicitly logged. Stop paint counters: 915 events, 11460 universe, 5520 candidates, 6240 drawn, 6339290000 total ns, 19883100 max ns; mean 6.928 ms, candidate reduction 51.832%. Sampled frame cache maximum 20736000 bytes, 8/8 proxies ready, process peak working set 441421824 bytes. One QWidgetWindow panelWindow top-level warning; no corresponding user-reported symptom. Log includes Playback, two successful promotions (one from gap), but no Export or active effectItems; H4 accepted on user report, not independent parity proof. Workload peaked at 14 clips/30 visible keys, below the suggested P6 representative workload of roughly 50–100 clips and 100–300 keys (suggestions, not hard thresholds). Preserve earlier accepted evidence; P6 remains open for one representative workload on 7169a6d, no OPT-4.4 implementation yet. Docs-only acceptance, no runtime changes or new ZIP. Historical feature branch not moved; continue full-source delivery lineage, verify head before new work.
