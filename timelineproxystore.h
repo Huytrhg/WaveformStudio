@@ -16,7 +16,7 @@
 class TimelineProxyStore {
 public:
     struct Hit {QImage image; qint64 startUs=-1,endUs=-1;};
-    TimelineProxyStore()=default;
+    TimelineProxyStore();
     ~TimelineProxyStore();
     TimelineProxyStore(const TimelineProxyStore &)=delete;
     TimelineProxyStore &operator=(const TimelineProxyStore &)=delete;
@@ -32,7 +32,9 @@ public:
     QString summary() const;
     // GUI-thread metadata only: no filesystem walk, future wait or pack read.
     QJsonObject resourceSnapshot() const {
-        qint64 packBytes=0,indexEntries=0;
+        qint64 packBytes=0,indexEntries=0,deferred=0;
+        for(const auto &f:failed_)if(f.second==QStringLiteral("disk-budget-deferred") ||
+            f.second==QStringLiteral("disk-free-space-deferred"))++deferred;
         for(const auto &r:ready_){
             packBytes+=r.bytes;
             if(r.index)indexEntries+=qint64(r.index->size());
@@ -43,7 +45,7 @@ public:
             {"residentIndexEntries",indexEntries},
             {"residentIndexPayloadBytes",indexEntries*qint64(sizeof(WfsProxy::Entry))},
             {"perSourceLimitBytes",qint64(WfsProxy::sourceBytes)},
-            {"diskBudgetBytes",qint64(WfsProxy::diskBytes)},
+            {"diskBudgetBytes",diskBudgetBytes_},{"diskDeferred",deferred},
             {"residentSourceLimit",qint64(WfsProxy::maxResidentSources)}};
     }
     // Idle-only metadata check; never read/decode a full pack here.
@@ -61,9 +63,11 @@ private:
         qint64 bytes=0,elapsedMs=0;
         bool reused=false;
     };
-    static bool resident(const Result &result);
+    static QString residentFailure(const Result &result);
     static Result prepare(WfsFrameCache::Source source,
-                          const std::shared_ptr<std::atomic_bool> &cancel,quint64 jobId);
+                          const std::shared_ptr<std::atomic_bool> &cancel,quint64 jobId,
+                          qint64 diskBudget,const std::set<QString> &protectedKeys);
+    const qint64 diskBudgetBytes_;
     QFuture<Result> work_;
     std::shared_ptr<std::atomic_bool> cancel_;
     WfsFrameCache::Source working_;
