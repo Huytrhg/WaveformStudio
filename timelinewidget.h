@@ -2,6 +2,7 @@
 #define TIMELINEWIDGET_H
 
 #include <QWidget>
+#include <QElapsedTimer>
 #include <QColor>
 #include <QVector>
 #include <QString>
@@ -195,6 +196,8 @@ private:
     qreal fitScale() const;
     void applyZoom(qreal nextScale,bool alignStart);
     void suspendFollow(const char *reason);
+    void suspendFollowForManualScroll();
+    void clearFollowHold();
     void followPlayhead();
     int appendTrack(const QString &name, const QString &kind = QString());
     int findTrack(const QString &name) const;
@@ -240,7 +243,10 @@ private:
     quint64 nextClipId = 1;
     qint64 duration = 60000, playhead = 0;
     qreal scale = 48;
-    bool followEnabled_=false,followRunning_=false,followSuspended_=false;
+    enum class FollowHold { None, ManualScroll, TimelineInteraction };
+    bool followEnabled_=false,followRunning_=false;
+    FollowHold followHold_=FollowHold::None;
+    QElapsedTimer followManualIdle_;
     int labelW = 116, rulerH = 28, rowH = 42;
     int selectedTrack = -1, selectedClip = -1, dragTargetTrack = -1;
     DragMode mode = Idle;

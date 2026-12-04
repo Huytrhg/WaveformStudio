@@ -4010,7 +4010,7 @@ MainWindow::MainWindow(QWidget *parent)
     zoomInButton->setToolTip("Zoom in around the Playhead (+ or =)");
     zoomOutButton->setToolTip(tr("Zoom out step by step until all Timeline clips fit (-)."));
     fitTimelineButton->setToolTip(tr("Fit all Timeline clips in the visible width."));
-    followPlayheadButton->setToolTip(tr("Follow the Playhead during Timeline playback. Manual scrolling, editing or zoom suspends follow until the next Play; toggle off/on to resume."));
+    followPlayheadButton->setToolTip(tr("Follow the Playhead during Timeline playback. Manual scrolling temporarily pauses follow; it resumes after 2 seconds of inactivity. Zoom and Fit keep follow enabled. Timeline editing or scrubbing suspends follow until the next Play or an off/on toggle."));
     connect(fitTimelineButton,&QPushButton::clicked,timelineWidget,&TimelineWidget::fitTimeline);
     connect(followPlayheadButton,&QPushButton::toggled,timelineWidget,&TimelineWidget::setFollowPlayhead);
     connect(zoomInButton,&QPushButton::clicked,this,[this](){timelineWidget->zoomBy(1.25);});

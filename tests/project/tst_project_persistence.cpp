@@ -630,9 +630,11 @@ private slots:
         w->setPlayhead(80000,false);QCOMPARE(bar->value(),manual);
         w->setPlayhead(80000,true);QVERIFY(bar->value()>manual);
         w->zoomBy(1.25);const int zoomed=bar->value();
-        w->setPlayhead(120000,true);QCOMPARE(bar->value(),zoomed);
-        w->setFollowPlayhead(false);w->setFollowPlayhead(true);
-        QVERIFY(bar->value()>zoomed);
+        w->setPlayhead(120000,true);QVERIFY(bar->value()>zoomed);
+        w->zoomBy(0.8);const int zoomedOut=bar->value();
+        w->setPlayhead(135000,true);QVERIFY(bar->value()>zoomedOut);
+        // Programmatic scrolling must not feed back into the manual hold.
+        bar->setValue(0);w->setPlayhead(135000,true);QVERIFY(bar->value()>0);
         w->endPlaybackFollow();const int paused=bar->value();
         w->setPlayhead(140000,false);QCOMPARE(bar->value(),paused);
         QCOMPARE(seek.count(),0);QCOMPARE(scrub.count(),0);QVERIFY(!w->canUndo());
@@ -647,6 +649,71 @@ private slots:
         const int afterGesture=bar->value();
         w->setPlayhead(180000,true);QCOMPARE(bar->value(),afterGesture);
         QCOMPARE(seek.count(),2);QCOMPARE(scrub.count(),0);QVERIFY(!w->canUndo());
+    }
+    void followManualScrollIdleRecovery(){
+        QScrollArea area;auto *w=new TimelineWidget;
+        area.setWidgetResizable(false);area.setWidget(w);area.resize(640,240);w->bindScrollArea(&area);
+        area.show();QCoreApplication::processEvents();
+        w->setTimelineDuration(1800000);
+        auto *bar=area.horizontalScrollBar();QVERIFY(bar->maximum()>0);
+        QSignalSpy seek(w,&TimelineWidget::seekRequested),scrub(w,&TimelineWidget::scrubRequested);
+        w->setFollowPlayhead(true);w->setPlayhead(20000,true);
+        QVERIFY(bar->value()>0);
+        bar->triggerAction(QAbstractSlider::SliderSingleStepSub);
+        int manual=bar->value();
+        w->setPlayhead(80000,true);QCOMPARE(bar->value(),manual);
+        // Repeated actions restart the idle clock, not just the initial hold.
+        QTest::qWait(1100);
+        bar->triggerAction(QAbstractSlider::SliderSingleStepSub);manual=bar->value();
+        QTest::qWait(1100);
+        w->setPlayhead(90000,true);QCOMPARE(bar->value(),manual);
+        QTest::qWait(1100);
+        w->setPlayhead(90000,true);QVERIFY(bar->value()>manual);
+        // Holding a scrollbar thumb stationary must never cause a snap back.
+        bar->setSliderDown(true);
+        bar->setSliderPosition(bar->value()-100);manual=bar->value();
+        QTest::qWait(2100);
+        w->setPlayhead(140000,true);QCOMPARE(bar->value(),manual);
+        bar->setSliderDown(false);manual=bar->value();
+        w->setPlayhead(140000,true);QCOMPARE(bar->value(),manual);
+        QTest::qWait(2100);
+        w->setPlayhead(140000,true);QVERIFY(bar->value()>manual);
+        // Disabling while suspended cancels recovery; only explicit enable resumes.
+        bar->triggerAction(QAbstractSlider::SliderSingleStepSub);manual=bar->value();
+        w->setFollowPlayhead(false);
+        QTest::qWait(2100);
+        w->setPlayhead(180000,true);QCOMPARE(bar->value(),manual);
+        w->setFollowPlayhead(true);QVERIFY(bar->value()>manual);
+        // A pending hold cannot leak into another playback run.
+        bar->triggerAction(QAbstractSlider::SliderSingleStepSub);manual=bar->value();
+        w->endPlaybackFollow();w->setPlayhead(240000,false);QCOMPARE(bar->value(),manual);
+        w->setPlayhead(240000,true);QVERIFY(bar->value()>manual);
+        // A timeline edit/gesture hold cannot be downgraded into a timed scroll hold.
+        const QPoint point(bar->value()+area.viewport()->width()/2,12);
+        QTest::mousePress(w,Qt::LeftButton,Qt::NoModifier,point);
+        QVERIFY(w->hasActiveGesture());
+        QTest::mouseRelease(w,Qt::LeftButton,Qt::NoModifier,point);
+        QVERIFY(!w->hasActiveGesture());
+        bar->triggerAction(QAbstractSlider::SliderSingleStepSub);manual=bar->value();
+        QTest::qWait(2100);
+        w->setPlayhead(300000,true);QCOMPARE(bar->value(),manual);
+        QCOMPARE(seek.count(),2);QCOMPARE(scrub.count(),0);QVERIFY(!w->canUndo());
+    }
+    void followFitKeepsPlaybackIntent(){
+        QScrollArea area;auto *w=new TimelineWidget;
+        area.setWidgetResizable(false);area.setWidget(w);area.resize(640,240);w->bindScrollArea(&area);
+        area.show();QCoreApplication::processEvents();
+        w->setTimelineDuration(1800000);
+        auto *bar=area.horizontalScrollBar();
+        QSignalSpy seek(w,&TimelineWidget::seekRequested),scrub(w,&TimelineWidget::scrubRequested);
+        w->setFollowPlayhead(true);w->setPlayhead(20000,true);QVERIFY(bar->value()>0);
+        w->fitTimeline();QCoreApplication::processEvents();QCOMPARE(bar->value(),0);
+        w->setPlayhead(120000,true);QCOMPARE(bar->value(),0);
+        w->zoomBy(1.25);QCoreApplication::processEvents();
+        const int zoomed=bar->value();
+        w->setPlayhead(1790000,true);QVERIFY(bar->value()>zoomed);
+        QCOMPARE(w->playheadPosition(),qint64(1790000));
+        QCOMPARE(seek.count(),0);QCOMPARE(scrub.count(),0);QVERIFY(!w->canUndo());
     }
     void idsAndNavigationFingerprint() {
         QTemporaryDir dir;auto doc=sample(dir.path());doc.timeline.tracks[0].clips[0].id=9007199254740993ULL;
