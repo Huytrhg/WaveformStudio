@@ -482,11 +482,13 @@ void TimelinePlayback::serviceProxy()
     }
     const qint64 idleMs=proxyIdleClock_.isValid()?proxyIdleClock_.elapsed():-1;
     const bool allowStart=WfsProxyJobs::mayStart(busy,proxySourcesDirty_,idleMs);
-    proxyStore_.poll(allowStart);
+    proxyStore_.poll(allowStart,idleMs);
+    const bool retryWait=allowStart && proxyStore_.waitingForRetry(idleMs);
     const bool pending=proxySourcesDirty_ || proxyStore_.hasPendingWork();
     const QString waitState=!pending?QStringLiteral("settled"):
         busy?QStringLiteral("blocked:")+QString::fromLatin1(blocker):
         proxySourcesDirty_?QStringLiteral("queue-update"):
+        retryWait?QStringLiteral("retry-wait"):
         allowStart?QStringLiteral("idle-permitted"):QStringLiteral("idle-debounce");
     // State transitions only, never one log line per 250 ms poll.
     if(waitState!=proxyWaitState_){
@@ -499,6 +501,7 @@ void TimelinePlayback::serviceProxy()
     if(auto *label=window_->findChild<QLabel *>("projectProxyStatus")){
         QString message=proxyStore_.summary();
         if(pending && busy)message+=QStringLiteral(" (paused: ")+QString::fromLatin1(blocker)+QStringLiteral(")");
+        else if(retryWait)message+=QStringLiteral(" (adaptive retry delay)");
         else if(pending && !allowStart)message+=QStringLiteral(" (waiting for idle window)");
         if(proxySourcesDirty_)message+=QStringLiteral("\nMedia queue update deferred until idle");
         else if(selectedProxyVideo_)
