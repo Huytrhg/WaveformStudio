@@ -172,7 +172,7 @@ void TimelinePlayback::leave(bool restoreSource)
     if(!active_)return;
     traceAvClock("leave",true);avRunClock_.invalidate();
     stopClockCompensation("leave");
-    running_=false;promotionClock_.invalidate();promotionFirstPts_=-1;
+    running_=false;window_->timelineAudio->suspend();promotionClock_.invalidate();promotionFirstPts_=-1;
     window_->timelineWidget->endPlaybackFollow();
     tickTimer_.stop();seekTimer_.stop();stopSeekFrameWatch();
     QObject::disconnect(frameTraceConnection_);frameTraceConnection_={};
@@ -277,7 +277,7 @@ void TimelinePlayback::seek(qint64 position,bool coalesce)
     const bool interruptMovingWait=running_ && phase_==Phase::Waiting && waitingPlaybackStarted_;
     window_->clearTimelineBoundaryHold();
     window_->setTimelineStillPresentation(true);
-    running_=false;window_->player->pause();window_->timelineAudio->suspend();
+    running_=false;window_->timelineAudio->suspend();window_->player->pause();
     if(refreshQueued_){refreshQueued_=false;refreshPlan();}
     const qint64 target=qBound<qint64>(qint64(0),position,qint64(plan_.end));
     using WfsFrameCache::SeekAction;
@@ -661,7 +661,7 @@ void TimelinePlayback::pause()
     else cancelPreload(true);
     window_->clearTimelineBoundaryHold();
     window_->setTimelineStillPresentation(true);
-    running_=false;window_->player->pause();seekPriming_=false;
+    running_=false;window_->timelineAudio->suspend();window_->player->pause();seekPriming_=false;
     if(phase_==Phase::Waiting && waitingPlaybackStarted_ &&
        !seekGate_.ready(window_->player->position())){
         // Playhead is still the requested boundary. Pausing during running
@@ -1049,18 +1049,8 @@ void TimelinePlayback::tick()
 void TimelinePlayback::updateUi()
 {
     if(!active_)return;
-    // Use Timeline transport intent rather than QMediaPlayer's temporary
-    // priming state or StalledMedia transitions to select presentation.
-    window_->setTimelineStillPresentation(!running_ || seekTimer_.isActive() ||
-        (phase_!=Phase::Media && phase_!=Phase::Gap));
-    const auto *segment=plan_.at(position_);
-    const auto it=segment?videoAnimations_.find(segment->clipId):videoAnimations_.end();
-    const auto frame=it==videoAnimations_.end()?WfsAnimation::VideoFrame{}:
-        WfsAnimation::videoAt(it->second.animation,position_-it->second.timing.start,it->second.timing.duration);
-    window_->applyTimelineVideoFrame(frame);
-    const bool spectrumReady=window_->hasTimelineSeekImage() ||
-        (!seekTimer_.isActive() && (phase_==Phase::Media || phase_==Phase::Gap));
-    window_->applyTimelineEffects(effectPlan_,position_,spectrumReady);
+    // Feed the transport audio before rendering/FFT/GUI work. The separate
+    // 10ms service timer also fills between ticks, but stays GUI-thread confined.
     const bool normalPlaying=window_->player->playbackState()==QMediaPlayer::PlayingState &&
         window_->player->mediaStatus()!=QMediaPlayer::StalledMedia;
     const auto bridgeAge=promotionClock_.isValid()?promotionClock_.elapsed():-1;
@@ -1073,6 +1063,18 @@ void TimelinePlayback::updateUi()
         promotionClock_.invalidate();promotionFirstPts_=-1;
     }
     window_->timelineAudio->sync(position_,playing,sourceMuted_?0.0f:window_->audioOutput->volume());
+    // Use Timeline transport intent rather than QMediaPlayer's temporary
+    // priming state or StalledMedia transitions to select presentation.
+    window_->setTimelineStillPresentation(!running_ || seekTimer_.isActive() ||
+        (phase_!=Phase::Media && phase_!=Phase::Gap));
+    const auto *segment=plan_.at(position_);
+    const auto it=segment?videoAnimations_.find(segment->clipId):videoAnimations_.end();
+    const auto frame=it==videoAnimations_.end()?WfsAnimation::VideoFrame{}:
+        WfsAnimation::videoAt(it->second.animation,position_-it->second.timing.start,it->second.timing.duration);
+    window_->applyTimelineVideoFrame(frame);
+    const bool spectrumReady=window_->hasTimelineSeekImage() ||
+        (!seekTimer_.isActive() && (phase_==Phase::Media || phase_==Phase::Gap));
+    window_->applyTimelineEffects(effectPlan_,position_,spectrumReady);
     serviceClockCompensation();
     traceAvClock("sample");
     // Preserve the legacy raw-band presence/message update cadence.
