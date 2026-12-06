@@ -1049,8 +1049,8 @@ void TimelinePlayback::tick()
 void TimelinePlayback::updateUi()
 {
     if(!active_)return;
-    // Feed the transport audio before rendering/FFT/GUI work. The separate
-    // 10ms service timer also fills between ticks, but stays GUI-thread confined.
+    // Publish the newest transport sample before rendering/FFT/GUI work.
+    // The dedicated audio service feeds its sink independently.
     const bool normalPlaying=window_->player->playbackState()==QMediaPlayer::PlayingState &&
         window_->player->mediaStatus()!=QMediaPlayer::StalledMedia;
     const auto bridgeAge=promotionClock_.isValid()?promotionClock_.elapsed():-1;

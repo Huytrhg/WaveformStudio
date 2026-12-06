@@ -3,6 +3,8 @@
 #include "timelineaudiorules.h"
 #include "timelinepcmcache.h"
 #include "timelineaudiopumppolicy.h"
+#include "timelineaudioservicepolicy.h"
+#include <QThread>
 #include <QByteArray>
 #include "spectrumlinesresponse.h"
 #include "timelineintervalindex.h"
@@ -68,25 +70,15 @@ private:
     void finalizeDecode(const ScanResult &result);
     QByteArray readFrames(Cache &entry,qint64 source,qint64 count);
     void completeImport(const QString &path,Cache &entry);
-    enum class MixUse { Playback, Spectrum, Activity };
+    enum class MixUse { Spectrum, Activity };
     QByteArray mix(qint64 startFrame,int frames,MixUse use);
-    bool startSink(qint64 position,float volume);
     void suspendWithReason(const char *reason);
-    void pump(bool timerCall);
-    bool checkSink();
-    void observeSinkState(QAudio::State state);
-    void tracePump(const char *event,const char *reason="");
-    QJsonObject pumpSnapshot() const;
-    QTimer pumpTimer_;
-    QElapsedTimer sinkClock_;
-    WfsAudioPump::Ledger ledger_;
-    WfsAudioPump::Intervals pumpIntervals_,syncIntervals_;
-    WfsAudioPump::IdleMonitor idleMonitor_;
-    qint64 timerCalls_=0,writeCalls_=0,shortWrites_=0,zeroWrites_=0,writeFailures_=0;
-    qint64 generatedBytes_=0,acceptedBytes_=0,discardedPendingBytes_=0;
-    qint64 pumpWorkUs_=0,maxPumpWorkUs_=0,maxQueuedBytes_=0,driftResets_=0,maxAbsDriftUs_=0;
-    qint64 lastTimelineMs_=-1,lastPumpTraceUs_=-1;
-    bool observingSink_=false;
+    void publishPlaybackPlan();
+    class Service;
+    QThread serviceThread_;
+    Service *service_=nullptr;
+    bool servicePlaying_=false,serviceFailureReported_=false;
+    WfsAudioPump::Intervals guiSyncIntervals_;
     WfsLines::ActivityBank linesLevels_;
     QTemporaryDir directory_;
     std::map<QString,std::unique_ptr<Cache>> cache_;
@@ -98,19 +90,13 @@ private:
     std::shared_ptr<std::atomic_bool> scanCancel_;
     qint64 decodeLimit_=0,decodeFreeBytes_=-1;
     QString decodeFailureReason_;
-    WfsPcmCache::Blocks pcmBlocks_;
+    WfsPcmCache::Blocks pcmBlocks_{WfsAudioService::AnalysisBlocks};
     qint64 pcmReadNs_=0,pcmMaxReadNs_=0,mixNs_=0,maxMixNs_=0;
-    quint64 mixPlaybackCalls_=0,mixSpectrumCalls_=0,mixActivityCalls_=0,underrunTransitions_=0;
-    bool lastUnderrun_=false;
-    QElapsedTimer driftClock_;
+    quint64 mixSpectrumCalls_=0,mixActivityCalls_=0;
     std::vector<WfsAudioRules::Region> regions_;
     WfsIntervals::Index regionIndex_;
-    std::unique_ptr<QAudioSink> sink_;
-    QIODevice *output_=nullptr;
-    QByteArray pending_;
-    qint64 cursor_=0,anchor_=0,totalBytes_=0;
-    quint64 sinkEpoch_=0;
+    qint64 totalBytes_=0;
     quint64 serial_=0;
-    bool resetting_=false,decodeFailed_=false,deviceFailed_=false;
+    bool resetting_=false,decodeFailed_=false;
 };
 #endif

@@ -28,7 +28,8 @@ struct Stats {
     std::uint64_t blockHits=0,blockMisses=0,readFailures=0,loadedBytes=0,evictions=0;
     Time residentBytes=0,peakResidentBytes=0;
 };
-// GUI-thread confined. Immutable PCM sources have unique IDs for their lifetime.
+// Each instance is confined to its owning thread. Immutable PCM sources
+// have unique IDs for their lifetime.
 // Fixed aligned blocks permit separate readers of the same source (playback,
 // FFT, activity or repeated clips) to reuse different positions concurrently.
 class Blocks {
@@ -38,8 +39,10 @@ class Blocks {
     List lru_;
     std::map<Key,List::iterator> index_;
     Stats stats_;
+    const std::size_t limit_;
 public:
-    Blocks()=default;
+    explicit Blocks(std::size_t limit=BlockLimit):limit_(std::clamp<std::size_t>(limit,1,BlockLimit)){}
+    std::size_t limit()const{return limit_;}
     Blocks(const Blocks &)=delete;
     Blocks &operator=(const Blocks &)=delete;
     const Stats &stats()const{return stats_;}
@@ -69,7 +72,7 @@ public:
                     ++stats_.readFailures;++stats_.requestFailures;return false;
                 }
                 stats_.loadedBytes+=bytes;
-                if(lru_.size()>=BlockLimit){
+                if(lru_.size()>=limit_){
                     stats_.residentBytes-=Time(lru_.back().bytes.size());
                     index_.erase(lru_.back().key);lru_.pop_back();++stats_.evictions;
                 }
