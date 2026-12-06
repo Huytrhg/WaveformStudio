@@ -37,6 +37,7 @@
 #include <QSizePolicy>
 #include <QtMath>
 #include <vector>
+#include <array>
 
 namespace {
 constexpr qint64 maxTime = TimelineClipRules::MaxTimeMs;
@@ -746,9 +747,10 @@ bool TimelineWidget::detachSelectedAudio()
     commitEdit();return true;
 }
 
-void TimelineWidget::setWaveform(const QString &path,const QVector<float> &peaks)
+void TimelineWidget::setWaveform(const QString &path,const WfsWaveform::Ptr &waveform)
 {
-    waveforms.insert(path,peaks);update();
+    if(waveform)waveforms.insert(path,waveform);else waveforms.remove(path);
+    update();
 }
 void TimelineWidget::clearWaveforms()
 {
@@ -1448,22 +1450,36 @@ void TimelineWidget::paintEvent(QPaintEvent *event)
             const QRect area=box.adjusted(0,15,0,0);
             painter.save();painter.setClipRect(area,Qt::IntersectClip);
             const auto it=waveforms.constFind(clip.sourcePath);
-            if(it!=waveforms.cend() && !it.value().isEmpty()){
-                const auto &peaks=it.value();
+            if(it!=waveforms.cend() && it.value() && !area.isEmpty()){
+                QElapsedTimer waveClock;if(profile)waveClock.start();
+                const auto &wave=*it.value();
                 const QRect visible=area.intersected(painter.viewport()).intersected(rect());
                 painter.setPen(QColor("#b6f0ce"));
-                // Same source bins and amplitudes, but visit the union of
-                // actual dirty columns rather than the gap between strips.
+                // Each raster column covers the complete corresponding
+                // source interval, including the final rounded pixel.
+                // Keep dirty-strip culling and batch only bounded line arrays.
+                std::array<QLine,512> lines;
+                int count=0;
+                std::uint64_t nodes=0;
+                const auto flush=[&]{
+                    if(!count)return;
+                    painter.drawLines(lines.data(),count);
+                    if(profile){++paintProfile_.waveformBatches;paintProfile_.waveformLines+=count;}
+                    count=0;
+                };
                 for(const auto &span:dirtyColumns(dirtyRegion.intersected(visible))){
                     if(profile)paintProfile_.waveformColumns+=span.end-span.start;
                     for(int x=int(span.start);x<span.end;++x){
-                        const qint64 source=clip.sourceIn+qint64((x-box.left())*1000.0/scale);
-                        const qint64 bin=source/100;
-                        if(bin<0 || bin>=peaks.size())continue;
-                        const int amp=qRound(qBound(0.0f,peaks[int(bin)],1.0f)*area.height()/2.0);
-                        painter.drawLine(x,area.center().y()-amp,x,area.center().y()+amp);
+                        const auto range=WfsWaveform::columnRange(clip.sourceIn,clip.duration,box.width(),x-box.left());
+                        const auto peak=wave.query(range,profile?&nodes:nullptr);
+                        if(!peak.valid)continue;
+                        const int amp=qRound(double(peak.peak)*area.height()/(2.0*WfsWaveform::FullScale));
+                        lines[std::size_t(count++)]=QLine(x,area.center().y()-amp,x,area.center().y()+amp);
+                        if(count==int(lines.size()))flush();
                     }
+                    flush();
                 }
+                if(profile){paintProfile_.waveformNodes+=qint64(nodes);paintProfile_.waveformNs+=waveClock.nsecsElapsed();}
             }
             painter.restore();
             painter.setPen(Qt::white);

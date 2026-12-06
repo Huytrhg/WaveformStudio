@@ -19,6 +19,8 @@ using namespace WfsAudioRules;
 constexpr qint64 PerSourceLimit=WfsPcmCache::PerSourceLimit, CacheLimit=WfsPcmCache::DiskLimit;
 static_assert(WfsPcmCache::BytesPerFrame==BytesPerFrame && WfsPcmCache::BlockFrames==SampleRate);
 static_assert(WfsAudioPump::BytesPerFrame==BytesPerFrame && WfsAudioPump::FramesPerMs==FramesPerMs);
+static_assert(WfsWaveform::FramesPerMs==FramesPerMs && WfsWaveform::BytesPerFrame==BytesPerFrame);
+static_assert(WfsWaveform::MaxMs==WfsProject::MaxTime);
 using WfsTimelineFft::FftSize;
 QString pathText(const std::string &s){return QString::fromUtf8(s.data(),int(s.size()));}
 }
@@ -570,23 +572,22 @@ void TimelineAudio::startNext()
 }
 TimelineAudio::ScanResult TimelineAudio::scanFile(const QString &path,const std::shared_ptr<std::atomic_bool> &cancel)
 {
+    QElapsedTimer timer;timer.start();
     ScanResult result;QFile file(path);
-    if(!file.open(QIODevice::ReadOnly) || file.size()<=0 || file.size()%BytesPerFrame)return result;
-    float peak=0;
-    while(!file.atEnd() && !cancel->load()){
+    if(!file.open(QIODevice::ReadOnly))return result;
+    const qint64 bytes=file.size();
+    if(bytes<=0||bytes>PerSourceLimit||bytes%BytesPerFrame)return result;
+    WfsWaveform::Builder builder(bytes/BytesPerFrame);
+    // Existing background scan: one pass over PCM, never in paintEvent.
+    while(!file.atEnd()&&!cancel->load()){
         const auto data=file.read(65536);
-        if(data.isEmpty() || data.size()%BytesPerFrame)return ScanResult{};
-        const auto *raw=reinterpret_cast<const uchar*>(data.constData());
-        for(qsizetype i=0;i<data.size();i+=BytesPerFrame){
-            const float l=float(qFromLittleEndian<qint16>(raw+i))/32768.0f;
-            const float r=float(qFromLittleEndian<qint16>(raw+i+2))/32768.0f;
-            peak=std::max(peak,std::max(std::abs(l),std::abs(r)));
-            if(++result.frames%(SampleRate/10)==0){result.peaks.append(peak);peak=0;}
-        }
+        if(data.isEmpty()||!builder.append(reinterpret_cast<const unsigned char*>(data.constData()),
+                                          std::size_t(data.size())))return ScanResult{};
     }
-    if(cancel->load() || result.frames*BytesPerFrame!=file.size())return ScanResult{};
-    if(result.frames%(SampleRate/10)!=0)result.peaks.append(peak);
-    result.ok=result.frames>0;
+    if(cancel->load()||builder.frames()*BytesPerFrame!=bytes||file.size()!=bytes)return ScanResult{};
+    result.waveform=builder.finish();
+    if(cancel->load()||!result.waveform)return ScanResult{};
+    result.frames=builder.frames();result.scanNs=timer.nsecsElapsed();result.ok=true;
     return result;
 }
 void TimelineAudio::finish(bool success)
@@ -617,15 +618,20 @@ void TimelineAudio::finalizeDecode(const ScanResult &result)
     const QString path=decoding_;decoding_.clear();auto &entry=*cache_.at(path);
     // Do not retain one open QFile handle for every decoded source.
     QFile verify(entry.filename);
-    const bool readable=result.ok&&result.frames*BytesPerFrame<=decodeLimit_&&
+    const bool readable=result.ok&&result.waveform&&result.waveform->frames()==result.frames&&
+        result.frames*BytesPerFrame<=decodeLimit_&&
         verify.open(QIODevice::ReadOnly)&&verify.size()==result.frames*BytesPerFrame;
     verify.close();
     if(readable){
         entry.frames=result.frames;entry.bytes=result.frames*BytesPerFrame;totalBytes_+=entry.bytes;
-        entry.peaks=result.peaks;entry.ready=true;linesLevels_.reset();publishPlaybackPlan();
+        entry.waveform=result.waveform;entry.scanNs=result.scanNs;entry.ready=true;linesLevels_.reset();publishPlaybackPlan();
         qInfo().noquote()<<"WFS-OPT4.4a pcm-ready"<<"source="<<QFileInfo(path).fileName()
             <<"bytes="<<entry.bytes<<"readyDiskBytes="<<totalBytes_;
-        emit waveformReady(path,entry.peaks);
+        qInfo().noquote()<<"WFS-OPT4.4b waveform-ready"<<"sourceId="<<entry.id
+            <<"frames="<<entry.frames<<"pcmBytes="<<entry.bytes<<"binMs="<<WfsWaveform::BinMs
+            <<"baseBins="<<entry.waveform->bins()<<"levels="<<entry.waveform->levels()
+            <<"payloadBytes="<<entry.waveform->payloadBytes()<<"scanNs="<<entry.scanNs;
+        emit waveformReady(path,entry.waveform);
         emit notice(tr("Audio cache ready: %1").arg(QFileInfo(path).fileName()));
         if(importPath_==path)completeImport(path,entry);
     }else{
@@ -724,11 +730,15 @@ TimelineAudio::ClockSnapshot TimelineAudio::clockSnapshot() const
 }
 QJsonObject TimelineAudio::resourceSnapshot() const
 {
-    qint64 ready=0,failed=0,peaks=0;
+    qint64 ready=0,failed=0,peaks=0,baseBins=0,scanNs=0,maxScanNs=0,maxLevels=0;
     for(const auto &pair:cache_){
         const auto &entry=*pair.second;
         ready+=entry.ready;failed+=entry.failed;
-        peaks+=qint64(entry.peaks.size())*qint64(sizeof(float));
+        if(entry.waveform){
+            peaks+=qint64(entry.waveform->payloadBytes());baseBins+=qint64(entry.waveform->bins());
+            maxLevels=qMax(maxLevels,qint64(entry.waveform->levels()));
+            scanNs+=entry.scanNs;maxScanNs=qMax(maxScanNs,entry.scanNs);
+        }
     }
     const auto worker=service_->view();
     const auto &a=pcmBlocks_.stats(),&b=worker.pcm;
@@ -760,12 +770,14 @@ QJsonObject TimelineAudio::resourceSnapshot() const
         {"activityCalls",qint64(mixActivityCalls_)},{"totalNs",mixNs_+worker.mixNs},{"maxNs",qMax(maxMixNs_,worker.maxMixNs)},
         {"underrunTransitions",worker.underrunTransitions}};
     // totalBytes_ counts successfully published PCM files on disk, not RAM
-    // or a staging decode. Peak vectors may share storage with TimelineWidget.
+    // or a staging decode. Envelopes share immutable storage with TimelineWidget.
     return {{"sources",qint64(cache_.size())},{"ready",ready},{"failed",failed},
         {"queued",qint64(queue_.size())},{"decodingOrScanning",!decoding_.isEmpty()},
         {"scanning",scanner_!=nullptr},{"regions",qint64(regions_.size())},
         {"readyPcmDiskBytes",totalBytes_},{"perSourceLimitBytes",PerSourceLimit},
         {"cacheLimitBytes",CacheLimit},{"peakPayloadBytes",peaks},
+        {"waveform",QJsonObject{{"binMs",qint64(WfsWaveform::BinMs)},{"baseBins",baseBins},
+            {"maxLevels",maxLevels},{"payloadBytes",peaks},{"scanNs",scanNs},{"maxScanNs",maxScanNs}}},
         {"readAheadPayloadBytes",qint64(s.residentBytes)},{"pendingPayloadBytes",pump.value("pendingBytes").toInteger()},
         {"pcmReadAhead",pcmProfile},{"mixProfile",mixProfile},{"pumpProfile",pump},
         {"diskReserveBytes",qint64(WfsPcmCache::FreeReserve)},{"lastDecodeFreeBytes",decodeFreeBytes_},

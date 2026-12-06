@@ -18,6 +18,15 @@
 #include <QtTest>
 using namespace WfsProject;
 namespace {
+WfsWaveform::Ptr constantWaveform(int durationMs,int magnitude){
+    const auto frames=qint64(durationMs)*WfsWaveform::FramesPerMs;
+    const unsigned sample=unsigned(magnitude==32768?-32768:magnitude)&65535;
+    std::vector<unsigned char> pcm(std::size_t(frames*4));
+    for(std::size_t i=0;i<pcm.size();i+=2){pcm[i]=sample&255;pcm[i+1]=sample>>8;}
+    WfsWaveform::Builder builder(frames);
+    if(!builder.append(pcm.data(),pcm.size()))return {};
+    return builder.finish();
+}
 void put(const QString &p) { QFile f(p); if (f.open(QIODevice::WriteOnly)) f.write("source bytes"); }
 QByteArray bytes(const QString &p) { QFile f(p); if (!f.open(QIODevice::ReadOnly)) return {}; return f.readAll(); }
 Document sample(const QString &dir) {
@@ -42,14 +51,16 @@ private slots:
         clip.animation.curves["VideoScale"]={{0,100,0},{10000,120,0}};
         TimelineWidget timeline;
         QVERIFY2(timeline.restoreProjectTimeline(doc.timeline,&error),qPrintable(error));
-        timeline.setWaveform(QString::fromStdString(clip.path),QVector<float>(40,0.5f));
+        const auto waveform=constantWaveform(4000,16384);QVERIFY(waveform);
+        timeline.setWaveform(QString::fromStdString(clip.path),waveform);
         auto initial=timeline.resourceSnapshot();
         QCOMPARE(initial.value("tracks").toInteger(),qint64(doc.timeline.tracks.size()));
         QCOMPARE(initial.value("clips").toInteger(),qint64(1));
         QCOMPARE(initial.value("keyframes").toInteger(),qint64(2));
         QCOMPARE(initial.value("clipEndMs").toInteger(),qint64(25000));
         QCOMPARE(initial.value("waveformSources").toInteger(),qint64(1));
-        QCOMPARE(initial.value("waveformPayloadBytes").toInteger(),qint64(40*sizeof(float)));
+        QCOMPARE(initial.value("waveformPayloadBytes").toInteger(),qint64(waveform->payloadBytes()));
+        QCOMPARE(initial.value("waveformBaseBins").toInteger(),qint64(800));
         QCOMPARE(initial.value("historyStates").toInteger(),qint64(1));
         QCOMPARE(initial.value("historyClipRefs").toInteger(),qint64(1));
         QVERIFY(!timeline.canUndo());
@@ -565,7 +576,8 @@ private slots:
     void audioSelectionOutlineOutsideWaveform(){
         TimelineWidget w;
         QVERIFY(w.insertDroppedMedia("Video","source.mp4","Clip",4000,true,0,0));
-        w.setPlayhead(0);w.setWaveform("source.mp4",QVector<float>(40,1.f));
+        const auto waveform=constantWaveform(4000,32768);QVERIFY(waveform);
+        w.setPlayhead(0);w.setWaveform("source.mp4",waveform);
         w.selectClip(0,0);
         QImage selected(w.size(),QImage::Format_ARGB32_Premultiplied);selected.fill(Qt::transparent);
         w.render(&selected);

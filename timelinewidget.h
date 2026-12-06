@@ -15,6 +15,7 @@
 #include "projectrules.h"
 #include "timelinealignment.h"
 #include "timelinepaintpolicy.h"
+#include "timelinewaveform.h"
 #include "timelineripple.h"
 
 class QMouseEvent;
@@ -82,7 +83,7 @@ public:
     bool setEffectClipProperties(quint64 id,const QJsonObject &properties);
     bool setClipAnimation(quint64 id,const WfsAnimation::Settings &animation);
     void showSelectedAnimationControls();
-    void setWaveform(const QString &path, const QVector<float> &peaks);
+    void setWaveform(const QString &path, const WfsWaveform::Ptr &waveform);
     void clearWaveforms();
     bool snappingEnabled() const { return true; }
     void addClip(const QString &track, const QString &name, qint64 duration);
@@ -102,7 +103,7 @@ public:
     // OPT-4.1: GUI-thread, read-only logical counts. Never copy or serialize
     // the project, detach implicitly shared history, or scan waveform samples.
     QJsonObject resourceSnapshot() const {
-        qint64 clips=0,keyframes=0,storedKeyframes=0,clipEndMs=0,historyClipRefs=0,waveformBytes=0;
+        qint64 clips=0,keyframes=0,storedKeyframes=0,clipEndMs=0,historyClipRefs=0,waveformBytes=0,waveformBins=0;
         for(const auto &track:tracks){
             clips+=track.clips.size();
             for(const auto &clip:track.clips){
@@ -115,13 +116,14 @@ public:
         }
         for(const auto &state:history)
             for(const auto &track:state.tracks)historyClipRefs+=track.clips.size();
-        for(auto it=waveforms.cbegin();it!=waveforms.cend();++it)
-            waveformBytes+=qint64(it.value().size())*qint64(sizeof(float));
+        for(auto it=waveforms.cbegin();it!=waveforms.cend();++it){
+            if(it.value()){waveformBytes+=qint64(it.value()->payloadBytes());waveformBins+=qint64(it.value()->bins());}
+        }
         return {{"tracks",qint64(tracks.size())},{"clips",clips},{"keyframes",keyframes},{"storedKeyframes",storedKeyframes},
             {"durationMs",duration},{"clipEndMs",clipEndMs},{"playheadMs",playhead},
             {"historyStates",qint64(history.size())},{"historyIndex",historyIndex},
             {"historyClipRefs",historyClipRefs},{"waveformSources",qint64(waveforms.size())},
-            {"waveformPayloadBytes",waveformBytes},{"zoomPxPerSec",double(scale)},
+            {"waveformPayloadBytes",waveformBytes},{"waveformBaseBins",waveformBins},{"waveformBinMs",qint64(WfsWaveform::BinMs)},{"zoomPxPerSec",double(scale)},
             {"gesture",mode!=Idle},
             {"paint",QJsonObject{
                 {"enabled",paintProfiling_},{"events",paintProfile_.events},
@@ -131,6 +133,8 @@ public:
                 {"clipCandidates",paintProfile_.clipCandidates},
                 {"clipsDrawn",paintProfile_.clipsDrawn},
                 {"waveformColumns",paintProfile_.waveformColumns},
+                {"waveformNodes",paintProfile_.waveformNodes},{"waveformLines",paintProfile_.waveformLines},
+                {"waveformBatches",paintProfile_.waveformBatches},{"waveformNs",paintProfile_.waveformNs},
                 {"rulerTicks",paintProfile_.rulerTicks},
                 {"totalPaintNs",paintProfile_.totalPaintNs},
                 {"maxPaintNs",paintProfile_.maxPaintNs}}}};
@@ -268,6 +272,7 @@ private:
         qint64 events=0,indexRebuilds=0,indexBuildNs=0;
         qint64 clipUniverse=0,clipCandidates=0,clipsDrawn=0,waveformColumns=0,rulerTicks=0;
         qint64 totalPaintNs=0,maxPaintNs=0;
+        qint64 waveformNodes=0,waveformLines=0,waveformBatches=0,waveformNs=0;
     } paintProfile_;
     bool paintProfiling_=false;
     QVector<State> history;
@@ -291,7 +296,7 @@ private:
     Clip dragOriginal, dragPreview;
     bool dragValid = false;
     QString dragError;
-    QHash<QString,QVector<float>> waveforms;
+    QHash<QString,WfsWaveform::Ptr> waveforms;
     qint64 snapGuide = -1;
     std::vector<WfsAlignment::Guide> alignmentGuides;
     Clip clipboardClip,clipboardPartner;
