@@ -4,6 +4,8 @@
 #include "timelinepcmcache.h"
 #include "timelineaudiopumppolicy.h"
 #include "timelineaudioservicepolicy.h"
+#include "timelinewaveform.h"
+#include <QMetaType>
 #include <QThread>
 #include <QByteArray>
 #include "spectrumlinesresponse.h"
@@ -22,6 +24,7 @@
 #include <atomic>
 #include <QFutureWatcher>
 #include <QElapsedTimer>
+Q_DECLARE_METATYPE(WfsWaveform::Ptr)
 class TimelineAudio final : public QObject
 {
     Q_OBJECT
@@ -50,21 +53,21 @@ public:
     ClockSnapshot clockSnapshot() const;
     QJsonObject resourceSnapshot() const; // GUI-thread only; no PCM reads.
 signals:
-    void waveformReady(const QString &path,const QVector<float> &peaks);
+    void waveformReady(const QString &path,const WfsWaveform::Ptr &waveform);
     void imported(const QString &path,qint64 duration);
     void importFailed(const QString &reason);
     void notice(const QString &message);
 private:
     struct Cache {
         QString filename;
-        QVector<float> peaks;
-        qint64 bytes=0,frames=0;
+        WfsWaveform::Ptr waveform;
+        qint64 bytes=0,frames=0,scanNs=0;
         quint64 id=0;
         bool ready=false,failed=false,readErrorReported=false;
     };
     void request(const QString &path);
     void startNext();
-    struct ScanResult { bool ok=false; qint64 frames=0; QVector<float> peaks; };
+    struct ScanResult { bool ok=false; qint64 frames=0,scanNs=0; WfsWaveform::Ptr waveform; };
     static ScanResult scanFile(const QString &path,const std::shared_ptr<std::atomic_bool> &cancel);
     void finish(bool success);
     void finalizeDecode(const ScanResult &result);
