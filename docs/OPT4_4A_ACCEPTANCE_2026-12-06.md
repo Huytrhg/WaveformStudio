@@ -17,3 +17,6 @@ A5: accepted per user report; attachment contains no Export profile, no active e
 
 ## Next
 OPT-4.4b Waveform Optimization ready from 4dae42e; no implementation yet. Inspect peak generation (100ms bins), raster sampling on zoomed-out columns, visible viewport/dirty-region work, source-time offsets and memory. Preserve audio PCM, mix, A/V clock and export. User acceptance covers A1–A5; carry live LRU eviction, sustained mixed A/V/effect workload and long/dense stress to OPT-4.4d/4.5/4.6. Build remains unconfirmed. Historical feature branch unchanged; use full-source delivery lineage. No new application ZIP.
+
+## Supplemental endurance — 2026-12-06
+See OPT4_4A_ENDURANCE_2026-12-06.md. Live PCM LRU verified over 1558 evictions with zero errors, resident cap 11.72 MiB, hit rate 98.53%; short QSV export 25.52 s/855 frames, accounting PASS. But 26m45s audio-only playback had 27 sustained drift resets, up to 710ms at reset. Historical A1–A5 PASS retained; do not claim long-playback stability. Proposed OPT-4.4a.1 clock diagnosis before OPT-4.4b, not yet authorized/implemented. Build not confirmed. No runtime changes.

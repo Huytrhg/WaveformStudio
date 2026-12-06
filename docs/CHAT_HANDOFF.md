@@ -10,7 +10,7 @@ Latest accepted runtime: 10b0b638a69d32a2649f95ab5cbc88555b3cb956
 (OPT-4.3a.1; Build and F1–F4 PASS by user report).
 Latest functionally accepted runtime: 4dae42e6040cd942474c6e404fbfd239b6c9e36b (OPT-4.4a A1–A5 PASS by user report 2026-12-06; Build not confirmed). Prior functional rollback 7169a6d26cf31b5c2f74b86c8952f586151f2e8a (OPT-4.3b.2a H1–H4 PASS). Earlier UI checkpoint 5fafedd (K1–K5 PASS). P6 user PASS; OPT-4.3b functionally accepted. Latest trace measures 8 clips/12 keys rather than a dense workload; carry representative load into OPT-4.5/4.6 before final acceptance. No additional defect reported.
 Full-source candidate branch: delivery/opt4.4a-pcm-cache.
-Accepted functional runtime: 4dae42e6040cd942474c6e404fbfd239b6c9e36b (OPT-4.4a Audio Cache & PCM Read-ahead). OPT-4.4b ready to begin when requested. Four application-build-only files over 7169a6d: https://github.com/Huytrhg/WaveformStudio/archive/7d4ad2ad6732aed130a2301de6c277e3b0abbc0c.zip .
+Accepted functional runtime: 4dae42e6040cd942474c6e404fbfd239b6c9e36b (OPT-4.4a Audio Cache & PCM Read-ahead). Supplemental long-playback trace: live PCM LRU PASS, 27 sustained drift resets. Proposed OPT-4.4a.1 diagnosis/recovery before waveform changes, not yet authorized or implemented. Four application-build-only files over 7169a6d: https://github.com/Huytrhg/WaveformStudio/archive/7d4ad2ad6732aed130a2301de6c277e3b0abbc0c.zip .
 Latest eight-file overlay: https://github.com/Huytrhg/WaveformStudio/archive/acf3e89e4fa531049872a20c1aff82615565972c.zip over 5fafedd. Never merge the overlay-only tree. Save a backup before saving a new anchored-animation version-8 project; old runtimes cannot read v8.
 Apply six changed/new application build files from
 https://github.com/Huytrhg/WaveformStudio/archive/8035d4b3232d661b8de28c0bce404002ddf9840c.zip
@@ -29,7 +29,7 @@ FFT; OPT-4.5 Long Playback & Export; OPT-4.6 Regression & Final Acceptance.
 P1–P5 at 63368b6 reported working (P4 confirmed via log on 19 clips,
 0 keyframes). User approved OPT-4.3b.1 Effect Controls / Keyframe Panel
 Refresh before the remaining OPT-4.3b.2 many-clip/keyframe validation.
-See docs/OPT4_3B_1_EFFECT_CONTROLS.md. K1–K5, P6 and H1–H4 PASS by user report; OPT-4.4a A1–A5 user PASS at 4dae42e; OPT-4.4b ready from 4dae42e. OPT-5 Stability & Release: stress testing, error handling,
+See docs/OPT4_3B_1_EFFECT_CONTROLS.md. K1–K5, P6 and H1–H4 PASS by user report; OPT-4.4a A1–A5 user PASS at 4dae42e; supplemental endurance trace reveals sustained audio clock drift. Proposed targeted diagnostics before OPT-4.4b. OPT-5 Stability & Release: stress testing, error handling,
 project recovery and release preparation. Proposed OPT-5 substeps are
 documented in OPTIMIZATION_ROADMAP.md, not yet confirmed or implemented.
 Historical notes below retain their original chronology and may contain
@@ -1197,3 +1197,6 @@ A5: accepted per user report; attachment contains no Export profile, no active e
 
 ## Next
 OPT-4.4b Waveform Optimization ready from 4dae42e; no implementation yet. Inspect peak generation (100ms bins), raster sampling on zoomed-out columns, visible viewport/dirty-region work, source-time offsets and memory. Preserve audio PCM, mix, A/V clock and export. User acceptance covers A1–A5; carry live LRU eviction, sustained mixed A/V/effect workload and long/dense stress to OPT-4.4d/4.5/4.6. Build remains unconfirmed. Historical feature branch unchanged; use full-source delivery lineage. No new application ZIP.
+
+## Supplemental endurance — 2026-12-06
+See OPT4_4A_ENDURANCE_2026-12-06.md. Live PCM LRU verified over 1558 evictions with zero errors, resident cap 11.72 MiB, hit rate 98.53%; short QSV export 25.52 s/855 frames, accounting PASS. But 26m45s audio-only playback had 27 sustained drift resets, up to 710ms at reset. Historical A1–A5 PASS retained; do not claim long-playback stability. Proposed OPT-4.4a.1 clock diagnosis before OPT-4.4b, not yet authorized/implemented. Build not confirmed. No runtime changes.
