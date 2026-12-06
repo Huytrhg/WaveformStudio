@@ -2,6 +2,7 @@
 #define WFSTIMELINEAUDIO_H
 #include "timelineaudiorules.h"
 #include "timelinepcmcache.h"
+#include "timelineaudiopumppolicy.h"
 #include <QByteArray>
 #include "spectrumlinesresponse.h"
 #include "timelineintervalindex.h"
@@ -71,6 +72,21 @@ private:
     QByteArray mix(qint64 startFrame,int frames,MixUse use);
     bool startSink(qint64 position,float volume);
     void suspendWithReason(const char *reason);
+    void pump(bool timerCall);
+    bool checkSink();
+    void observeSinkState(QAudio::State state);
+    void tracePump(const char *event,const char *reason="");
+    QJsonObject pumpSnapshot() const;
+    QTimer pumpTimer_;
+    QElapsedTimer sinkClock_;
+    WfsAudioPump::Ledger ledger_;
+    WfsAudioPump::Intervals pumpIntervals_,syncIntervals_;
+    WfsAudioPump::IdleMonitor idleMonitor_;
+    qint64 timerCalls_=0,writeCalls_=0,shortWrites_=0,zeroWrites_=0,writeFailures_=0;
+    qint64 generatedBytes_=0,acceptedBytes_=0,discardedPendingBytes_=0;
+    qint64 pumpWorkUs_=0,maxPumpWorkUs_=0,maxQueuedBytes_=0,driftResets_=0,maxAbsDriftUs_=0;
+    qint64 lastTimelineMs_=-1,lastPumpTraceUs_=-1;
+    bool observingSink_=false;
     WfsLines::ActivityBank linesLevels_;
     QTemporaryDir directory_;
     std::map<QString,std::unique_ptr<Cache>> cache_;

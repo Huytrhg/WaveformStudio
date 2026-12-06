@@ -16,13 +16,18 @@ namespace {
 using namespace WfsAudioRules;
 constexpr qint64 PerSourceLimit=WfsPcmCache::PerSourceLimit, CacheLimit=WfsPcmCache::DiskLimit;
 static_assert(WfsPcmCache::BytesPerFrame==BytesPerFrame && WfsPcmCache::BlockFrames==SampleRate);
-constexpr int ChunkFrames=960;
+static_assert(WfsAudioPump::BytesPerFrame==BytesPerFrame && WfsAudioPump::FramesPerMs==FramesPerMs);
 using WfsTimelineFft::FftSize;
 QString pathText(const std::string &s){return QString::fromUtf8(s.data(),int(s.size()));}
 }
 using namespace WfsAudioRules;
 TimelineAudio::TimelineAudio(QObject *parent):QObject(parent)
 {
+    // Keep feeding the sink between GUI transport ticks, without sharing the
+    // GUI-confined PCM cache or performing IO on a native audio thread.
+    pumpTimer_.setInterval(WfsAudioPump::IntervalMs);
+    pumpTimer_.setTimerType(Qt::PreciseTimer);
+    connect(&pumpTimer_,&QTimer::timeout,this,[this]{pump(true);});
     decoder_.setProcessChannelMode(QProcess::SeparateChannels);
     decodeTimeout_.setSingleShot(true);decodeTimeout_.setInterval(600000);
     connect(&decodeTimeout_,&QTimer::timeout,this,[this]{decodeFailed_=true;decoder_.kill();});
@@ -48,6 +53,11 @@ void TimelineAudio::reset()
     pcmBlocks_.clear();pcmReadNs_=pcmMaxReadNs_=mixNs_=maxMixNs_=0;
     mixPlaybackCalls_=mixSpectrumCalls_=mixActivityCalls_=underrunTransitions_=0;lastUnderrun_=false;
     decodeLimit_=0;decodeFreeBytes_=-1;decodeFailureReason_.clear();
+    ledger_={};pumpIntervals_={};syncIntervals_={};idleMonitor_={};
+    timerCalls_=writeCalls_=shortWrites_=zeroWrites_=writeFailures_=0;
+    generatedBytes_=acceptedBytes_=discardedPendingBytes_=0;
+    pumpWorkUs_=maxPumpWorkUs_=maxQueuedBytes_=driftResets_=maxAbsDriftUs_=0;
+    lastTimelineMs_=lastPumpTraceUs_=-1;
     for(auto &pair:cache_)QFile::remove(pair.second->filename);
     linesLevels_.reset();cache_.clear();regions_.clear();regionIndex_.rebuild(regions_,FramesPerMs);totalBytes_=0;deviceFailed_=false;resetting_=false;
 }
@@ -264,9 +274,19 @@ void TimelineAudio::suspend()
 }
 void TimelineAudio::suspendWithReason(const char *reason)
 {
+    pumpTimer_.stop();
     const bool wasStarted=sink_ && output_;
-    if(sink_)sink_->reset();
+    if(wasStarted && sinkClock_.isValid()){
+        observeSinkState(sink_->state());
+        tracePump("sink-stop",reason);
+        idleMonitor_.endEpoch(sinkClock_.nsecsElapsed()/1000);
+    }
+    observingSink_=false;
+    if(sink_){sink_->disconnect(this);sink_->reset();}
+    discardedPendingBytes_+=qint64(pending_.size());
     output_=nullptr;sink_.reset();pending_.clear();driftClock_.invalidate();lastUnderrun_=false;
+    sinkClock_.invalidate();ledger_={};pumpIntervals_.newEpoch();syncIntervals_.newEpoch();
+    lastTimelineMs_=lastPumpTraceUs_=-1;
     if(wasStarted)qInfo().noquote()<<"WFS-AV audio-stop"
         <<"epoch="<<sinkEpoch_<<"reason="<<reason;
 }
@@ -312,10 +332,144 @@ QJsonObject TimelineAudio::resourceSnapshot() const
         {"readyPcmDiskBytes",totalBytes_},{"perSourceLimitBytes",PerSourceLimit},
         {"cacheLimitBytes",CacheLimit},{"peakPayloadBytes",peaks},
         {"readAheadPayloadBytes",qint64(s.residentBytes)},{"pendingPayloadBytes",qint64(pending_.size())},
-        {"pcmReadAhead",pcmProfile},{"mixProfile",mixProfile},
+        {"pcmReadAhead",pcmProfile},{"mixProfile",mixProfile},{"pumpProfile",pumpSnapshot()},
         {"diskReserveBytes",qint64(WfsPcmCache::FreeReserve)},{"lastDecodeFreeBytes",decodeFreeBytes_},
         {"decodeLimitBytes",decodeLimit_},
         {"sinkActive",sink_!=nullptr},{"deviceFailed",deviceFailed_}};
+}
+
+QJsonObject TimelineAudio::pumpSnapshot() const
+{
+    const auto interval=[](const WfsAudioPump::Intervals &s){
+        return QJsonObject{{"calls",qint64(s.calls)},{"gaps",qint64(s.gaps)},
+            {"totalGapUs",qint64(s.totalUs)},{"maxGapUs",qint64(s.maxUs)},
+            {"over40ms",qint64(s.over40ms)},{"over100ms",qint64(s.over100ms)},{"over200ms",qint64(s.over200ms)}};
+    };
+    const qint64 now=sinkClock_.isValid()?sinkClock_.nsecsElapsed()/1000:0;
+    const qint64 capacity=sink_?qint64(sink_->bufferSize()):0;
+    const int state=sink_?int(sink_->state()):-1;
+    const bool canRead=state==int(QAudio::ActiveState)||state==int(QAudio::IdleState);
+    const qint64 free=canRead?qint64(sink_->bytesFree()):-1;
+    const qint64 queued=free>=0&&free<=capacity?capacity-free:-1;
+    const auto processed=sink_?sink_->processedUSecs():qint64(-1);
+    return {{"pump",interval(pumpIntervals_)},{"sync",interval(syncIntervals_)},
+        {"timerCalls",timerCalls_},{"timerActive",pumpTimer_.isActive()},
+        {"workUs",pumpWorkUs_},{"maxWorkUs",maxPumpWorkUs_},
+        {"writeCalls",writeCalls_},{"shortWrites",shortWrites_},{"zeroWrites",zeroWrites_},{"writeFailures",writeFailures_},
+        {"generatedBytes",generatedBytes_},{"acceptedBytes",acceptedBytes_},{"discardedPendingBytes",discardedPendingBytes_},
+        {"pendingBytes",qint64(pending_.size())},
+        {"byteAccountingOk",generatedBytes_==acceptedBytes_+discardedPendingBytes_+qint64(pending_.size())&&
+            ledger_.pending()==qint64(pending_.size())},
+        {"requestedBufferBytes",qint64(WfsAudioPump::BufferBytes)},{"requestedTargetBytes",qint64(WfsAudioPump::TargetBytes)},
+        {"bufferBytes",capacity},{"targetBytes",qint64(WfsAudioPump::align(std::min<WfsAudioPump::Count>(capacity,WfsAudioPump::TargetBytes)))},
+        {"freeBytes",free},{"queuedBytes",queued},{"maxQueuedBytes",maxQueuedBytes_},
+        {"observedStateChanges",qint64(idleMonitor_.changes)},
+        {"idleTransitions",qint64(idleMonitor_.entries)},{"observedIdleUs",qint64(idleMonitor_.duration(now))},
+        {"maxObservedIdleUs",qint64(idleMonitor_.longest(now))},
+        {"driftResets",driftResets_},{"maxAbsDriftUs",maxAbsDriftUs_},
+        {"epoch",qint64(sinkEpoch_)},{"epochWallUs",sinkClock_.isValid()?now:qint64(-1)},
+        {"epochGeneratedBytes",qint64(ledger_.generated)},{"epochAcceptedBytes",qint64(ledger_.accepted)},
+        {"processedUs",processed},{"sinkElapsedUs",sink_?sink_->elapsedUSecs():qint64(-1)},
+        {"acceptedMinusProcessedBytesEstimate",processed>=0?qint64(ledger_.accepted)-processed*(SampleRate*BytesPerFrame)/1000000:qint64(-1)},
+        {"wallMinusProcessedUs",sinkClock_.isValid()&&processed>=0?now-processed:qint64(-1)},
+        {"timelineMs",lastTimelineMs_},{"syncAgeUs",syncIntervals_.last>=0?now-syncIntervals_.last:qint64(-1)},
+        {"state",state},{"error",sink_?int(sink_->error()):-1}};
+}
+
+void TimelineAudio::observeSinkState(QAudio::State state)
+{
+    if(!observingSink_||!sinkClock_.isValid())return;
+    using WfsAudioPump::State;
+    // An initial Active notification may precede the first accepted byte.
+    // Count starvation only after actual playback has started.
+    const auto mapped=state==QAudio::IdleState?State::Idle:
+        state==QAudio::ActiveState&&ledger_.accepted>0?State::Active:State::Other;
+    idleMonitor_.observe(mapped,sinkClock_.nsecsElapsed()/1000);
+}
+
+void TimelineAudio::tracePump(const char *event,const char *reason)
+{
+    if(!sink_||!sinkClock_.isValid())return;
+    const qint64 now=sinkClock_.nsecsElapsed()/1000;
+    const bool periodic=qstrcmp(event,"sample")==0;
+    if(periodic && lastPumpTraceUs_>=0 && now-lastPumpTraceUs_<5000000)return;
+    lastPumpTraceUs_=now;
+    const auto processed=sink_->processedUSecs();
+    const qint64 capacity=sink_->bufferSize();
+    const auto state=sink_->state();
+    const qint64 free=state==QAudio::ActiveState||state==QAudio::IdleState?sink_->bytesFree():-1;
+    qInfo().noquote()<<"WFS-OPT4.4a.1"<<event<<"reason="<<reason<<"epoch="<<sinkEpoch_
+        <<"wallUs="<<now<<"processedUs="<<processed<<"sinkElapsedUs="<<sink_->elapsedUSecs()
+        <<"wallMinusProcessedUs="<<now-processed<<"timelineMs="<<lastTimelineMs_
+        <<"syncAgeUs="<<(syncIntervals_.last>=0?now-syncIntervals_.last:-1)
+        <<"anchorMs="<<anchor_/FramesPerMs<<"epochGeneratedBytes="<<ledger_.generated
+        <<"epochAcceptedBytes="<<ledger_.accepted<<"pendingBytes="<<pending_.size()
+        <<"acceptedMinusProcessedBytesEstimate="<<(processed>=0?qint64(ledger_.accepted)-processed*(SampleRate*BytesPerFrame)/1000000:qint64(-1))
+        <<"bufferBytes="<<capacity<<"freeBytes="<<free<<"queuedBytes="<<(free>=0&&free<=capacity?capacity-free:-1)
+        <<"state="<<int(state)<<"error="<<int(sink_->error())
+        <<"pumpCalls="<<pumpIntervals_.calls<<"timerCalls="<<timerCalls_
+        <<"maxPumpGapUs="<<pumpIntervals_.maxUs<<"pumpGapsOver100ms="<<pumpIntervals_.over100ms
+        <<"maxSyncGapUs="<<syncIntervals_.maxUs<<"maxPumpWorkUs="<<maxPumpWorkUs_
+        <<"idleTransitions="<<idleMonitor_.entries<<"observedIdleUs="<<idleMonitor_.duration(now)
+        <<"maxObservedIdleUs="<<idleMonitor_.longest(now)<<"maxQueuedBytes="<<maxQueuedBytes_
+        <<"byteAccountingOk="<<(generatedBytes_==acceptedBytes_+discardedPendingBytes_+qint64(pending_.size())&&ledger_.pending()==qint64(pending_.size()))
+        <<"shortWrites="<<shortWrites_<<"zeroWrites="<<zeroWrites_<<"writeFailures="<<writeFailures_
+        <<"driftResets="<<driftResets_<<"maxAbsDriftUs="<<maxAbsDriftUs_;
+}
+
+bool TimelineAudio::checkSink()
+{
+    if(!sink_||!output_)return false;
+    observeSinkState(sink_->state());
+    const auto error=sink_->error();
+    const bool underrun=error==QAudio::UnderrunError;
+    if(underrun&&!lastUnderrun_)++underrunTransitions_;
+    lastUnderrun_=underrun;
+    if((error!=QAudio::NoError && error!=QAudio::UnderrunError)||sink_->state()==QAudio::StoppedState){
+        suspendWithReason("device-error");deviceFailed_=true;emit notice(tr("Timeline audio output failed."));return false;
+    }
+    return true;
+}
+
+void TimelineAudio::pump(bool timerCall)
+{
+    if(!checkSink())return;
+    const qint64 begin=sinkClock_.nsecsElapsed()/1000;
+    pumpIntervals_.observe(begin);
+    if(timerCall)++timerCalls_;
+    bool failed=false;
+    for(int attempt=0;attempt<WfsAudioPump::MaxWrites;++attempt){
+        const auto state=sink_->state();
+        if(state!=QAudio::ActiveState && state!=QAudio::IdleState)break;
+        const auto budget=WfsAudioPump::plan(sink_->bufferSize(),sink_->bytesFree(),pending_.size());
+        if(!budget.write)break;
+        if(budget.generate){
+            if(!ledger_.add(budget.generate)){failed=true;break;}
+            pending_=mix(cursor_,int(budget.generate/BytesPerFrame),MixUse::Playback);
+            cursor_+=budget.generate/BytesPerFrame;
+            generatedBytes_+=budget.generate;
+        }
+        if(budget.write>pending_.size()){failed=true;break;}
+        ++writeCalls_;
+        const qint64 count=output_->write(pending_.constData(),qint64(budget.write));
+        if(!ledger_.accept(budget.write,count)){failed=true;break;}
+        acceptedBytes_+=count;
+        if(count==0){++zeroWrites_;break;}
+        pending_.remove(0,qsizetype(count));
+        if(count<budget.write){++shortWrites_;break;}
+    }
+    const auto state=sink_->state();
+    observeSinkState(state);
+    if(state==QAudio::ActiveState||state==QAudio::IdleState){
+        const qint64 capacity=sink_->bufferSize(),free=sink_->bytesFree();
+        if(free>=0&&free<=capacity)maxQueuedBytes_=qMax(maxQueuedBytes_,capacity-free);
+    }
+    const qint64 work=sinkClock_.nsecsElapsed()/1000-begin;
+    pumpWorkUs_+=work;maxPumpWorkUs_=qMax(maxPumpWorkUs_,work);
+    if(failed){
+        ++writeFailures_;suspendWithReason("write-error");return;
+    }
+    tracePump("sample");
 }
 
 bool TimelineAudio::startSink(qint64 position,float volume)
@@ -328,14 +482,26 @@ bool TimelineAudio::startSink(qint64 position,float volume)
         deviceFailed_=true;emit notice(tr("Timeline mixer requires a 48 kHz stereo Int16 audio output."));return false;
     }
     sink_=std::make_unique<QAudioSink>(device,format);
-    sink_->setBufferSize(10*ChunkFrames*BytesPerFrame);
+    sink_->setBufferSize(qsizetype(WfsAudioPump::BufferBytes));
     sink_->setVolume(volume);
     output_=sink_->start();
     if(!output_){suspend();deviceFailed_=true;emit notice(tr("Cannot start Timeline audio output."));return false;}
     anchor_=position*FramesPerMs;cursor_=anchor_;
     ++sinkEpoch_;
+    ledger_={};sinkClock_.start();pumpIntervals_.newEpoch();syncIntervals_.newEpoch();
+    lastTimelineMs_=position;lastPumpTraceUs_=-1;observingSink_=true;
+    const auto epoch=sinkEpoch_;
+    connect(sink_.get(),&QAudioSink::stateChanged,this,[this,epoch](QAudio::State state){
+        if(observingSink_&&epoch==sinkEpoch_)observeSinkState(state);
+    });
+    observeSinkState(sink_->state());
     qInfo().noquote()<<"WFS-AV audio-start"<<"epoch="<<sinkEpoch_
         <<"anchorMs="<<position;
+    qInfo().noquote()<<"WFS-OPT4.4a.1 sink-start"<<"epoch="<<sinkEpoch_
+        <<"requestedBytes="<<WfsAudioPump::BufferBytes<<"actualBytes="<<sink_->bufferSize()
+        <<"targetBytes="<<WfsAudioPump::align(std::min<WfsAudioPump::Count>(sink_->bufferSize(),WfsAudioPump::TargetBytes))
+        <<"timerMs="<<WfsAudioPump::IntervalMs;
+    pumpTimer_.start();
     return true;
 }
 void TimelineAudio::sync(qint64 position,bool playing,float volume)
@@ -345,41 +511,28 @@ void TimelineAudio::sync(qint64 position,bool playing,float volume)
         return;
     }
     if(!sink_ && !startSink(position,volume))return;
-    const auto error=sink_->error();
-    const bool underrun=error==QAudio::UnderrunError;
-    if(underrun&&!lastUnderrun_)++underrunTransitions_;
-    lastUnderrun_=underrun;
-    if(error!=QAudio::NoError && error!=QAudio::UnderrunError){
-        suspendWithReason("device-error");deviceFailed_=true;emit notice(tr("Timeline audio output failed."));return;
-    }
+    if(!checkSink())return;
+    lastTimelineMs_=position;syncIntervals_.observe(sinkClock_.nsecsElapsed()/1000);
     sink_->setVolume(volume);
     const qint64 target=position*FramesPerMs;
-    const qint64 audible=anchor_+sink_->processedUSecs()*SampleRate/1000000;
-    // QMediaPlayer position notifications are coarse on some backends. Never starve
-    // the sink just because the last reported video position has not advanced.
-    // Only restart for a large *sustained* clock error, not a transient callback delay.
+    const qint64 processed=sink_->processedUSecs();
+    const qint64 audible=anchor_+processed*SampleRate/1000000;
+    maxAbsDriftUs_=qMax(maxAbsDriftUs_,qAbs(anchor_/FramesPerMs*1000+processed-position*1000));
+    // Preserve the accepted clock authority and recovery thresholds.
+    // Diagnostics distinguish a starved sink from clock-rate divergence.
     if(qAbs(audible-target)>FramesPerMs*350){
         if(!driftClock_.isValid())driftClock_.start();
         else if(driftClock_.elapsed()>1000){
+            ++driftResets_;
             qInfo().noquote()<<"WFS-AV drift-reset"<<"epoch="<<sinkEpoch_
                 <<"timelineMs="<<position<<"audioMinusTimelineFrames="<<(audible-target)
                 <<"sustainedMs="<<driftClock_.elapsed();
+            tracePump("drift-reset","sustained-drift");
             suspendWithReason("sustained-drift");if(!startSink(position,volume))return;
+            syncIntervals_.observe(sinkClock_.nsecsElapsed()/1000);
         }
     }else driftClock_.invalidate();
-    for(int attempt=0;attempt<10;++attempt){
-        if(pending_.isEmpty()){
-            const qint64 free=sink_->bytesFree();
-            const qint64 queued=qMax<qint64>(0,qint64(sink_->bufferSize())-free);
-            if(free<ChunkFrames*BytesPerFrame || queued>=8*ChunkFrames*BytesPerFrame)break;
-            pending_=mix(cursor_,ChunkFrames,MixUse::Playback);cursor_+=ChunkFrames;
-        }
-        const qint64 count=output_->write(pending_);
-        if(count<0){suspendWithReason("write-error");return;}
-        if(count==0)break;
-        pending_.remove(0,qsizetype(count));
-        if(!pending_.isEmpty())break;
-    }
+    pump(false);
 }
 QVector<float> TimelineAudio::spectrum(qint64 position)
 {

@@ -57,6 +57,7 @@ qt_add_executable(WaveformStudio
     timelineaudio.cpp
     timelineaudiorules.h
     timelinepcmcache.h
+    timelineaudiopumppolicy.h
     timelineavclockdiagnostics.h
     timelineclockcompensation.h
     timelineeffectplan.h
