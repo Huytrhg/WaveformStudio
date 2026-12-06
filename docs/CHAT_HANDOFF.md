@@ -8,9 +8,9 @@ the current branch HEAD and verify the source; this note is not a substitute
 for the latest commit. Known working Loading-fix runtime: b9c75a14595197f7838e37a3520f05f6dde4edbb.
 Latest accepted runtime: 10b0b638a69d32a2649f95ab5cbc88555b3cb956
 (OPT-4.3a.1; Build and F1–F4 PASS by user report).
-Latest functionally accepted runtime: 7169a6d26cf31b5c2f74b86c8952f586151f2e8a (OPT-4.3b.2a Keyframe Timing Preservation, user H1–H4 PASS 2026-12-04; Build not separately confirmed). Earlier UI checkpoint 5fafedd (K1–K5 PASS). P6 user PASS; OPT-4.3b functionally accepted. Latest trace measures 8 clips/12 keys rather than a dense workload; carry representative load into OPT-4.5/4.6 before final acceptance. No additional defect reported.
+Latest functionally accepted runtime: 4dae42e6040cd942474c6e404fbfd239b6c9e36b (OPT-4.4a A1–A5 PASS by user report 2026-12-06; Build not confirmed). Prior functional rollback 7169a6d26cf31b5c2f74b86c8952f586151f2e8a (OPT-4.3b.2a H1–H4 PASS). Earlier UI checkpoint 5fafedd (K1–K5 PASS). P6 user PASS; OPT-4.3b functionally accepted. Latest trace measures 8 clips/12 keys rather than a dense workload; carry representative load into OPT-4.5/4.6 before final acceptance. No additional defect reported.
 Full-source candidate branch: delivery/opt4.4a-pcm-cache.
-Current test candidate: 4dae42e6040cd942474c6e404fbfd239b6c9e36b (OPT-4.4a Audio Cache & PCM Read-ahead). Four application-build-only files over 7169a6d: https://github.com/Huytrhg/WaveformStudio/archive/7d4ad2ad6732aed130a2301de6c277e3b0abbc0c.zip .
+Accepted functional runtime: 4dae42e6040cd942474c6e404fbfd239b6c9e36b (OPT-4.4a Audio Cache & PCM Read-ahead). OPT-4.4b ready to begin when requested. Four application-build-only files over 7169a6d: https://github.com/Huytrhg/WaveformStudio/archive/7d4ad2ad6732aed130a2301de6c277e3b0abbc0c.zip .
 Latest eight-file overlay: https://github.com/Huytrhg/WaveformStudio/archive/acf3e89e4fa531049872a20c1aff82615565972c.zip over 5fafedd. Never merge the overlay-only tree. Save a backup before saving a new anchored-animation version-8 project; old runtimes cannot read v8.
 Apply six changed/new application build files from
 https://github.com/Huytrhg/WaveformStudio/archive/8035d4b3232d661b8de28c0bce404002ddf9840c.zip
@@ -29,7 +29,7 @@ FFT; OPT-4.5 Long Playback & Export; OPT-4.6 Regression & Final Acceptance.
 P1–P5 at 63368b6 reported working (P4 confirmed via log on 19 clips,
 0 keyframes). User approved OPT-4.3b.1 Effect Controls / Keyframe Panel
 Refresh before the remaining OPT-4.3b.2 many-clip/keyframe validation.
-See docs/OPT4_3B_1_EFFECT_CONTROLS.md. K1–K5, P6 and H1–H4 PASS by user report; OPT-4.4a candidate 4dae42e delivered over 7169a6d; await A1–A5 before OPT-4.4b. OPT-5 Stability & Release: stress testing, error handling,
+See docs/OPT4_3B_1_EFFECT_CONTROLS.md. K1–K5, P6 and H1–H4 PASS by user report; OPT-4.4a A1–A5 user PASS at 4dae42e; OPT-4.4b ready from 4dae42e. OPT-5 Stability & Release: stress testing, error handling,
 project recovery and release preparation. Proposed OPT-5 substeps are
 documented in OPTIMIZATION_ROADMAP.md, not yet confirmed or implemented.
 Historical notes below retain their original chronology and may contain
@@ -1176,3 +1176,24 @@ Docs-only checkpoint; no runtime ZIP or rebuild. Historical feature branch remai
 
 ## OPT-4.4a delivery
 See docs/OPT4_4A_AUDIO_PCM_CACHE.md. Runtime 4dae42e6040cd942474c6e404fbfd239b6c9e36b, overlay 7d4ad2ad6732aed130a2301de6c277e3b0abbc0c. 7169 pure C++ checks PASS optimized and ASan/UBSan. Windows build and A1–A5 pending. Prior accepted runtime 7169a6d unchanged. Full-source candidate lineage only; historical feature branch untouched.
+
+## OPT-4.4a acceptance
+# OPT-4.4a functional acceptance — 2026-12-06
+
+User report for runtime 4dae42e6040cd942474c6e404fbfd239b6c9e36b: Build not confirmed; A1 Long Audio Cache PASS, A2 Playback & PCM Read-ahead PASS, A3 Memory & Project Lifecycle PASS, A4 Audio & A/V Regression PASS, A5 Preview & Export PASS. Accept functionality in reported scope. Previous functional rollback 7169a6d; prior separately Build-confirmed rollback 10b0b63. No application changes, no ZIP or rebuild.
+
+## Evidence
+Uploaded Pasted text.txt, 145140 bytes, SHA-256 edb02ce4d7568e698c1a7bac6f6953d49b22fbf5f2481a2ff9a53a689289eafc. 36 WFS-OPT4.1 records (start and 35 samples), through 175016 ms; no stop record. All profiling samples paused. Playback/seek logs precede start. Cumulative PCM counters at start persist to first reset, not deltas over the profiling period.
+
+A1: six audio sources prepared/ready without failure; nhac.mp3 PCM 870407248 B (830.085 MiB), 4533.371 s at 48000 stereo Int16, about 75m33s, exceeds old 512 MiB cap by 62.13%. Timeline seek/play near 4407445 ms (73m27s). Aggregate ready PCM 945925796 B (902.105 MiB, 22.024% of 4 GiB cap). Reopen reconstructs three used sources, including identical-size long source, aggregate 904532784 B. At 135–140 s scanning; ready 3/3 by 145.004 s, no queued/scanning. Exact decode duration not recorded.
+
+A2: pre-profiling cumulative 2769 read requests, 10629120 requested B, 2746 block hits, 64 misses, 97.7224% hit rate over 2810 block lookups, loaded 12288000 B. Read time 23622100 ns total, 0.369095 ms/miss, max 0.9791 ms. Playback mixer 2010 calls, total 645269900 ns, mean 0.321030 ms, max 2.3838 ms; 20 ms/chunk, 1.605% mean chunk-duration ratio (not CPU utilization). No read/request failures or observed underrun transitions. 64 resident blocks, peak 12288000 B (11.71875 MiB), zero evictions; RAM cap reached but runtime eviction not exercised. Synthetic policy tests covered eviction. No controlled same-workload old/new benchmark; no inference of physical disk latency from cached file operations.
+
+A3: two WFS-OPT4.2a project-reset snapshots both zero sources, ready disk bytes, regions, peaks, resident blocks/bytes and PCM counters; no sink, pending or decode active. First reset between 80.001 and 85.001 s; next open between 130.001 and 135.001 s. Ready PCM counters zero indicate logical release, not independent disk file inspection. Sampled process working set start 156.52 MiB, pre-reset 161.11 MiB max, first post-reset 146.73 MiB, final 148.36 MiB. Private commit 122.625 -> 109.262 MiB across reset. Reported process peak 226.13 MiB. No monotonic growth observed; not proof of no leak. Handle count fluctuates, not directly attributable to PCM. Only 32 paint events during idle/restore (mean 4.63 ms, max 9.465 ms, 9242 waveform columns); no heavy playback paint or many-clip benchmark.
+
+A4: 8 play requests, 10 audio sink starts/stops (6 transport, 2 regions-changed, 2 not-playing). 42 valid audio-clock observations, all gap/audio-only phase, audioError=0, audioMinusTimelineUs -61000..0, median -34000; no sustained drift-reset. This is software audio vs Timeline clock, not measured acoustic or video A/V sync; no active video/effect items. Three recurring QWidgetWindow panelWindow top-level warnings; no user-reported symptom. Track in OPT-5 unless functional issue appears.
+
+A5: accepted per user report; attachment contains no Export profile, no active effectItems, zero spectrum/activity mix calls. Cannot independently establish reactive effect or Preview/Export parity from this trace.
+
+## Next
+OPT-4.4b Waveform Optimization ready from 4dae42e; no implementation yet. Inspect peak generation (100ms bins), raster sampling on zoomed-out columns, visible viewport/dirty-region work, source-time offsets and memory. Preserve audio PCM, mix, A/V clock and export. User acceptance covers A1–A5; carry live LRU eviction, sustained mixed A/V/effect workload and long/dense stress to OPT-4.4d/4.5/4.6. Build remains unconfirmed. Historical feature branch unchanged; use full-source delivery lineage. No new application ZIP.
