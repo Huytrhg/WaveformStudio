@@ -33,3 +33,6 @@ E4: short QSV export with audio-reactive effect; confirm preview and exported so
 E5: WFS-OPT4.1 start/sample/stop, WFS-OPT4.4a.2, WFS-AV logs, any Qt thread-affinity warnings. byteAccountingOk true, zero read/request/write failures, no unexpected idle/empty-queue events, total resident <=12288000, 48/16 per owner. Record Build independently. Compare worker and GUI gaps; if audible gaps persist with healthy worker/queue, investigate OS/backend/clock, do not increase thresholds simply to suppress resets.
 
 Keep waveform phase on hold until endurance and regression acceptance. Historical notes about proposed changes are historical, not current status.
+
+## OPT-4.4a.2 acceptance — 2026-12-06
+See OPT4_4A_2_ACCEPTANCE_2026-12-06.md. E1–E5 user PASS at c0e7efe, Build not confirmed. User 30m40s, log 30m58.329s continuous audio-only playback. Six >400ms GUI gaps while worker max108.866ms, minimum sampled queue120ms, zero resets/interruptions/read-write failures. 447 profile records, both PCM partitions reach their 48/16 caps later; two clean logical resets. Export 2556 frames/72.23s, accounting PASS. Functional closure; longer mixed A/V/effect and dense project evidence carried forward. OPT-4.4b ready, not started. No runtime change. Prior pending and proposed statements above are historical.
