@@ -39,12 +39,18 @@ template<class Sample> double activityFromStereo(int frames,Sample &&sample)
 }
 inline double activityFromStereo16(const unsigned char *pcm,std::size_t bytes,int frames)
 {
-    const auto read=[](const unsigned char *p){const int v=int(p[0])+(int(p[1])<<8);return (v>=32768?v-65536:v)/32768.0;};
-    return activityFromStereo(frames,[&](int i)->std::pair<double,double>{
-        const auto at=std::size_t(i)*4;
-        if(!pcm||at+4>bytes)return {0,0};
-        return {read(pcm+at),read(pcm+at+2)};
-    });
+    if(!pcm||frames<=0)return 0;
+    const auto read=[](const unsigned char *p){const int v=int(p[0])+(int(p[1])<<8);return v>=32768?v-65536:v;};
+    const auto count=std::min<std::size_t>(std::size_t(frames),bytes/4);
+    // Int16 power is exact integer arithmetic (including -32768). For
+    // normal 20ms windows this is the same binary-exact sum as the old
+    // normalized double loop. Keep the full requested denominator at EOF.
+    std::uint64_t power=0;
+    for(std::size_t i=0;i<count;++i){
+        const int l=read(pcm+i*4),r=read(pcm+i*4+2);
+        power+=std::uint64_t(l*l)+std::uint64_t(r*r);
+    }
+    return activityFromRms(std::sqrt((double(power)/1073741824.0)/(2.0*frames)));
 }
 struct ActivityProfile {
     std::uint64_t calls=0,reads=0;

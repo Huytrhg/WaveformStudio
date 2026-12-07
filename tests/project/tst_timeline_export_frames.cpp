@@ -49,6 +49,71 @@ private slots:
         QCOMPARE(gap.pixelColor(10,10),QColor(Qt::black));
         QCOMPARE(recorder.at(Stage::Canvas).calls,Ns(1));
     }
+    void demandDrivenAnalysisMatchesEagerFrames(){
+        const QSize size(192,108);
+        QImage source(size,QImage::Format_RGBA8888);source.fill(Qt::darkCyan);
+        const FrameComposer::SampleAt vectorSample=[](qint64 at){
+            QVector<float> out(64);for(int i=0;i<64;++i)out[i]=float((at*7+i*13)%1009)/1008;
+            return out;
+        };
+        const WfsTimelineSpectrum::LinesLevelAt activity=[](qint64,qint64 at,int){return double(at%101)/100;};
+        for(int mode=0;mode<5;++mode)for(int fps:{24,30,60}){
+            auto doc=WfsProject::emptyDocument();
+            doc.timeline.tracks[2].clips={spectrum(1,17,1200,mode)};
+            FrameComposer eager(size,fps,doc.timeline),lazy(size,fps,doc.timeline);
+            quint64 calls=0;
+            const FrameComposer::BandSampleAt sample=[&](qint64 at){
+                ++calls;return WfsTimelineSpectrum::fromVector(vectorSample(at));
+            };
+            for(qint64 frame=0;frame*1000/fps<1400;++frame){
+                const qint64 at=frame*1000/fps;
+                QCOMPARE(lazy.composeSampled(source,0,at,true,sample,activity),
+                         eager.compose(source,0,at,vectorSample(at),true,vectorSample,activity));
+            }
+            const auto &raw=lazy.rawAnalysisProfile();
+            QCOMPARE(qulonglong(raw.misses),qulonglong(calls));
+            QCOMPARE(qulonglong(raw.requests),qulonglong(raw.hits+raw.misses));
+        }
+        auto doc=WfsProject::emptyDocument();FrameComposer noEffect(size,60,doc.timeline);
+        int calls=0;const FrameComposer::BandSampleAt sample=[&](qint64){++calls;return WfsTimelineSpectrum::Bands{};};
+        QCOMPARE(noEffect.composeSampled(source,0,0,true,sample),source);QCOMPARE(calls,0);
+    }
+    void demandDrivenOverlayParity(){
+        const QSize size(160,90);
+        QImage source(size,QImage::Format_RGBA8888);
+        for(int y=0;y<source.height();++y)for(int x=0;x<source.width();++x)
+            source.setPixelColor(x,y,QColor(x%255,y%255,(x+y)%255));
+        const FrameComposer::SampleAt vectors=[](qint64 at){
+            QVector<float> out(64);for(int i=0;i<64;++i)out[i]=float((at*7+i*13)%1009)/1008;
+            return out;
+        };
+        for(const auto *type:{"AudioZoom","AudioShake","ExposurePulse","Glow","Bokeh","RainGlass","Particles"}){
+            for(bool reactive:{false,true}){
+                auto doc=WfsProject::emptyDocument();
+                auto clip=spectrum(1,17,1200,0);
+                clip.effectType=type;clip.name=type;
+                auto props=WfsEffects::defaultProperties();
+                props["BokehAudioReactive"]=int(reactive);props["RainGlassAudioReactive"]=int(reactive);
+                props["ParticlesAudioReactive"]=int(reactive);
+                props["BokehCount"]=4;props["RainGlassCount"]=4;props["ParticleCount"]=4;
+                clip.effectJson=QJsonDocument(props).toJson(QJsonDocument::Compact).toStdString();
+                doc.timeline.tracks[3].clips={clip};
+                FrameComposer eager(size,60,doc.timeline),lazy(size,60,doc.timeline);
+                quint64 calls=0;
+                const FrameComposer::BandSampleAt sample=[&](qint64 at){
+                    ++calls;return WfsTimelineSpectrum::fromVector(vectors(at));
+                };
+                for(qint64 frame=0;frame<80;++frame){
+                    const qint64 at=frame*1000/60;
+                    QCOMPARE(lazy.composeSampled(source,0,at,true,sample),
+                             eager.compose(source,0,at,vectors(at),true,vectors));
+                }
+                QCOMPARE(qulonglong(lazy.rawAnalysisProfile().misses),qulonglong(calls));
+                const auto kind=WfsTimelineOverlay::kindOf(type);
+                if(!WfsTimelineOverlay::reactive(kind,props))QCOMPARE(calls,quint64(0));
+            }
+        }
+    }
     void fastBackgroundParityAndOwnership(){
         using namespace WfsExportProfile;
         const QSize size(160,90);

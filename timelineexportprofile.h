@@ -22,7 +22,7 @@ enum class Stage:std::size_t {
 inline constexpr std::array<const char*,std::size_t(Stage::Count)> Names={
     "render","frame","encoder-start","decoder-start","frame-input","decoder-read",
     "decoder-connect-wait","decoder-read-wait","decoder-socket-read","decoder-finish",
-    "current-bands","mixed-pcm-read","fft","lines-activity","compose","effect-state",
+    "requested-bands","mixed-pcm-read","fft","lines-activity","compose","effect-state",
     "canvas-setup","video-draw","bokeh","rain","particles","exposure","edge-glow",
     "spectrum-state","spectrum-bars","spectrum-lines","spectrum-circular","spectrum-filled",
     "spectrum-dancing","spectrum-other","painter-end","encoder-send","encoder-write",

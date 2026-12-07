@@ -5,16 +5,16 @@
 #include <cmath>
 #include <complex>
 #include <cstdint>
-#include <vector>
 namespace WfsTimelineFft {
 constexpr int FftSize=2048,SampleRate=48000,BandCount=64;
 constexpr float Pi=3.14159265358979323846f;
+using Bands=std::array<float,BandCount>;
 struct Tables {
-    std::array<float,FftSize> window{};
-    std::array<int,FftSize> reverse{};
-    std::array<std::complex<float>,FftSize> weights{};
-    std::array<int,BandCount> lo{},hi{};
-    std::array<float,BandCount> lift{};
+    float window[FftSize]{};
+    int reverse[FftSize]{};
+    std::complex<float> weights[FftSize]{};
+    int lo[BandCount]{},hi[BandCount]{};
+    float lift[BandCount]{};
     float divisor=std::log1p(120.0f);
     Tables(){
         for(int i=0;i<FftSize;++i){
@@ -34,19 +34,32 @@ struct Tables {
         }
     }
 };
-inline std::array<float,BandCount> bands(const unsigned char *pcm,std::size_t bytes){
-    std::array<float,BandCount> result{};
+// Fuse bit-reversal with the first radix-2 stage (twiddle 1, real input).
+// All later butterflies, band magnitude and normalization retain the
+// reference operation order. No new transform, scaling or time grid.
+inline Bands bands(const unsigned char *pcm,std::size_t bytes,bool *zeroMono=nullptr){
+    Bands result{};
+    if(zeroMono)*zeroMono=false;
     if(!pcm || bytes!=FftSize*4)return result;
     static const Tables tables;
-    std::array<std::complex<float>,FftSize> v;
+    std::complex<float> v[FftSize];
     const auto sample=[](const unsigned char *p){
         const int value=int(p[0])+(int(p[1])<<8);return value>=32768?value-65536:value;
     };
-    for(int i=0;i<FftSize;++i){
-        const float mono=(float(sample(pcm+i*4))+float(sample(pcm+i*4+2)))/65536.0f;
-        v[tables.reverse[i]]=mono*tables.window[i];
+    const auto mono=[&](int i){return sample(pcm+i*4)+sample(pcm+i*4+2);};
+    int nonzero=0;
+    for(int i=0;i<FftSize/2;++i){
+        const int j=i+FftSize/2,lo=mono(i),hi=mono(j);
+        nonzero|=lo|hi;
+        const float a=(float(lo)/65536.0f)*tables.window[i];
+        const float b=(float(hi)/65536.0f)*tables.window[j];
+        const int r=tables.reverse[i];
+        v[r]={a+b,0.0f};v[r+1]={a-b,0.0f};
     }
-    for(int n=2;n<=FftSize;n*=2)for(int i=0;i<FftSize;i+=n)for(int j=0;j<n/2;++j){
+    // Exactly zero mono includes antiphase stereo. Lines continues to use
+    // independent stereo power; this fast path does not affect its level.
+    if(!nonzero){if(zeroMono)*zeroMono=true;return result;}
+    for(int n=4;n<=FftSize;n*=2)for(int i=0;i<FftSize;i+=n)for(int j=0;j<n/2;++j){
         const auto a=v[i+j],b=v[i+j+n/2]*tables.weights[n/2+j];
         v[i+j]=a+b;v[i+j+n/2]=a-b;
     }

@@ -95,9 +95,28 @@ public:
     quint64 rowCopyBytes() const{return rowCopyBytes_;}
     const CanvasFormatAnalysis &canvasAnalysis()const{return canvasAnalysis_;}
     using SampleAt=std::function<QVector<float>(qint64)>;
+    using BandSampleAt=std::function<WfsTimelineSpectrum::Bands(qint64)>;
+    const WfsTimelineSpectrum::RawProfile &rawAnalysisProfile()const{return spectra_.rawProfile();}
+    std::size_t rawAnalysisSize()const{return spectra_.rawSize();}
+    // Keep the existing eager/constant-band entry point for reference tests
+    // and callers which explicitly provide current-frame bands.
     QImage compose(const QImage &source,std::uint64_t videoId,qint64 pos,const QVector<float> &bands,
                    bool knownOpaque=false,const SampleAt &sampleAt={},
                    const WfsTimelineSpectrum::LinesLevelAt &linesLevelAt={}){
+        return composeImpl(source,videoId,pos,knownOpaque,[&](WfsTimelineSpectrum::Time at){
+            return WfsTimelineSpectrum::fromVector(at==pos || !sampleAt?bands:sampleAt(at));
+        },linesLevelAt);
+    }
+    // Production asks for the exact required timestamp only on a raw-cache
+    // miss. Output fps does not cause additional off-grid FFT windows.
+    QImage composeSampled(const QImage &source,std::uint64_t videoId,qint64 pos,bool knownOpaque,
+                          const BandSampleAt &sampleAt,const WfsTimelineSpectrum::LinesLevelAt &linesLevelAt={}){
+        return composeImpl(source,videoId,pos,knownOpaque,sampleAt,linesLevelAt);
+    }
+private:
+    template<class Sample>
+    QImage composeImpl(const QImage &source,std::uint64_t videoId,qint64 pos,bool knownOpaque,
+                       Sample &&sample,const WfsTimelineSpectrum::LinesLevelAt &linesLevelAt){
         using WfsExportProfile::Scope;
         using WfsExportProfile::Stage;
         Scope composeTiming(profile_,Stage::Compose);
@@ -112,9 +131,6 @@ public:
             return nullptr;
         };
         const auto n=[](const Active *a,const char *key,int fallback=0){return a?number(a->properties,key):fallback;};
-        const auto sample=[&](WfsTimelineSpectrum::Time at){
-            return WfsTimelineSpectrum::fromVector(at==pos || !sampleAt?bands:sampleAt(at));
-        };
         using Kind=WfsTimelineOverlay::Kind;
         // Both consumers share the same raw FFT cache as Spectrum. Only
         // selected reactive overlays evaluate history; static overlays only
@@ -231,7 +247,9 @@ public:
         if(const auto *a=find("Bokeh")){
             Scope timing(profile_,Stage::Bokeh);
             if(bokehId_!=a->item->id){bokeh_.reset();bokehId_=a->item->id;}
-            bokeh_.paintBokehLayer(p,target,bands,overlayFrame.at(Kind::Bokeh).seconds(),
+            // Timeline Bokeh always receives its already evaluated shared
+            // energy (>=0); the legacy raw-vector fallback is not consumed.
+            bokeh_.paintBokehLayer(p,target,{},overlayFrame.at(Kind::Bokeh).seconds(),
                 bokehSettings(a->properties),overlayFrame.at(Kind::Bokeh).energy);
         }else bokehId_=0;
         if(const auto *a=find("RainGlass")){

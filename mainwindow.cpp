@@ -5247,6 +5247,12 @@ MainWindow::MainWindow(QWidget *parent)
         if(timelinePlayback)snapshot.insert("playback",timelinePlayback->resourceSnapshot());
         if(timelineAudio)snapshot.insert("timelineAudio",timelineAudio->resourceSnapshot());
         if(spectrumAnalyzer)snapshot.insert("sourceAnalyzer",spectrumAnalyzer->resourceSnapshot());
+        const auto &raw=timelineSpectrumBank.rawProfile();
+        snapshot.insert("spectrumRawCache",QJsonObject{{"epoch",qint64(timelineSpectrumBank.rawEpoch())},
+            {"entries",qint64(timelineSpectrumBank.rawSize())},{"limit",qint64(WfsTimelineSpectrum::RawLimit)},
+            {"requests",qint64(raw.requests)},{"hits",qint64(raw.hits)},{"misses",qint64(raw.misses)},
+            {"evictions",qint64(raw.evictions)},{"accountingOk",raw.requests==raw.hits+raw.misses&&
+                raw.misses==raw.evictions+timelineSpectrumBank.rawSize()}});
         if(spectrumOverlay)snapshot.insert("preview",spectrumOverlay->projectPresentationSnapshot());
         snapshot.insert("playerSourcePresent",player && !player->source().isEmpty());
         snapshot.insert("sampleBuildMs",double(cost.nsecsElapsed())/1000000.0);
@@ -5863,7 +5869,7 @@ void MainWindow::applyTimelineEffects(const WfsEffectPlan::Plan &plan,qint64 pos
     }
     std::set<std::uint64_t> spectrumIds;
     const auto sample=[this](WfsTimelineSpectrum::Time at){
-        return WfsTimelineSpectrum::fromVector(timelineAudio->spectrum(at));
+        return timelineAudio->spectrumBands(at);
     };
     for(const auto *item:active)if(item->type=="Spectrum"){
         spectrumIds.insert(item->id);
@@ -5893,7 +5899,7 @@ QVector<float> MainWindow::sampleTimelineSpectrum(qint64 position)
     const auto at=WfsTimelineSpectrum::sampleTime(WfsTimelineSpectrum::sampleIndex(position));
     return WfsTimelineSpectrum::toVector(timelineSpectrumBank.rawAt(at,
         [this](WfsTimelineSpectrum::Time at){
-            return WfsTimelineSpectrum::fromVector(timelineAudio->spectrum(at));
+            return timelineAudio->spectrumBands(at);
         }));
 }
 

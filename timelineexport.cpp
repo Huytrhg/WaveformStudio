@@ -30,6 +30,8 @@
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
 #include <atomic>
+#include <array>
+#include <algorithm>
 #include <memory>
 #include <exception>
 #include <limits>
@@ -233,7 +235,7 @@ QByteArray mix(const std::vector<Region> &regions,const WfsIntervals::Index &reg
 Result execute(const Options &o,const Timeline &timeline,const QStringList &protectedPaths,Control &control){
     try{
         QElapsedTimer wall,step;wall.start();
-        qint64 decodeNs=0,fftNs=0,composeNs=0,sendNs=0;
+        qint64 decodeNs=0,composeNs=0,sendNs=0;
         WfsExportProfile::Recorder detail;
         Payload payload;
         check(control);guardDestination(o.output,protectedPaths,o.overwrite);
@@ -317,21 +319,32 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         mixed.close();
         for(auto &entry:sources){entry.second.pcm.reset();if(!entry.second.pcmPath.isEmpty())QFile::remove(entry.second.pcmPath);}
         if(!mixed.open(QIODevice::ReadOnly))throw QStringLiteral("Cannot reopen mixed audio cache.");
-        const auto readMixedPcm=[&](qint64 position){
+        // One worker-local scratch window. Both consumers finish using it
+        // before another read; no alias survives a sampler call.
+        std::array<unsigned char,FftSize*BytesPerFrame> mixedWindow{};
+        const qint64 mixedBytes=mixed.size();
+        const auto readMixedPcm=[&](qint64 position,int frames){
             Scope timing(&detail,Stage::PcmRead);
             check(control);
             const qint64 offset=position*FramesPerMs*BytesPerFrame;
-            if(!mixed.seek(offset))throw QStringLiteral("Cannot seek mixed audio cache.");
-            QByteArray pcm=mixed.read(FftSize*BytesPerFrame);
-            const qint64 expected=std::min<qint64>(FftSize*BytesPerFrame,mixed.size()-offset);
-            if(pcm.size()!=expected || expected<0)throw QStringLiteral("Cannot read mixed audio cache.");
-            ++payload.pcmReads;payload.pcmBytes+=quint64(pcm.size());
-            pcm.append(QByteArray(FftSize*BytesPerFrame-pcm.size(),'\0'));
-            return pcm;
+            const qint64 bytes=qint64(frames)*BytesPerFrame;
+            if(frames<=0 || frames>FftSize || position<0 || offset>mixedBytes || !mixed.seek(offset))
+                throw QStringLiteral("Cannot seek mixed audio cache.");
+            const qint64 expected=std::min(bytes,mixedBytes-offset);
+            const qint64 got=expected?mixed.read(reinterpret_cast<char*>(mixedWindow.data()),expected):0;
+            if(got!=expected)throw QStringLiteral("Cannot read mixed audio cache.");
+            ++payload.pcmReads;payload.pcmBytes+=quint64(got);
+            std::fill(mixedWindow.data()+expected,mixedWindow.data()+bytes,static_cast<unsigned char>(0));
+            return mixedWindow.data();
         };
-        const auto readMixedSpectrum=[&](qint64 position){
-            const auto pcm=readMixedPcm(position);
-            return timed(&detail,Stage::Fft,[&]{return spectrumFromPcm(pcm);});
+        quint64 zeroMonoWindows=0;
+        const FrameComposer::BandSampleAt readMixedSpectrum=[&](qint64 position){
+            Scope timing(&detail,Stage::Bands);
+            const auto pcm=readMixedPcm(position,FftSize);
+            bool zeroMono=false;
+            const auto values=timed(&detail,Stage::Fft,[&]{return WfsTimelineFft::bands(pcm,FftSize*BytesPerFrame,&zeroMono);});
+            zeroMonoWindows+=zeroMono;
+            return values;
         };
         WfsLines::ActivityBank linesLevels;
         const WfsTimelineSpectrum::LinesLevelAt readLinesLevel=[&](qint64 start,qint64 position,int){
@@ -340,8 +353,8 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
             constexpr int frames=WfsLines::activityFrames(SampleRate);
             static_assert(FftSize>=frames,"PCM read must cover the Lines activity window");
             return linesLevels.levelAt(start,position,[&](WfsLines::ActivityTime at)->std::optional<double>{
-                const auto pcm=readMixedPcm(qint64(at));
-                return WfsLines::activityFromStereo16(reinterpret_cast<const unsigned char*>(pcm.constData()),std::size_t(pcm.size()),frames);
+                const auto pcm=readMixedPcm(qint64(at),frames);
+                return WfsLines::activityFromStereo16(pcm,frames*BytesPerFrame,frames);
             });
         };
         const qint64 mixMs=wall.elapsed()-probeMs-audioDecodeMs;
@@ -446,12 +459,7 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
                 }
                 inputTiming.finish();
                 decodeNs+=step.nsecsElapsed();step.restart();
-                Scope bandsTiming(&detail,Stage::Bands);
-                QVector<float> bands;
-                if(composer.needsBands(position))bands=readMixedSpectrum(position);
-                bandsTiming.finish();
-                fftNs+=step.nsecsElapsed();step.restart();
-                const auto output=composer.compose(input,segment.clipId,position,bands,
+                const auto output=composer.composeSampled(input,segment.clipId,position,
                     source && source->opaque,readMixedSpectrum,readLinesLevel);
                 composeNs+=step.nsecsElapsed();step.restart();
                 {
@@ -527,6 +535,10 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         if(!final.commit())throw QStringLiteral("Cannot finalize output: ")+final.errorString();
         const qint64 totalMs=wall.elapsed(),saveMs=totalMs-saveStartMs;
         const auto secondsText=[](qint64 ms){return QString::number(ms/1000.0,'f',2);};
+        // Requested FFT windows now run inside compose; separate them in
+        // the one-line summary without double-counting the same wall time.
+        const qint64 fftNs=qint64(detail.at(Stage::Bands).total);
+        const qint64 composeOnlyNs=qMax<qint64>(0,composeNs-fftNs);
         const auto average=[count](qint64 ns){return QString::number(double(ns)/count/1000000.0,'f',3);};
         QString profile=QStringLiteral(
             "Encoder: %1 | %2x%3 @ %4 fps\n"
@@ -543,7 +555,7 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
             .arg(double(count)*1000/o.fps/std::max<qint64>(1,totalMs),0,'f',2)
             .arg(secondsText(probeMs)).arg(secondsText(audioDecodeMs)).arg(secondsText(mixMs))
             .arg(secondsText(renderMs)).arg(secondsText(finalizeMs)).arg(secondsText(saveMs))
-            .arg(average(decodeNs)).arg(average(fftNs)).arg(average(composeNs)).arg(average(sendNs))
+            .arg(average(decodeNs)).arg(average(fftNs)).arg(average(composeOnlyNs)).arg(average(sendNs))
             .arg(composer.directFrames()).arg(count).arg(heldFrames)
             .arg(QString::fromLatin1(qVersion()));
         profile+=QStringLiteral("\nOPT-3.2 | Fast background frames: %1 / %2 | Reference canvas frames: %3")
@@ -603,6 +615,20 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
             "\nAnalysis overhead included in compose and total export time: %1 ms."
             " Do not use this diagnostic export as a performance benchmark.")
             .arg(double(detail.at(Stage::CanvasAnalysis).total)/WfsExportProfile::NsPerMs,0,'f',3);
+        const auto &raw=composer.rawAnalysisProfile();
+        const auto actualFft=detail.at(Stage::Fft).calls;
+        const bool analysisOk=raw.requests==raw.hits+raw.misses&&raw.misses==actualFft&&
+            raw.misses==raw.evictions+composer.rawAnalysisSize()&&composer.rawAnalysisSize()<=WfsTimelineSpectrum::RawLimit&&
+            actualFft==detail.at(Stage::Bands).calls&&zeroMonoWindows<=actualFft&&
+            payload.pcmReads==actualFft+linesLevels.profile().reads;
+        profile+=QStringLiteral("\nOPT-4.4c | Demand-driven audio analysis | raw requests %1 | hits %2 | misses %3 | evictions %4"
+            "\nFFT calls %5 | zero-mono windows %6 | raw cache entries %7 / %8"
+            "\nLines level calls %9 | Lines PCM reads %10 | Analysis accounting: %11"
+            "\nFFT/read summary includes all requested FFT windows; compose summary excludes those windows. Detailed compose remains inclusive.")
+            .arg(qulonglong(raw.requests)).arg(qulonglong(raw.hits)).arg(qulonglong(raw.misses)).arg(qulonglong(raw.evictions))
+            .arg(qulonglong(actualFft)).arg(zeroMonoWindows).arg(qulonglong(composer.rawAnalysisSize())).arg(qulonglong(WfsTimelineSpectrum::RawLimit))
+            .arg(qulonglong(linesLevels.profile().calls)).arg(qulonglong(linesLevels.profile().reads))
+            .arg(analysisOk?QStringLiteral("PASS"):QStringLiteral("CHECK COUNTERS"));
         profile+=detailedProfile(detail,payload,sources,o,count,result.size());
         progress(control,5,1000);return {true,false,{},heldFrames,profile};
     }catch(const Cancelled &){return {false,true,{}};}

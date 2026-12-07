@@ -5,6 +5,7 @@
 #include "timelineaudiopumppolicy.h"
 #include "timelineaudioservicepolicy.h"
 #include "timelinewaveform.h"
+#include "timelinespectrumfft.h"
 #include <QMetaType>
 #include <QThread>
 #include <QByteArray>
@@ -41,6 +42,7 @@ public:
     void suspend();
     void sync(qint64 position,bool playing,float volume);
     QVector<float> spectrum(qint64 position);
+    WfsTimelineFft::Bands spectrumBands(qint64 position);
     double linesLevel(qint64 start,qint64 position,int points);
     WfsLines::ActivityProfile linesProfile() const{return linesLevels_.profile();}
     // Read-only sampled backend clock; does not drive transport.
@@ -96,6 +98,8 @@ private:
     WfsPcmCache::Blocks pcmBlocks_{WfsAudioService::AnalysisBlocks};
     qint64 pcmReadNs_=0,pcmMaxReadNs_=0,mixNs_=0,maxMixNs_=0;
     quint64 mixSpectrumCalls_=0,mixActivityCalls_=0;
+    quint64 fftCalls_=0,fftZeroMono_=0;
+    qint64 fftNs_=0,fftMaxNs_=0;
     std::vector<WfsAudioRules::Region> regions_;
     WfsIntervals::Index regionIndex_;
     qint64 totalBytes_=0;

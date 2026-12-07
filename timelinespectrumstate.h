@@ -47,18 +47,24 @@ struct State {
 };
 // One bank per Timeline consumer. Raw samples are shared between layers, but
 // response/peak history is owned by clip ID. No unbounded project-size cache.
+inline constexpr std::size_t RawLimit=256;
+struct RawProfile {std::uint64_t requests=0,hits=0,misses=0,evictions=0;};
 class Bank {
 public:
-    void reset(){states_.clear();raw_.clear();}
+    void reset(){states_.clear();raw_.clear();profile_={};++epoch_;}
+    const RawProfile &rawProfile()const{return profile_;}
+    std::uint64_t rawEpoch()const{return epoch_;}
+    std::size_t rawSize()const{return raw_.size();}
     void retain(const std::set<std::uint64_t> &active){
         for(auto it=states_.begin();it!=states_.end();)
             if(!active.count(it->first))it=states_.erase(it);else ++it;
     }
     template<class Sample> Bands rawAt(Time at,Sample &&sample){
-        const auto found=raw_.find(at);if(found!=raw_.end())return found->second;
-        const Bands values=sample(at);
+        ++profile_.requests;
+        const auto found=raw_.find(at);if(found!=raw_.end()){++profile_.hits;return found->second;}
+        const Bands values=sample(at);++profile_.misses;
         raw_.emplace(at,values);
-        while(raw_.size()>256)raw_.erase(raw_.begin());
+        while(raw_.size()>RawLimit){raw_.erase(raw_.begin());++profile_.evictions;}
         return values;
     }
     template<class Sample,class Settings> const State &evaluate(std::uint64_t id,Time start,Time position,
@@ -80,6 +86,8 @@ private:
     struct Entry {Time start=-1,index=-1;State state;};
     std::map<std::uint64_t,Entry> states_;
     std::map<Time,Bands> raw_;
+    RawProfile profile_;
+    std::uint64_t epoch_=0;
 };
 }
 #endif
