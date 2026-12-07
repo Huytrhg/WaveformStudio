@@ -12,6 +12,7 @@
 #include <QCursor>
 #include <QHash>
 #include <QSet>
+#include <QRect>
 #include <QStringList>
 #include <QJsonObject>
 #include "projectrules.h"
@@ -210,7 +211,7 @@ private:
         qint64 duration = 60000;
         quint64 selectedId = 0;
     };
-    enum DragMode { Idle, MoveClip, TrimStart, TrimEnd, Scrub };
+    enum DragMode { Idle, MoveClip, TrimStart, TrimEnd, Scrub, Marquee };
 
     int trackAt(int y) const;
     int clipAt(int x, int y) const;
@@ -239,6 +240,12 @@ private:
     bool insertClipCopy(int track, Clip clip);
     bool insertLinkedCopies(int target,Clip primary,Clip partner,const QString &kind,int preferred=-1);
     void snapDrag();
+    QSet<quint64> selectionIds() const;
+    void setSelectionIds(QSet<quint64> ids,quint64 preferred=0);
+    void updateMarquee(const QPointF &position);
+    void updateGroupDrag(const QPointF &position,Qt::KeyboardModifiers modifiers);
+    bool groupPlacement(qint64 delta,int shift,QString *error) const;
+    void finishGroupDrag(bool commit);
     bool insertDroppedMediaOne(const DroppedMedia &media,int target,qint64 start,QString &error);
     void updateAlignmentGuides();
     bool insertMedia(int track, const QString &path, const QString &name, qint64 duration,
@@ -298,6 +305,15 @@ private:
     int cutGuideX_=-1;
     QCursor trimCursor_;
     QPointF origin;
+    // Transient selection; saved project schema retains one primary ID.
+    QSet<quint64> groupIds_,marqueePrevious_;
+    quint64 marqueePrimary_=0;
+    int marqueeTrack_=-1;
+    std::optional<WfsRipple::Gap> marqueeGap_;
+    bool marqueeAdd_=false,marqueeMoved_=false,groupDragged_=false;
+    QRect marqueeRect_;
+    qint64 groupDelta_=0;
+    int groupShift_=0;
     Clip dragOriginal, dragPreview;
     bool dragValid = false;
     QString dragError;
