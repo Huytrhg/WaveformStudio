@@ -96,7 +96,12 @@ public:
         if(sink_||deviceFailed_)return;
         plan_=plans_.read();
         if(!startSink(position,volume)){publishView(true);return;}
+        QElapsedTimer prime;prime.start();
         pump(false);publishView(true);
+        const auto primeUs=prime.nsecsElapsed()/1000;
+        qInfo().noquote()<<"WFS-OPT4.4d audio-prime"<<"epoch="<<sinkEpoch_
+            <<"timelineMs="<<position<<"primeAndPublishUs="<<primeUs
+            <<"sinkActive="<<bool(sink_&&output_)<<"acceptedBytes="<<ledger_.accepted;
     }
     void stop(const char *reason){
         Q_ASSERT(QThread::currentThread()==thread());
@@ -377,17 +382,28 @@ void TimelineAudio::Service::pump(bool timerCall)
 bool TimelineAudio::Service::startSink(qint64 position,float volume)
 {
     if(deviceFailed_)return false;
+    QElapsedTimer startup;startup.start();
     QAudioFormat format;format.setSampleRate(SampleRate);format.setChannelCount(Channels);
     format.setSampleFormat(QAudioFormat::Int16);
     const auto device=QMediaDevices::defaultAudioOutput();
     if(device.isNull() || !device.isFormatSupported(format)){
-        deviceFailed_=true;failure_=tr("Timeline mixer requires a 48 kHz stereo Int16 audio output.");return false;
+        deviceFailed_=true;failure_=tr("Timeline mixer requires a 48 kHz stereo Int16 audio output.");
+        qInfo().noquote()<<"WFS-OPT4.4d audio-start-failed"<<"timelineMs="<<position
+            <<"reason=device-or-format"<<"elapsedUs="<<startup.nsecsElapsed()/1000;
+        return false;
     }
+    const qint64 deviceUs=startup.nsecsElapsed()/1000;
     sink_=std::make_unique<QAudioSink>(device,format);
     sink_->setBufferSize(qsizetype(WfsAudioPump::BufferBytes));
     lastVolume_=volume;sink_->setVolume(volume);
+    const qint64 configuredUs=startup.nsecsElapsed()/1000;
     output_=sink_->start();
-    if(!output_){deviceFailed_=true;failure_=tr("Cannot start Timeline audio output.");suspendWithReason("start-failed");return false;}
+    const qint64 startedUs=startup.nsecsElapsed()/1000;
+    if(!output_){
+        qInfo().noquote()<<"WFS-OPT4.4d audio-start-failed"<<"timelineMs="<<position
+            <<"reason=sink-start"<<"elapsedUs="<<startedUs;
+        deviceFailed_=true;failure_=tr("Cannot start Timeline audio output.");suspendWithReason("start-failed");return false;
+    }
     anchor_=position*FramesPerMs;cursor_=anchor_;
     ++sinkEpoch_;
     ledger_={};primed_=false;sinkClock_.start();pumpIntervals_.newEpoch();syncIntervals_.newEpoch();
@@ -403,6 +419,11 @@ bool TimelineAudio::Service::startSink(qint64 position,float volume)
         <<"requestedBytes="<<WfsAudioPump::BufferBytes<<"actualBytes="<<sink_->bufferSize()
         <<"targetBytes="<<WfsAudioPump::align(std::min<WfsAudioPump::Count>(sink_->bufferSize(),WfsAudioPump::TargetBytes))
         <<"timerMs="<<WfsAudioPump::IntervalMs;
+    qInfo().noquote()<<"WFS-OPT4.4d audio-start-timing"<<"epoch="<<sinkEpoch_
+        <<"anchorMs="<<position<<"deviceAndFormatUs="<<deviceUs
+        <<"constructConfigureUs="<<configuredUs-deviceUs<<"backendStartUs="<<startedUs-configuredUs
+        <<"totalStartUs="<<startedUs<<"backendElapsedUs="<<sink_->elapsedUSecs()
+        <<"epochWallUs="<<sinkClock_.nsecsElapsed()/1000;
     pumpTimer_->start();
     return true;
 }
@@ -811,8 +832,14 @@ void TimelineAudio::sync(qint64 position,bool playing,float volume)
         auto *service=service_;
         // Lifecycle barrier on startup or after a failed write only.
         servicePlaying_=true;
+        QElapsedTimer barrier;barrier.start();
         QMetaObject::invokeMethod(service,[service,position,volume]{service->begin(position,volume);},Qt::BlockingQueuedConnection);
         worker=service_->view();
+        const auto barrierUs=barrier.nsecsElapsed()/1000;
+        qInfo().noquote()<<"WFS-OPT4.4d audio-start-barrier"<<"epoch="<<worker.clock.epoch
+            <<"timelineMs="<<position<<"waitUs="<<barrierUs<<"sinkActive="<<worker.clock.hasSink
+            <<"processedUs="<<worker.clock.processedUs<<"anchorMs="<<worker.clock.anchorMs
+            <<"snapshotAgeUs="<<(worker.stampUs>=0?WfsAudioService::nowUs()-worker.stampUs:-1);
     }
     if(worker.clock.deviceFailed){
         if(!serviceFailureReported_){serviceFailureReported_=true;emit notice(worker.failure);}

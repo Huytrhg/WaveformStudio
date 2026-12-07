@@ -370,6 +370,13 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         args<< "-c:a" << "aac" << "-b:a" << "192k" << "-movflags" << "+faststart" << "-f" << "mp4" << staged;
         timed(&detail,Stage::EncoderStart,[&]{encoder.start(o.ffmpeg,args,true);});
         qint64 index=0,heldFrames=0;
+        struct HeldTail {
+            int sourceId=0;std::uint64_t clipId=0;
+            qint64 firstFrame=0,frames=0,timelineMs=0,sourceMs=0,scheduledSourceEndMs=0,probedVideoEndMs=-1;
+            qint64 allowanceFrames=0;bool recovered=false;
+        };
+        std::array<HeldTail,16> heldTails{};
+        qint64 heldSegments=0,expectedHeldFrames=0;
         qint64 freshReceiveFrames=0,reusedReceiveFrames=0;
         for(const auto &segment:plan.segments){
             check(control);
@@ -432,7 +439,8 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
                             finishDecoder(*decoder);decoder.reset();
                             if(!WfsExportRules::canHoldTail(last-index,o.fps,sourceEnd,source->videoEnd))
                                 throw QStringLiteral("Video ended substantially before the scheduled clip end.");
-                            if(lastGoodFrame.isEmpty()){
+                            const bool needsRecovery=lastGoodFrame.isEmpty();
+                            if(needsRecovery){
                                 // A trim may begin in the final partial frame or audio-only tail.
                                 // First try the native frame at the exact seek, without FPS rounding.
                                 ++payload.recoveryStarts;auto native=launch(sourceStart,1,false);
@@ -449,6 +457,15 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
                                 }
                                 if(lastGoodFrame.isEmpty())throw QStringLiteral("No decodable video frame near the scheduled trim.");
                             }
+                            // Only after a clean decoder EOF and the existing
+                            // canHoldTail gate; no policy or rendered frame change.
+                            const qint64 missing=last-index;
+                            const qint64 knownTail=source->videoEnd>0?qMax<qint64>(0,sourceEnd-source->videoEnd):0;
+                            if(heldSegments<qint64(heldTails.size()))
+                                heldTails[std::size_t(heldSegments)]={source->profileId,segment.clipId,index,missing,
+                                    position,segment.sourceAt(position),sourceEnd,source->videoEnd,
+                                    frameCount(knownTail+1000,o.fps),needsRecovery};
+                            ++heldSegments;expectedHeldFrames+=missing;
                             hold=true;
                         }
                     }
@@ -629,6 +646,20 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
             .arg(qulonglong(actualFft)).arg(zeroMonoWindows).arg(qulonglong(composer.rawAnalysisSize())).arg(qulonglong(WfsTimelineSpectrum::RawLimit))
             .arg(qulonglong(linesLevels.profile().calls)).arg(qulonglong(linesLevels.profile().reads))
             .arg(analysisOk?QStringLiteral("PASS"):QStringLiteral("CHECK COUNTERS"));
+        profile+=QStringLiteral("\nOPT-4.4d | Held-tail diagnostics | clean EOF groups %1 | held frames %2 | accounting %3")
+            .arg(heldSegments).arg(expectedHeldFrames)
+            .arg(expectedHeldFrames==heldFrames?QStringLiteral("PASS"):QStringLiteral("CHECK COUNTERS"));
+        const auto shownHeld=std::min<qint64>(heldSegments,qint64(heldTails.size()));
+        for(qint64 i=0;i<shownHeld;++i){
+            const auto &h=heldTails[std::size_t(i)];
+            profile+=QStringLiteral("\nHeld tail %1 | source %2 | clip %3 | first output frame %4 | frames %5"
+                " | timeline ms %6 | source ms %7 | scheduled source end ms %8 | probed video end ms %9"
+                " | allowed frames %10 | recovery %11")
+                .arg(i+1).arg(h.sourceId).arg(qulonglong(h.clipId)).arg(h.firstFrame).arg(h.frames)
+                .arg(h.timelineMs).arg(h.sourceMs).arg(h.scheduledSourceEndMs).arg(h.probedVideoEndMs)
+                .arg(h.allowanceFrames).arg(h.recovered?QStringLiteral("yes"):QStringLiteral("no"));
+        }
+        if(heldSegments>shownHeld)profile+=QStringLiteral("\nHeld-tail groups omitted: %1 (totals include all groups)").arg(heldSegments-shownHeld);
         profile+=detailedProfile(detail,payload,sources,o,count,result.size());
         progress(control,5,1000);return {true,false,{},heldFrames,profile};
     }catch(const Cancelled &){return {false,true,{}};}

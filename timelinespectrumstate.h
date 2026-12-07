@@ -51,7 +51,11 @@ inline constexpr std::size_t RawLimit=256;
 struct RawProfile {std::uint64_t requests=0,hits=0,misses=0,evictions=0;};
 class Bank {
 public:
-    void reset(){states_.clear();raw_.clear();profile_={};++epoch_;}
+    // A position-only seek must reconstruct response/hold history, but raw
+    // bands depend only on the immutable mixed PCM and exact sample time.
+    void resetResponses(){states_.clear();++responseResets_;}
+    void reset(){states_.clear();raw_.clear();profile_={};responseResets_=0;++epoch_;}
+    std::uint64_t responseResets()const{return responseResets_;}
     const RawProfile &rawProfile()const{return profile_;}
     std::uint64_t rawEpoch()const{return epoch_;}
     std::size_t rawSize()const{return raw_.size();}
@@ -61,10 +65,21 @@ public:
     }
     template<class Sample> Bands rawAt(Time at,Sample &&sample){
         ++profile_.requests;
-        const auto found=raw_.find(at);if(found!=raw_.end()){++profile_.hits;return found->second;}
+        const auto found=raw_.find(at);
+        if(found!=raw_.end()){
+            ++profile_.hits;found->second.lastUse=profile_.requests;return found->second.values;
+        }
         const Bands values=sample(at);++profile_.misses;
-        raw_.emplace(at,values);
-        while(raw_.size()>RawLimit){raw_.erase(raw_.begin());++profile_.evictions;}
+        raw_.emplace(at,RawEntry{values,profile_.requests});
+        // Timestamp eviction thrashes on a backward seek into an older
+        // interval. Use bounded LRU; at most 257 entries are examined only
+        // on insertion at capacity. Keep value semantics and no second map.
+        if(raw_.size()>RawLimit){
+            const auto oldest=std::min_element(raw_.begin(),raw_.end(),[](const auto &a,const auto &b){
+                return a.second.lastUse<b.second.lastUse;
+            });
+            raw_.erase(oldest);++profile_.evictions;
+        }
         return values;
     }
     template<class Sample,class Settings> const State &evaluate(std::uint64_t id,Time start,Time position,
@@ -85,9 +100,10 @@ public:
 private:
     struct Entry {Time start=-1,index=-1;State state;};
     std::map<std::uint64_t,Entry> states_;
-    std::map<Time,Bands> raw_;
+    struct RawEntry {Bands values;std::uint64_t lastUse=0;};
+    std::map<Time,RawEntry> raw_;
     RawProfile profile_;
-    std::uint64_t epoch_=0;
+    std::uint64_t epoch_=0,responseResets_=0;
 };
 }
 #endif
