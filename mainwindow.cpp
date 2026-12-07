@@ -5109,7 +5109,7 @@ MainWindow::MainWindow(QWidget *parent)
             const auto path=projectMediaList->item(i)->data(Qt::UserRole).toString();
             if(!path.isEmpty())protectedPaths.append(path);
         }
-        WfsTimelineExport::runDialog(this,timelineWidget->projectTimeline(),protectedPaths);
+        WfsTimelineExport::runDialog(this,timelineWidget->projectTimeline(),protectedPaths,timelineExportWorkerRunning);
     });
     connect(exportAction,&QAction::triggered,exportButton,&QPushButton::click);
 
@@ -5218,7 +5218,8 @@ MainWindow::MainWindow(QWidget *parent)
         QJsonObject snapshot{
             {"version",1},{"event",QString::fromLatin1(event)},
             {"seq",++session->sequence},{"elapsedMs",elapsed},{"sampleGapMs",gap},
-            {"exportRunning",timelineExportRunning},{"importBusy",mediaImportBusy()},
+            {"exportRunning",timelineExportWorkerRunning},{"exportFlowActive",timelineExportRunning},
+            {"importBusy",mediaImportBusy()},
             {"qtRuntime",QString::fromLatin1(qVersion())},
 #ifdef NDEBUG
             {"ndebug",true},

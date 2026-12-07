@@ -495,8 +495,12 @@ TimelineAudio::TimelineAudio(QObject *parent):QObject(parent)
     decoder_.setProcessChannelMode(QProcess::SeparateChannels);
     decodeTimeout_.setSingleShot(true);decodeTimeout_.setInterval(600000);
     connect(&decodeTimeout_,&QTimer::timeout,this,[this]{decodeFailed_=true;decoder_.kill();});
-    connect(&decoder_,&QProcess::readyReadStandardOutput,this,[this]{decoder_.readAllStandardOutput();});
-    connect(&decoder_,&QProcess::readyReadStandardError,this,[this]{decoder_.readAllStandardError();});
+    connect(&decoder_,&QProcess::readyReadStandardOutput,this,[this]{
+        if(decoder_.isReadable())decoder_.readAllStandardOutput();
+    });
+    connect(&decoder_,&QProcess::readyReadStandardError,this,[this]{
+        if(decoder_.isReadable())decoder_.readAllStandardError();
+    });
     connect(&decoder_,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,
         [this](int code,QProcess::ExitStatus status){finish(code==0 && status==QProcess::NormalExit);});
     connect(&decoder_,&QProcess::errorOccurred,this,[this](QProcess::ProcessError error){
@@ -515,7 +519,11 @@ void TimelineAudio::reset()
     servicePlaying_=false;serviceFailureReported_=false;guiSyncIntervals_={};
     resetting_=true;decodeTimeout_.stop();queue_.clear();importPath_.clear();
     if(decoder_.state()!=QProcess::NotRunning){decoder_.kill();decoder_.waitForFinished(1000);}
-    decoder_.readAllStandardOutput();decoder_.readAllStandardError();
+    // A fresh/reset decoder may never have been opened. A finished child
+    // can still have readable buffered output, so do not test Running.
+    if(decoder_.isReadable()){
+        decoder_.readAllStandardOutput();decoder_.readAllStandardError();
+    }
     if(scanner_){
         scanCancel_->store(true);scanner_->disconnect(this);scanner_->future().waitForFinished();
         delete scanner_;scanner_=nullptr;scanCancel_.reset();
@@ -615,7 +623,11 @@ TimelineAudio::ScanResult TimelineAudio::scanFile(const QString &path,const std:
 void TimelineAudio::finish(bool success)
 {
     if(resetting_ || decoding_.isEmpty() || scanner_)return;
-    decodeTimeout_.stop();decoder_.readAllStandardOutput();decoder_.readAllStandardError();
+    decodeTimeout_.stop();
+    // finish(false) can also be called before any process is started.
+    if(decoder_.isReadable()){
+        decoder_.readAllStandardOutput();decoder_.readAllStandardError();
+    }
     const auto &entry=*cache_.at(decoding_);
     const qint64 size=QFileInfo(entry.filename).size();
     if(!success || decodeFailed_ || size<=0 || size>decodeLimit_){

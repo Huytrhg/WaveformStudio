@@ -26,6 +26,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QScopedValueRollback>
 #include <QStandardPaths>
 #include <QStorageInfo>
 #include <QTemporaryDir>
@@ -819,7 +820,9 @@ public:
             const qint64 frames=control_->frames.load(),total=control_->totalFrames.load();
             details_->setText(QString("Elapsed: %1 s | Frames: %2 / %3").arg(clock_.elapsed()/1000).arg(frames).arg(total));
             const auto now=control_->elapsedMs();
-            if(now-lastHeartbeatMs_>=10000){
+            // A terminal gate is not active work, even if the future's
+            // finished notification has not reached the GUI yet.
+            if(state!=State::Finished && now-lastHeartbeatMs_>=10000){
                 lastHeartbeatMs_=now;
                 qInfo().noquote()<<"WFS-OPT4.5 export-heartbeat"<<"runId="<<control_->id
                     <<"elapsedMs="<<now<<"stage="<<stageName(stage)<<"frames="<<frames<<"totalFrames="<<total
@@ -845,7 +848,8 @@ private:
     qint64 lastHeartbeatMs_=-10000;
 };
 }
-void runDialog(QWidget *parent,const Timeline &timeline,const QStringList &protectedPaths)
+void runDialog(QWidget *parent,const Timeline &timeline,const QStringList &protectedPaths,
+               bool &workerRunning)
 {
     WfsProject::Document doc;doc.timeline=timeline;std::string error;
     if(!WfsProject::validate(doc,&error)){
@@ -904,16 +908,34 @@ void runDialog(QWidget *parent,const Timeline &timeline,const QStringList &prote
         o.overwrite=true;
     }
     static std::atomic<quint64> nextRun{0};
-    auto control=std::make_shared<Control>(++nextRun);ExportProgress progressDialog(parent,control);
-    QFutureWatcher<Result> watcher;
-    QObject::connect(&watcher,&QFutureWatcher<Result>::finished,&progressDialog,&QDialog::accept);
-    watcher.setFuture(QtConcurrent::run([o,timeline,protectedAll,control]{return execute(o,timeline,protectedAll,*control);}));
-    if(!watcher.isFinished())progressDialog.exec();
-    watcher.waitForFinished();const auto result=watcher.result();
+    auto control=std::make_shared<Control>(++nextRun);
+    const auto logDialog=[&](const char *event,const char *phase){
+        qInfo().noquote()<<"WFS-OPT4.6"<<event<<"runId="<<control->id
+            <<"elapsedMs="<<control->elapsedMs()<<"phase="<<phase
+            <<"workerRunning="<<workerRunning;
+    };
+    Result result;
+    {
+        // Keep progress UI, its heartbeat timer, watcher and worker flag
+        // in the worker lifetime only. The result message runs a separate
+        // modal event loop after these objects have been destroyed.
+        QScopedValueRollback<bool> workerGuard(workerRunning,true);
+        ExportProgress progressDialog(parent,control);
+        QFutureWatcher<Result> watcher;
+        QObject::connect(&watcher,&QFutureWatcher<Result>::finished,&progressDialog,&QDialog::accept);
+        watcher.setFuture(QtConcurrent::run([o,timeline,protectedAll,control]{return execute(o,timeline,protectedAll,*control);}));
+        if(!watcher.isFinished()){
+            logDialog("export-dialog-open","progress");
+            progressDialog.exec();
+            logDialog("export-dialog-close","progress");
+        }
+        watcher.waitForFinished();result=watcher.result();
+    }
     qInfo().noquote()<<"WFS-OPT4.5 export-worker-joined"<<"runId="<<control->id
         <<"elapsedMs="<<control->elapsedMs();
     const QString cleanupWarning=control->workspacePresentAfter?
         QStringLiteral("\n\nThe temporary export workspace is still present. Check the destination folder for .wfs-export-* after closing the export dialog."):QString{};
+    logDialog("export-dialog-open","result");
     if(result.ok){
         QString message="Export complete:\n"+o.output;
         if(result.heldFrames>0)message+=QString("\n\nHeld the last valid video frame for %1 output frame(s) at source ends. Audio and effect timing were preserved.").arg(result.heldFrames);
@@ -926,5 +948,6 @@ void runDialog(QWidget *parent,const Timeline &timeline,const QStringList &prote
     else if(result.cancelled)QMessageBox::information(parent,"Timeline Export",
         QStringLiteral("Export cancelled. Destination was not replaced.")+cleanupWarning);
     else QMessageBox::critical(parent,"Timeline Export failed",result.error+cleanupWarning);
+    logDialog("export-dialog-close","result");
 }
 }

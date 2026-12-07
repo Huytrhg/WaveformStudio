@@ -4,6 +4,9 @@
 #include <QStringList>
 class QWidget;
 namespace WfsTimelineExport {
-void runDialog(QWidget *parent,const WfsProject::Timeline &timeline,const QStringList &protectedPaths);
+// workerRunning is GUI-thread-only and true until the worker is joined;
+// the caller retains its separate modal export-flow guard.
+void runDialog(QWidget *parent,const WfsProject::Timeline &timeline,const QStringList &protectedPaths,
+               bool &workerRunning);
 }
 #endif

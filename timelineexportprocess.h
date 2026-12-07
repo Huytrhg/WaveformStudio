@@ -81,7 +81,9 @@ public:
 
     void drainError()
     {
-        error_ += p_.readAllStandardError();
+        // fail() is also used before start(); preserve post-exit draining
+        // when the device is still readable, but never read a closed device.
+        if (p_.isReadable()) error_ += p_.readAllStandardError();
         if (error_.size() > 16384) error_ = error_.right(16384);
     }
 

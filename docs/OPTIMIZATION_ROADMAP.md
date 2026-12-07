@@ -1000,3 +1000,6 @@ See OPT4_4D_1_ACCEPTANCE_2026-12-07.md. Runtime312e2e8 R1–R5 user PASS, both a
 
 ## OPT-4.5 delivery — 2026-12-07
 See OPT4_5_LONG_PLAYBACK_EXPORT.md. Candidate 3276855; five-file overlay over 312e2e8. Atomic Cancel/Commit gate, explicit export stage/heartbeat/terminal cleanup evidence, save-space preflight, playback run fields. 80011 standalone checks PASS optimized and ASan/UBSan. Qt/Windows L1–L6 pending; no actual endurance or export claim. Preserve 312e2e8 accepted functional rollback; no FFT/Proxy/audio/renderer or timeout change. OPT-4.6 not started.
+
+## OPT-4.6 — Diagnostics Lifecycle Cleanup — 2026-12-07
+User authorized the targeted maintenance after OPT-4 functional acceptance at 3276855. L1–L6 user PASS on long Debug workload; Release regression F1–F4 confirmed, F5 functional PASS but six late heartbeats, F6 two startup closed-device reads. Long Debug playback/export (>35 min, 63380 frames); Release short retry and overwrite SHA-256 identical; no audible/visible interruption reported. Keep 3276855 as rollback. See OPT4_6_DIAGNOSTICS_LIFECYCLE.md for scope, changes and D1–D5 Release acceptance. Candidate requires build and runtime validation; OPT-5 not started.

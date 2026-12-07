@@ -63,7 +63,10 @@ private:
     friend class TimelinePlayback;
     TimelinePlayback *timelinePlayback = nullptr;
     TimelineAudio *timelineAudio = nullptr;
+    // The existing flow guard protects modal setup, work and result UI.
     bool timelineExportRunning=false;
+    // GUI-thread diagnostic state: actual worker flight, until joined.
+    bool timelineExportWorkerRunning=false;
     void importMedia();
     bool mediaImportBusy() const;
     void scheduleMediaImport();

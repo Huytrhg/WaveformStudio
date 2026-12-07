@@ -233,11 +233,26 @@ void basicTests()
         expectError([&] { process.readFrameInto(FrameBytes, scratch); }, "17 / 4099");
         require(lastGood == pattern(FrameBytes, int(FrameBytes)), QStringLiteral("Partial frame damaged last-good data"));
     }
-    // Reject invalid requests before allocating; still no silent frame padding.
+    // Reject invalid requests before allocating and without reading from
+    // the unopened child. Capture only this synchronous pre-start case.
     {
-        Control control;
-        Process process(control);
-        expectError([&] { process.readFrame(0); }, "Invalid raw-video frame size");
+        static std::atomic_int closedReads{0};
+        closedReads.store(0);
+        const auto previous=qInstallMessageHandler([](QtMsgType,const QMessageLogContext &,const QString &message){
+            if(message.contains("QIODevice::read") && message.contains("device not open"))
+                ++closedReads;
+        });
+        try {
+            Control control;
+            Process process(control);
+            expectError([&] { process.readFrame(0); }, "Invalid raw-video frame size");
+            expectError([&] { process.readFrame(FrameBytes); }, "Raw-video transport was not configured");
+        } catch (...) {
+            qInstallMessageHandler(previous);
+            throw;
+        }
+        qInstallMessageHandler(previous);
+        require(closedReads.load()==0,"Unexpected read from unopened QProcess");
     }
     std::puts("PASS: fragmented frames, post-exit drain, empty EOF, partial EOF,");
     std::puts("      failed decoder, idle timeout, two cancellation paths, invalid size,");
