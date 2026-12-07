@@ -64,6 +64,9 @@ QCursor makeTrimCursor()
 TimelineWidget::TimelineWidget(QWidget *parent) : QWidget(parent)
 {
     setMouseTracking(true);
+    trimScrollTimer_=new QTimer(this);
+    trimScrollTimer_->setInterval(30);
+    connect(trimScrollTimer_,&QTimer::timeout,this,&TimelineWidget::trimScrollTick);
     trimCursor_=makeTrimCursor();
     setAcceptDrops(true);
     setFocusPolicy(Qt::StrongFocus);
@@ -1376,7 +1379,7 @@ void TimelineWidget::applyZoom(qreal nextScale,bool alignStart)
             bar->setValue(bar->value()+newX-anchor);
         }
     }
-    if(underMouse())updatePointerFeedback(mapFromGlobal(QCursor::pos()));
+    if(underMouse())updatePointerFeedback(mapFromGlobal(QCursor::pos()),QApplication::keyboardModifiers());
     else clearPointerFeedback();
     update();
     qInfo().noquote()<<"WFS-OPT4.3a zoom"<<"zoomPxPerSec="<<scale
@@ -1427,7 +1430,21 @@ void TimelineWidget::clearPointerFeedback()
 {
     setCutGuide(-1);if(mode==Idle)unsetCursor();
 }
-void TimelineWidget::updatePointerFeedback(const QPointF &position)
+qint64 TimelineWidget::cutTimeAt(qreal x,Qt::KeyboardModifiers modifiers) const
+{
+    const qint64 raw=xToTime(x);
+    if(modifiers & Qt::ShiftModifier)return raw;
+    const qint64 threshold=WfsTimelineView::snapThreshold(scale);
+    qint64 best=raw,distance=threshold+1;
+    for(const auto &track:tracks)for(const auto &clip:track.clips)
+        for(const qint64 edge:{clip.start,clip.start+clip.duration}){
+            const auto d=qAbs(edge-raw);
+            if(d<=threshold && d<distance){distance=d;best=edge;}
+        }
+    return best;
+}
+
+void TimelineWidget::updatePointerFeedback(const QPointF &position,Qt::KeyboardModifiers modifiers)
 {
     if(mode!=Idle)return;
     const int x=qRound(position.x()),y=qRound(position.y());
@@ -1435,7 +1452,7 @@ void TimelineWidget::updatePointerFeedback(const QPointF &position)
         clearPointerFeedback();return;
     }
     if(cutMode_){
-        setCursor(Qt::CrossCursor);setCutGuide(qRound(timeToX(xToTime(position.x()))));return;
+        setCursor(Qt::CrossCursor);setCutGuide(qRound(timeToX(cutTimeAt(position.x(),modifiers))));return;
     }
     setCutGuide(-1);
     const int track=trackAt(y),index=clipAt(x,y);
@@ -1452,14 +1469,14 @@ void TimelineWidget::setCutMode(bool enabled)
 {
     if(mode!=Idle||cutMode_==enabled)return;
     cutMode_=enabled;clearPointerFeedback();
-    if(underMouse())updatePointerFeedback(mapFromGlobal(QCursor::pos()));
+    if(underMouse())updatePointerFeedback(mapFromGlobal(QCursor::pos()),QApplication::keyboardModifiers());
     emit cutModeChanged(cutMode_);
 }
 void TimelineWidget::resizeContent()
 {
     const auto *area=scrollArea();
     const int floor=area?qMax(1,area->viewport()->width()):900;
-    const int w=qMax(floor,qCeil(timeToX(qMin(maxTime,duration+30000))));
+    const int w=qMax(floor,qCeil(timeToX(qMax(qMin(maxTime,duration+30000),trimViewEnd_))));
     // Keep the existing padded editing canvas and at least the viewport.
     // Fitting clips changes only the scale/scroll, not project duration.
     const int h = rulerH + int(tracks.size()) * rowH;
@@ -1760,9 +1777,14 @@ void TimelineWidget::mousePressEvent(QMouseEvent *event)
     setFocus(Qt::MouseFocusReason);
     const qreal x = event->position().x(), y = event->position().y();
     if(cutMode_ && x>=labelW){
-        updatePointerFeedback(event->position());
+        updatePointerFeedback(event->position(),event->modifiers());
         const int track=trackAt(qRound(y)),clip=clipAt(qRound(x),qRound(y));
-        if(track>=0&&clip>=0)splitClipAt(track,clip,xToTime(x));
+        const auto at=cutTimeAt(x,event->modifiers());
+        if(track>=0&&clip>=0){
+            const auto &c=std::as_const(tracks)[track].clips[clip];
+            // An existing boundary is not an additional split.
+            if(at>c.start && at<c.start+c.duration)splitClipAt(track,clip,at);
+        }
         event->accept();return;
     }
     if (x >= labelW && (y < rulerH || (!(event->modifiers() & Qt::ControlModifier) && qAbs(x-timeToX(playhead)) <= 8 && clipAt(qRound(x),qRound(y))<0))) {
@@ -1811,8 +1833,10 @@ void TimelineWidget::mousePressEvent(QMouseEvent *event)
     if (selectionValid() && !tracks[selectedTrack].locked) {
         dragOriginal = dragPreview = tracks[selectedTrack].clips[selectedClip];
         mode=groupIds_.isEmpty()?trimModeFor(dragOriginal,x):MoveClip;
-        if(mode==TrimStart||mode==TrimEnd)setCursor(trimCursor_);
-        else unsetCursor();
+        if(mode==TrimStart||mode==TrimEnd){
+            setCursor(trimCursor_);trimGlobal_=event->globalPosition().toPoint();
+            trimModifiers_=event->modifiers();trimScrollTimer_->start();
+        }else unsetCursor();
         origin = event->position(); dragTargetTrack = selectedTrack; dragValid = true; dragError.clear();
         groupDelta_=0;groupShift_=0;groupDragged_=false;
         if(groupIds_.isEmpty())updateAlignmentGuides();
@@ -2038,16 +2062,67 @@ void TimelineWidget::finishGroupDrag(bool commit)
         emit historyChanged(canUndo(),canRedo());
     }
     update();notifySelection();
-    if(underMouse())updatePointerFeedback(mapFromGlobal(QCursor::pos()));
+    if(underMouse())updatePointerFeedback(mapFromGlobal(QCursor::pos()),QApplication::keyboardModifiers());
     else clearPointerFeedback();
     if(!error.isEmpty())emit editRejected(error);
 }
 
+
+void TimelineWidget::trimScrollTick()
+{
+    if((mode!=TrimStart && mode!=TrimEnd)||!dragValid||!selectionValid())return;
+    auto *area=scrollArea();if(!area)return;
+    auto *viewport=area->viewport();auto *bar=area->horizontalScrollBar();
+    const auto vp=viewport->mapFromGlobal(trimGlobal_);
+    constexpr int band=24;
+    if(viewport->width()<band*2 || vp.y()<-band || vp.y()>viewport->height()+band)return;
+    const int direction=vp.x()<band?-1:vp.x()>=viewport->width()-band?1:0;
+    if(!direction)return;
+    const int distance=direction<0?vp.x():viewport->width()-1-vp.x();
+    int step=qBound(1,(band-distance)/2+2,18);
+    // Legal delta for either trim handle, constrained by the source,
+    // project and neighbouring clips on both linked tracks.
+    qint64 lower=mode==TrimStart?-dragOriginal.start:1-dragOriginal.duration;
+    qint64 upper=mode==TrimStart?dragOriginal.duration-1:maxTime-dragOriginal.start-dragOriginal.duration;
+    if(dragOriginal.sourceDuration>0){
+        if(mode==TrimStart)lower=qMax(lower,-dragOriginal.sourceIn);
+        else upper=qMin(upper,dragOriginal.sourceDuration-dragOriginal.sourceIn-dragOriginal.duration);
+    }
+    const auto constrain=[&](int r){
+        for(const auto &c:std::as_const(tracks)[r].clips){
+            if(c.id==dragOriginal.id||c.id==dragOriginal.linkedId)continue;
+            if(mode==TrimStart && c.start+c.duration<=dragOriginal.start)
+                lower=qMax(lower,c.start+c.duration-dragOriginal.start);
+            if(mode==TrimEnd && c.start>=dragOriginal.start+dragOriginal.duration)
+                upper=qMin(upper,c.start-dragOriginal.start-dragOriginal.duration);
+        }
+    };
+    if(tracks[selectedTrack].locked)return;
+    constrain(selectedTrack);
+    if(dragOriginal.linkedId){
+        int r=-1,i=-1;if(!locateClip(dragOriginal.linkedId,r,i)||tracks[r].locked)return;
+        constrain(r);
+    }
+    const qreal raw=(mapFromGlobal(trimGlobal_).x()-origin.x())*1000/scale;
+    const qreal remaining=direction<0?raw-lower:upper-raw;
+    step=qMin(step,qFloor(qMax<qreal>(0,remaining)*scale/1000));
+    if(step<=0)return;
+    if(direction>0 && bar->maximum()-bar->value()<step){
+        const int right=mapFrom(viewport,QPoint(viewport->width()-1,0)).x();
+        trimViewEnd_=qMax(trimViewEnd_,xToTime(right+step+band+1));
+        resizeContent();
+    }
+    const int before=bar->value();
+    bar->setValue(before+direction*step);
+    if(bar->value()!=before)updateDrag(mapFromGlobal(trimGlobal_),trimModifiers_);
+}
+
 void TimelineWidget::mouseMoveEvent(QMouseEvent *event)
 {
-    if(mode==Idle){updatePointerFeedback(event->position());event->accept();return;}
+    if(mode==Idle){updatePointerFeedback(event->position(),event->modifiers());event->accept();return;}
     if (!(event->buttons() & Qt::LeftButton)) return;
     if(mode==Marquee){updateMarquee(event->position());event->accept();return;}
+    if(mode==TrimStart||mode==TrimEnd){trimGlobal_=event->globalPosition().toPoint();trimModifiers_=event->modifiers();}
     if (mode == Scrub) {
         playhead = qMin(duration, xToTime(event->position().x()));
         syncAnimationPanelTime();
@@ -2058,6 +2133,7 @@ void TimelineWidget::mouseMoveEvent(QMouseEvent *event)
 
 void TimelineWidget::resetDrag()
 {
+    if(trimScrollTimer_)trimScrollTimer_->stop();trimViewEnd_=0;
     marqueeRect_=QRect();marqueePrevious_.clear();marqueeGap_.reset();marqueeMoved_=false;
     groupDelta_=0;groupShift_=0;groupDragged_=false;
     mode = Idle; dragTargetTrack = -1; dragValid = false; dragError.clear(); snapGuide=-1; alignmentGuides.clear();
@@ -2078,6 +2154,7 @@ void TimelineWidget::endDrag(bool commit)
         else {update();notifySelection();}
         return;
     }
+    const bool expanded=trimViewEnd_>0;
     const bool editing = mode == MoveClip || mode == TrimStart || mode == TrimEnd;
     bool changed = false;
     QString rejection;
@@ -2105,9 +2182,9 @@ void TimelineWidget::endDrag(bool commit)
     }
     resetDrag();
     if (changed) { recordHistory(); resizeContent(); }
-    else emit historyChanged(canUndo(),canRedo());
+    else {if(expanded)resizeContent();emit historyChanged(canUndo(),canRedo());}
     update(); notifySelection();
-    if(underMouse())updatePointerFeedback(mapFromGlobal(QCursor::pos()));
+    if(underMouse())updatePointerFeedback(mapFromGlobal(QCursor::pos()),QApplication::keyboardModifiers());
     else clearPointerFeedback();
     if (!rejection.isEmpty()) emit editRejected(rejection);
 }
@@ -2115,7 +2192,7 @@ void TimelineWidget::endDrag(bool commit)
 void TimelineWidget::mouseReleaseEvent(QMouseEvent *event)
 {
     if (event->button() != Qt::LeftButton) { QWidget::mouseReleaseEvent(event); return; }
-    if(mode==Idle){updatePointerFeedback(event->position());event->accept();return;}
+    if(mode==Idle){updatePointerFeedback(event->position(),event->modifiers());event->accept();return;}
     if(mode==Marquee){updateMarquee(event->position());endDrag(true);event->accept();return;}
     if (mode == Scrub) {
         playhead = qMin(duration, xToTime(event->position().x()));
@@ -2325,6 +2402,6 @@ bool TimelineWidget::event(QEvent *event)
     if(event->type()==QEvent::WindowDeactivate)clearPointerFeedback();
     const bool result=QWidget::event(event);
     if(mode==Idle && (event->type()==QEvent::Enter || event->type()==QEvent::Move ||
-       event->type()==QEvent::Resize) && underMouse())updatePointerFeedback(mapFromGlobal(QCursor::pos()));
+       event->type()==QEvent::Resize) && underMouse())updatePointerFeedback(mapFromGlobal(QCursor::pos()),QApplication::keyboardModifiers());
     return result;
 }

@@ -22,6 +22,7 @@
 #include "timelineripple.h"
 
 class QMouseEvent;
+class QTimer;
 class QScrollArea;
 class QKeyEvent;
 class QContextMenuEvent;
@@ -266,7 +267,9 @@ private:
     DragMode trimModeFor(const Clip &clip,qreal x) const;
     void setCutGuide(int x);
     void clearPointerFeedback();
-    void updatePointerFeedback(const QPointF &position);
+    qint64 cutTimeAt(qreal x,Qt::KeyboardModifiers modifiers) const;
+    void updatePointerFeedback(const QPointF &position,Qt::KeyboardModifiers modifiers=Qt::NoModifier);
+    void trimScrollTick();
     void updateDrag(const QPointF &position, Qt::KeyboardModifiers modifiers);
     void endDrag(bool commit);
     void resetDrag();
@@ -314,6 +317,10 @@ private:
     QRect marqueeRect_;
     qint64 groupDelta_=0;
     int groupShift_=0;
+    QTimer *trimScrollTimer_=nullptr;
+    QPoint trimGlobal_;
+    Qt::KeyboardModifiers trimModifiers_=Qt::NoModifier;
+    qint64 trimViewEnd_=0;
     Clip dragOriginal, dragPreview;
     bool dragValid = false;
     QString dragError;

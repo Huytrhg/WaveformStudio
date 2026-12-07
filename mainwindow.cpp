@@ -4058,7 +4058,7 @@ MainWindow::MainWindow(QWidget *parent)
     });
     timelinePlayback=new TimelinePlayback(this);
     connect(timelineWidget,&TimelineWidget::cutModeChanged,this,[this](bool enabled){
-        statusBar()->showMessage(enabled?tr("Cut mode: click a clip to split at the pointer. S or Esc to exit."):tr("Selection mode"),5000);
+        statusBar()->showMessage(enabled?tr("Cut mode: snaps to clip edges on all tracks. Shift bypasses Snap. S or Esc to exit."):tr("Selection mode"),5000);
     });
     connect(timelineWidget,&TimelineWidget::mediaDropRequested,this,[this,projectMediaList](const QStringList &paths,int track,qint64 start){
         QVector<TimelineWidget::DroppedMedia> media;
