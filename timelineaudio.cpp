@@ -502,6 +502,7 @@ void TimelineAudio::reset()
     decoding_.clear();
     pcmBlocks_.clear();pcmReadNs_=pcmMaxReadNs_=mixNs_=maxMixNs_=0;
     mixSpectrumCalls_=mixActivityCalls_=0;
+    fftCalls_=fftZeroMono_=0;fftNs_=fftMaxNs_=0;
     decodeLimit_=0;decodeFreeBytes_=-1;decodeFailureReason_.clear();
     for(auto &pair:cache_)QFile::remove(pair.second->filename);
     linesLevels_.reset();cache_.clear();regions_.clear();regionIndex_.rebuild(regions_,FramesPerMs);totalBytes_=0;resetting_=false;
@@ -780,6 +781,10 @@ QJsonObject TimelineAudio::resourceSnapshot() const
             {"maxLevels",maxLevels},{"payloadBytes",peaks},{"scanNs",scanNs},{"maxScanNs",maxScanNs}}},
         {"readAheadPayloadBytes",qint64(s.residentBytes)},{"pendingPayloadBytes",pump.value("pendingBytes").toInteger()},
         {"pcmReadAhead",pcmProfile},{"mixProfile",mixProfile},{"pumpProfile",pump},
+        {"fftAnalysis",QJsonObject{{"calls",qint64(fftCalls_)},{"zeroMonoWindows",qint64(fftZeroMono_)},
+            {"totalNs",fftNs_},{"maxNs",fftMaxNs_},{"accountingOk",fftCalls_==mixSpectrumCalls_&&fftZeroMono_<=fftCalls_},
+            {"linesCalls",qint64(linesLevels_.profile().calls)},{"linesReads",qint64(linesLevels_.profile().reads)},
+            {"linesMeanMs",linesLevels_.profile().meanMs},{"linesMaxMs",linesLevels_.profile().maxMs}}},
         {"diskReserveBytes",qint64(WfsPcmCache::FreeReserve)},{"lastDecodeFreeBytes",decodeFreeBytes_},
         {"decodeLimitBytes",decodeLimit_},
         {"sinkActive",worker.clock.hasSink},{"deviceFailed",worker.clock.deviceFailed}};
@@ -819,9 +824,18 @@ void TimelineAudio::sync(qint64 position,bool playing,float volume)
 }
 QVector<float> TimelineAudio::spectrum(qint64 position)
 {
-    const auto pcm=mix(position*FramesPerMs,FftSize,MixUse::Spectrum);
-    const auto values=WfsTimelineFft::bands(reinterpret_cast<const unsigned char*>(pcm.constData()),std::size_t(pcm.size()));
+    const auto values=spectrumBands(position);
     return QVector<float>(values.begin(),values.end());
+}
+
+WfsTimelineFft::Bands TimelineAudio::spectrumBands(qint64 position)
+{
+    const auto pcm=mix(position*FramesPerMs,FftSize,MixUse::Spectrum);
+    QElapsedTimer clock;clock.start();bool zeroMono=false;
+    const auto values=WfsTimelineFft::bands(reinterpret_cast<const unsigned char*>(pcm.constData()),std::size_t(pcm.size()),&zeroMono);
+    const auto ns=clock.nsecsElapsed();++fftCalls_;fftZeroMono_+=zeroMono;
+    fftNs_+=ns;fftMaxNs_=qMax(fftMaxNs_,ns);
+    return values;
 }
 double TimelineAudio::linesLevel(qint64 start,qint64 position,int)
 {
