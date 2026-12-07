@@ -1,6 +1,8 @@
 #include "gpurenderer.h"
 #include "overlayvisualmath.h"
 #include <QElapsedTimer>
+#include <QPainter>
+#include <array>
 
 #ifdef Q_OS_WIN
 #include <dxgi.h>
@@ -142,6 +144,124 @@ GpuRenderer &GpuRenderer::instance()
 {
     static GpuRenderer renderer;
     return renderer;
+}
+
+
+QString GpuRenderer::exportFeasibilityProbe(int width,int height,const std::function<bool()> &cancelled)
+{
+#ifdef Q_OS_WIN
+    if(width<128||height<128||width>3840||height>2160)
+        return QStringLiteral("status=unsupported-size");
+    if(cancelled())return QStringLiteral("status=cancelled");
+    // Local immediate context and textures on the export worker. Do not
+    // access instance(), HWND, preview state or its async staging ring.
+    GpuRenderer renderer;
+    QElapsedTimer init;init.start();
+    if(!renderer.initialize()||!renderer.hardware||!renderer.pipelineReady)
+        return QStringLiteral("status=unavailable | adapter=%1 | reason=%2")
+            .arg(renderer.adapterName,renderer.errorMessage.isEmpty()?renderer.renderError:renderer.errorMessage);
+    const double initMs=init.nsecsElapsed()/1000000.0;
+    constexpr int warmup=3,samples=20,bars=128;
+    enum Metric {CpuTotal,CpuCopy,CpuPaint,GpuTotal,GpuRender,UploadConvert,UploadSubmit,
+        DrawSubmit,CopyMap,CpuReadback,OutputConvert,Resource,MetricCount};
+    const std::array<const char*,MetricCount> labels={"CPU copy+paint","CPU copy","CPU paint",
+        "GPU render+RGBA conversion","GPU render path","upload format conversion","upload submit",
+        "draw submit","copy+Map wait","mapped rows CPU copy","output RGBA conversion","resource setup"};
+    std::array<QVector<double>,MetricCount> timings;
+    for(auto &v:timings)v.reserve(samples);
+    quint64 differingPixels=0,exactFrames=0,markerMatches=0;
+    int maxChannelDiff=0;
+    for(int i=0;i<warmup+samples;++i){
+        if(cancelled())return QStringLiteral("status=cancelled");
+        // Opaque, changing background and bar heights/color. Integer edges
+        // isolate transport, raster rectangles and frame identity, not full
+        // Spectrum style/AA/gradient/Glow or Bokeh visual parity.
+        const QColor bg(15+i,37+(i*3)%90,71+(i*7)%90);
+        QImage input(width,height,QImage::Format_RGBA8888);
+        if(input.isNull())return QStringLiteral("status=allocation-failed");
+        input.fill(bg);
+        QVector<QRectF> rects;QVector<QColor> colors;
+        rects.reserve(bars);colors.reserve(bars);
+        for(int b=0;b<bars;++b){
+            const int x=b*width/bars,next=(b+1)*width/bars;
+            const int h=qMax(1,height*(12+(b*17+i*11)%65)/100);
+            rects.append(QRectF(x,height-h,qMax(1,next-x-1),h));
+            colors.append(QColor(40+(b+i*3)%180,70+(b*5+i)%160,170+(b*3)%75));
+        }
+        QElapsedTimer timer;timer.start();
+        QImage cpu=input.copy();
+        if(cpu.isNull())return QStringLiteral("status=allocation-failed");
+        const double cpuCopy=timer.nsecsElapsed()/1000000.0;
+        QElapsedTimer paint;paint.start();
+        {
+            QPainter p(&cpu);
+            if(!p.isActive())return QStringLiteral("status=cpu-painter-failed");
+            p.setRenderHint(QPainter::Antialiasing,false);
+            for(int b=0;b<bars;++b)p.fillRect(rects[b],colors[b]);
+        }
+        const double cpuPaint=paint.nsecsElapsed()/1000000.0;
+        const double cpuTotal=timer.nsecsElapsed()/1000000.0;
+        if(cancelled())return QStringLiteral("status=cancelled");
+        timer.restart();QImage gpu;
+        if(!renderer.renderColoredRects(width,height,rects,colors,&gpu,&input,nullptr,nullptr,true))
+            return QStringLiteral("status=render-failed | adapter=%1 | reason=%2")
+                .arg(renderer.adapterName,renderer.renderError);
+        if(gpu.isNull()||gpu.size()!=input.size())return QStringLiteral("status=invalid-readback");
+        QElapsedTimer convert;convert.start();
+        const QImage rgba=gpu.convertToFormat(QImage::Format_RGBA8888);
+        const double outputConvert=convert.nsecsElapsed()/1000000.0;
+        const double gpuTotal=timer.nsecsElapsed()/1000000.0;
+        if(rgba.isNull()||rgba.size()!=cpu.size())return QStringLiteral("status=conversion-failed");
+        if(i<warmup)continue;
+        const std::array<double,MetricCount> row={cpuTotal,cpuCopy,cpuPaint,gpuTotal,renderer.lastRenderMs,
+            renderer.lastUploadConvertMs,renderer.lastUploadSubmitMs,renderer.lastDrawSubmitMs,
+            renderer.lastCopyMapMs,renderer.phase3CpuCopyMs,outputConvert,renderer.lastResourceMs};
+        for(int k=0;k<MetricCount;++k)timings[k].append(row[k]);
+        // Comparison is outside measured paths. Top-left marker differs on
+        // every iteration: a stale asynchronous frame cannot pass it.
+        if(rgba.pixelColor(0,0)==bg)++markerMatches;
+        quint64 diff=0;
+        for(int y=0;y<height;++y){
+            const auto *a=cpu.constScanLine(y),*b=rgba.constScanLine(y);
+            if(std::memcmp(a,b,std::size_t(width)*4)==0)continue;
+            for(int x=0;x<width;++x){
+                bool differs=false;
+                for(int ch=0;ch<4;++ch){
+                    const int d=std::abs(int(a[4*x+ch])-int(b[4*x+ch]));
+                    differs|=d!=0;maxChannelDiff=qMax(maxChannelDiff,d);
+                }
+                if(differs)++diff;
+            }
+        }
+        differingPixels+=diff;if(!diff)++exactFrames;
+    }
+    const auto bytes=quint64(width)*quint64(height)*4;
+    QString out=QStringLiteral("status=complete | adapter=%1 | feature=%2 | hardware=yes"
+        " | %3x%4 | bars=%5 | warmup=%6 | samples=%7 | initMs=%8"
+        "\nSynthetic opaque rectangles ONLY; no production visual parity or throughput claim."
+        "\nRGBA bytes/frame=%9 | logical background upload=%9 | logical readback=%9"
+        "\nExact frames=%10/%7 | current-frame markers=%11/%7 | differing pixels=%12/%13 | max channel difference=%14"
+        "\nMetric | mean ms | P95 ms | max ms")
+        .arg(renderer.adapterName,renderer.featureLevelName).arg(width).arg(height).arg(bars)
+        .arg(warmup).arg(samples).arg(initMs,0,'f',3).arg(bytes)
+        .arg(exactFrames).arg(markerMatches).arg(differingPixels)
+        .arg(quint64(width)*quint64(height)*samples).arg(maxChannelDiff);
+    for(int k=0;k<MetricCount;++k){
+        auto &v=timings[k];std::sort(v.begin(),v.end());
+        double sum=0;for(const double ms:v)sum+=ms;
+        const int p95=(samples*95+99)/100-1;
+        out+=QStringLiteral("\n%1 | %2 | %3 | %4").arg(QString::fromLatin1(labels[k]))
+            .arg(sum/samples,0,'f',3).arg(v[p95],0,'f',3).arg(v.last(),0,'f',3);
+    }
+    out+=QStringLiteral("\nResource rebuilds=%1 | reuses=%2 (including warmup)"
+        "\nRows are nested CPU wall measurements; do not sum. Copy+Map includes GPU completion/stalls."
+        "\nEncoder and FFmpeg are not running during this probe. No GPU timing or zero-copy claim.")
+        .arg(renderer.resourceRebuilds).arg(renderer.resourceReuses);
+    return out;
+#else
+    Q_UNUSED(width);Q_UNUSED(height);Q_UNUSED(cancelled);
+    return QStringLiteral("status=unavailable | Direct3D 11 requires Windows");
+#endif
 }
 
 bool GpuRenderer::initialize()

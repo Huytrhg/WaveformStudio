@@ -1006,3 +1006,6 @@ User authorized the targeted maintenance after OPT-4 functional acceptance at 32
 
 ## Pre-OPT5 — Multi-clip Delete & Ripple Delete
 User confirmed Release 5c37be0 U1–U5 PASS including Undo/Redo, linked AV, track locks, Save/Open, playback and export. User requested group Delete/Ripple Delete. See docs/PRE_OPT5_MULTI_DELETE.md. New candidate requires M1–M4 Windows validation; OPT-5.1 not started.
+
+## OPT-5.1 — Compositor Profiling & GPU Feasibility
+Pre-OPT5b 804cfc8 accepted by user (Release M1–M4 PASS). See docs/OPT5_1_COMPOSITOR_FEASIBILITY.md. CPU cohort profiling and optional isolated synchronous D3D11 synthetic probe; production CPU output unchanged. Windows Release and P1–P4 validation pending. OPT-5.2 not started.

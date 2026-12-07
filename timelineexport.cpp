@@ -4,6 +4,8 @@
 #include "timelineexportprocess.h"
 #include "timelineexportendurance.h"
 #include "timelineexportprofile.h"
+#include "gpurenderer.h"
+#include <QCheckBox>
 #include <QApplication>
 #include <QComboBox>
 #include <QClipboard>
@@ -52,7 +54,7 @@ using WfsExportRules::frameCount;
 using WfsExportRules::frameTime;
 using WfsExportRules::firstFrame;
 using WfsExportRules::sampleCount;
-struct Options {QSize size{1920,1080};int fps=30,crf=23;bool qsv=false,overwrite=false;QString preset="medium",output,ffmpeg,ffprobe;};
+struct Options {QSize size{1920,1080};int fps=30,crf=23;bool qsv=false,overwrite=false,gpuProbe=false;QString preset="medium",output,ffmpeg,ffprobe;};
 using WfsExportEndurance::State;
 struct Control {
     explicit Control(quint64 run):id(run){}
@@ -282,10 +284,101 @@ QByteArray mix(const std::vector<Region> &regions,const WfsIntervals::Index &reg
     for(std::size_t i=0;i<sum.size();++i)qToLittleEndian<qint16>(toPcm(sum[i]),data+i*2);
     return pcm;
 }
+
+ // OPT-5.1: fixed-size, per-output-frame cohorts. Existing nested stage
+ // recorder remains the timing source; no per-frame logging or allocation.
+ struct FrameCohorts {
+    using Ns=WfsExportProfile::Ns;
+    using Stats=WfsExportProfile::Stats;
+    struct Snapshot {
+        Ns input=0,compose=0,bands=0,send=0,bars=0,bokeh=0,barsCalls=0,bokehCalls=0;
+    };
+    struct Bucket {
+        Stats input,compose,bands,send,work,bars,bokeh;
+        Ns overBudget=0;
+        void add(const Snapshot &s,int fps){
+            const Ns exclusive=s.compose-std::min(s.compose,s.bands);
+            const Ns sum=s.input+s.compose+s.send;
+            input.add(s.input,0);compose.add(exclusive,0);bands.add(s.bands,0);send.add(s.send,0);
+            work.add(sum,0);bars.add(s.bars,0);bokeh.add(s.bokeh,0);
+            if(sum>1000000000ULL/Ns(fps))++overBudget;
+        }
+    };
+    std::array<Bucket,3> paths;
+    std::array<Bucket,4> effects;
+    static Snapshot snapshot(const WfsExportProfile::Recorder &r){
+        return {r.at(Stage::Input).total,r.at(Stage::Compose).total,r.at(Stage::Bands).total,
+            r.at(Stage::EncoderSend).total,r.at(Stage::Bars).total,r.at(Stage::Bokeh).total,
+            r.at(Stage::Bars).calls,r.at(Stage::Bokeh).calls};
+    }
+    void add(const Snapshot &before,const Snapshot &after,int path,int fps){
+        const Snapshot s{after.input-before.input,after.compose-before.compose,after.bands-before.bands,
+            after.send-before.send,after.bars-before.bars,after.bokeh-before.bokeh,
+            after.barsCalls-before.barsCalls,after.bokehCalls-before.bokehCalls};
+        paths[std::size_t(path)].add(s,fps);
+        const int effect=(s.barsCalls?1:0)|(s.bokehCalls?2:0);
+        effects[std::size_t(effect)].add(s,fps);
+    }
+    QString summary(const WfsExportProfile::Recorder &r,qint64 frames,int fps,
+                    qint64 direct,qint64 fast)const{
+        const auto ms=[](Ns n){return double(n)/WfsExportProfile::NsPerMs;};
+        const auto mean=[&](const Stats &s){return s.calls?QString::number(ms(s.total)/double(s.calls),'f',3):QStringLiteral("-");};
+        const auto p95=[](const Stats &s){return s.p95UpperMs()>int(WfsExportProfile::HistogramLimit)?
+            QStringLiteral(">=128"):QString::number(s.p95UpperMs());};
+        QString out=QStringLiteral("\n\nOPT-5.1 | CPU compositor cohorts | baseline 804cfc8"
+            "\nFrame budget: %1 ms @ %2 fps"
+            "\nEach group partitions the same frames; do not add rows across groups."
+            "\nWork = frame-input + inclusive compose + encoder-send, excludes segment startup/drain and other overhead."
+            "\nCompose excludes requested-bands. Bars/Bokeh are inclusive per output frame, not per layer."
+            "\nGroup | frames | input mean ms | FFT/read mean ms | compose mean ms | send mean ms"
+            " | work mean ms | work P95 upper ms | work max ms | over budget | bars mean ms | bokeh mean ms")
+            .arg(1000.0/fps,0,'f',3).arg(fps);
+        const auto row=[&](const char *name,const Bucket &b){
+            if(!b.work.calls)return;
+            out+=QStringLiteral("\n%1 | %2 | %3 | %4 | %5 | %6 | %7 | %8 | %9 | %10 | %11 | %12")
+                .arg(QString::fromLatin1(name)).arg(qulonglong(b.work.calls))
+                .arg(mean(b.input),mean(b.bands),mean(b.compose),mean(b.send),mean(b.work),p95(b.work))
+                .arg(ms(b.work.max),0,'f',3).arg(qulonglong(b.overBudget)).arg(mean(b.bars),mean(b.bokeh));
+        };
+        row("direct",paths[0]);row("fast-background",paths[1]);row("reference-canvas",paths[2]);
+        row("neither Bars nor Bokeh",effects[0]);row("Bars only (of these two)",effects[1]);
+        row("Bokeh only (of these two)",effects[2]);row("Bars+Bokeh",effects[3]);
+        const auto accounted=[&](const auto &buckets){
+            Ns n=0,input=0,compose=0,bands=0,send=0,bars=0,bokeh=0;
+            for(const auto &b:buckets){n+=b.work.calls;input+=b.input.total;compose+=b.compose.total;
+                bands+=b.bands.total;send+=b.send.total;bars+=b.bars.total;bokeh+=b.bokeh.total;}
+            return n==Ns(frames)&&input==r.at(Stage::Input).total&&bands==r.at(Stage::Bands).total&&
+                compose+bands==r.at(Stage::Compose).total&&send==r.at(Stage::EncoderSend).total&&
+                bars==r.at(Stage::Bars).total&&bokeh==r.at(Stage::Bokeh).total;
+        };
+        const bool ok=accounted(paths)&&accounted(effects)&&paths[0].work.calls==Ns(direct)&&
+            paths[1].work.calls==Ns(fast)&&paths[2].work.calls==Ns(frames-direct-fast);
+        out+=QStringLiteral("\nCohort accounting: %1 (both partitions and stage totals)").arg(ok?"PASS":"CHECK COUNTERS");
+        return out;
+    }
+ };
+
 Result executeInner(const Options &o,const Timeline &timeline,const QStringList &protectedPaths,Control &control){
     try{
+        QString gpuReport=QStringLiteral("status=disabled");
+        qint64 gpuProbeMs=0;
+        if(o.gpuProbe){
+            check(control);
+            guardDestination(o.output,protectedPaths,o.overwrite);
+            QElapsedTimer probeClock;probeClock.start();
+            qInfo().noquote()<<"WFS-OPT5.1 gpu-probe-start"<<"runId="<<control.id;
+            // Diagnostic only. Failure must not change CPU export or publish policy.
+            try{
+                gpuReport=GpuRenderer::exportFeasibilityProbe(o.size.width(),o.size.height(),[&]{return control.cancel.load();});
+            }catch(...){gpuReport=QStringLiteral("status=exception");}
+            gpuProbeMs=probeClock.elapsed();
+            qInfo().noquote()<<"WFS-OPT5.1 gpu-probe-end"<<"runId="<<control.id<<"wallMs="<<gpuProbeMs<<"\n"<<gpuReport;
+            check(control);
+        }
+        // Exclude optional GPU preflight from the established export benchmark.
         QElapsedTimer wall,step;wall.start();
         qint64 decodeNs=0,composeNs=0,sendNs=0;
+        FrameCohorts cohorts;
         WfsExportProfile::Recorder detail;
         Payload payload;
         check(control);guardDestination(o.output,protectedPaths,o.overwrite);
@@ -488,6 +581,8 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
             while(index<last){
                 Scope frameTiming(&detail,Stage::Frame);
                 check(control);const qint64 position=frameTime(index,o.fps);
+                const auto cohortBefore=FrameCohorts::snapshot(detail);
+                const auto directBefore=composer.directFrames(),fastBefore=composer.fastBackgroundFrames();
                 step.start();
                 Scope inputTiming(&detail,Stage::Input);
                 QImage input;
@@ -546,6 +641,8 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
                     if(source)++payload.videoFrames;
                 }
                 sendNs+=step.nsecsElapsed();
+                const int path=composer.directFrames()!=directBefore?0:composer.fastBackgroundFrames()!=fastBefore?1:2;
+                cohorts.add(cohortBefore,FrameCohorts::snapshot(detail),path,o.fps);
                 ++index;control.frames.store(index);progress(control,3,250+int(index*700/count));
             }
             if(decoder)finishDecoder(*decoder);
@@ -741,6 +838,11 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
         }
         if(heldSegments>shownHeld)profile+=QStringLiteral("\nHeld-tail groups omitted: %1 (totals include all groups)").arg(heldSegments-shownHeld);
         profile+=detailedProfile(detail,payload,sources,o,count,result.size());
+        const auto cohortReport=cohorts.summary(detail,count,o.fps,composer.directFrames(),composer.fastBackgroundFrames());
+        profile+=cohortReport;
+        profile+=QStringLiteral("\n\nOPT-5.1 | Isolated D3D11 feasibility probe | preflight wall %1 ms (excluded from Total)\n%2")
+            .arg(gpuProbeMs).arg(gpuReport);
+        qInfo().noquote()<<"WFS-OPT5.1 cpu-cohorts"<<"runId="<<control.id<<cohortReport;
         progress(control,7,1000);return {true,false,{},heldFrames,profile};
     }catch(const Cancelled &){return {false,true,{}};}
     catch(const QString &error){return {false,false,error};}
@@ -880,6 +982,10 @@ void runDialog(QWidget *parent,const Timeline &timeline,const QStringList &prote
     QObject::connect(encoder,qOverload<int>(&QComboBox::currentIndexChanged),&settings,[speed](int i){speed->setEnabled(i==0);});
     form->addRow("Resolution",resolution);form->addRow("Frame rate",fps);form->addRow("Quality",quality);form->addRow("Encoder",encoder);
     form->addRow("CPU speed",speed);
+    auto *gpuProbe=new QCheckBox("Run isolated D3D11 feasibility probe (diagnostic only)");
+    gpuProbe->setChecked(false);
+    gpuProbe->setToolTip("Before export, measure a synthetic 128-bar GPU upload/draw/readback and CPU control at the selected resolution. Output still uses the original CPU compositor. Probe time is excluded from the export benchmark.");
+    form->addRow("OPT-5.1",gpuProbe);
     auto *duration=new QLabel(QString("%1 seconds (all Timeline clips; not empty ruler space)").arg(plan.end/1000.0,0,'f',3));
     duration->setWordWrap(true);form->addRow("Duration",duration);
     auto *note=new QLabel("Timeline effects use the CPU compositor. Hardware encoding is optional. Output: MP4 / H.264 / AAC stereo 48 kHz.");
@@ -891,7 +997,7 @@ void runDialog(QWidget *parent,const Timeline &timeline,const QStringList &prote
     const QSize sizes[]={QSize(1280,720),QSize(1920,1080),QSize(3840,2160)};
     const int qualities[]={18,23,28};
     o.size=sizes[resolution->currentIndex()];o.fps=fps->currentText().toInt();
-    o.crf=qualities[quality->currentIndex()];o.qsv=encoder->currentIndex()==1;
+    o.crf=qualities[quality->currentIndex()];o.qsv=encoder->currentIndex()==1;o.gpuProbe=gpuProbe->isChecked();
     const QStringList presets={"medium","fast","veryfast"};o.preset=presets.value(speed->currentIndex(),"medium");
     o.output=QFileDialog::getSaveFileName(parent,"Export Timeline MP4",QDir::home().filePath("timeline.mp4"),
         "MP4 Video (*.mp4)",nullptr,QFileDialog::DontConfirmOverwrite);
