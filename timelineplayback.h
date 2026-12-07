@@ -94,6 +94,7 @@ private:
     QUrl cacheDecoderSource_;
     QElapsedTimer seekRequestClock_;
     qint64 seekRequestPosition_=-1;
+    quint64 seekRequestId_=0; // Monotonic within this transport instance.
     MainWindow *window_;
     QTimer tickTimer_, seekTimer_, proxyTimer_;
     bool proxySourcesDirty_=true;

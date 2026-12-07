@@ -170,11 +170,13 @@ private:
 // Metadata eligibility and safe evidence are shared with the policy tests.
 std::shared_ptr<const std::vector<Entry>> loadIndex(const QString &dir,qint64 &bytes)
 {
+    const QFileInfo directory(dir);
+    if(!directory.isDir()||directory.isSymLink())return {};
     const QString pack=QDir(dir).filePath("frames.mjpg"),path=QDir(dir).filePath("index.bin");
-    const QFileInfo info(pack);
+    const QFileInfo info(pack),indexInfo(path);
     if(!info.isFile() || info.isSymLink())return {};
     QFile f(path);
-    if(QFileInfo(path).isSymLink() || !f.open(QIODevice::ReadOnly) || f.size()<16 || f.size()>indexLimit)return {};
+    if(!indexInfo.isFile()||indexInfo.isSymLink()||!f.open(QIODevice::ReadOnly)||f.size()<16||f.size()>indexLimit)return {};
     QDataStream in(&f);in.setVersion(QDataStream::Qt_6_0);
     quint32 tag=0,count=0;qint64 size=0;in>>tag>>count>>size;
     if(tag!=magic || !count || count>WfsProxy::maxFrames || size!=info.size() ||
@@ -436,7 +438,7 @@ TimelineProxyStore::Result TimelineProxyStore::prepare(Source source,
         RunReport report;
         const bool encoded=run(ffmpeg,{"-hide_banner","-nostdin","-nostats","-y","-loglevel","info","-xerror",
              "-threads","1","-filter_threads","1","-copyts","-noautorotate","-i",path,
-             "-map","0:v:0","-an","-sn","-dn","-vf",filter,"-fps_mode","passthrough",
+             "-map",QStringLiteral("0:%1").arg(inspection.streamIndex),"-an","-sn","-dn","-vf",filter,"-fps_mode","passthrough",
              "-enc_time_base:v","1:1000000",
              "-c:v","mjpeg","-threads","1","-q:v",QString::number(quality),"-pix_fmt","yuvj420p",
              "-fs",QString::number(qint64(WfsProxy::sourceBytes+1)),"-f","mjpeg",pack},
@@ -524,6 +526,8 @@ TimelineProxyStore::TimelineProxyStore():
 {
     qInfo().noquote()<<"WFS-OPT4.2b.4 cache-config"<<"diskBudgetBytes="<<diskBudgetBytes_
         <<"sourceLimitBytes="<<qint64(WfsProxy::sourceBytes)<<"reserveBytes="<<reserveBytes;
+    qInfo().noquote()<<"WFS-OPT4.4d.1 proxy-config"<<"indexBudgetBytes="<<qulonglong(indices_.budget())
+        <<"catalog= all-project-video-sources";
 }
 TimelineProxyStore::~TimelineProxyStore(){
     cancelWork("shutdown");
@@ -551,64 +555,116 @@ void TimelineProxyStore::cancelWork(const char *reason){
             <<"retryIdleMs="<<WfsProxyJobs::retryIdleMs(interruptions(id));
     }
 }
+QString TimelineProxyStore::sourceId(const Source &source)
+{
+    return source.valid()?key(source).left(8):QStringLiteral("invalid");
+}
 void TimelineProxyStore::reset(const char *reason){
-    cancelWork(reason);desired_.clear();ready_.clear();attempted_.clear();failed_.clear();interruptions_.clear();
+    cancelWork(reason);desired_.clear();desiredKeys_.clear();ready_.clear();indices_.clear();
+    attempted_.clear();failed_.clear();interruptions_.clear();diskChecked_.clear();validateAfter_.clear();
+    indexReloads_=diskAdoptions_=diskChecks_=lookupHits_=lookupMisses_=0;
 }
 void TimelineProxyStore::setSources(const std::vector<Source> &sources){
-    std::set<QString> previousKeys;
-    for(const auto &s:desired_)previousKeys.insert(key(s));
-    desired_.clear();
+    auto previousKeys=std::move(desiredKeys_);
+    desiredKeys_.clear();desired_.clear();
+    std::set<std::string> paths;
     for(const auto &s:sources){
-        if(!s.valid() || std::find(desired_.begin(),desired_.end(),s)!=desired_.end())continue;
-        desired_.push_back(s);
-        if(desired_.size()>=WfsProxy::maxResidentSources)break;
+        if(!s.valid()||!paths.insert(s.path).second)continue;
+        if(desiredKeys_.insert(key(s)).second)desired_.push_back(s);
     }
-    const auto wanted=[&](const Source &s){return std::find(desired_.begin(),desired_.end(),s)!=desired_.end();};
-    ready_.erase(std::remove_if(ready_.begin(),ready_.end(),[&](const Result &r){return !wanted(r.source);}),ready_.end());
-    if(jobActive_ && !wanted(working_))cancelWork("source-left-queue");
-    std::set<QString> keys;
-    for(const auto &s:desired_)keys.insert(key(s));
-    // Reordering alone does not invalidate the protection snapshot.
-    // A changed membership cancels the worker before any new job starts.
-    if(jobActive_ && keys!=previousKeys)cancelWork("queue-membership-changed");
+    for(auto it=ready_.begin();it!=ready_.end();){
+        if(desiredKeys_.count(it->first)){++it;continue;}
+        indices_.erase(it->first);it=ready_.erase(it);
+    }
+    if(jobActive_&&!desiredKeys_.count(key(working_)))cancelWork("source-left-queue");
+    if(jobActive_&&desiredKeys_!=previousKeys)cancelWork("queue-membership-changed");
     for(auto it=attempted_.begin();it!=attempted_.end();)
-        if(!keys.count(*it))it=attempted_.erase(it);else ++it;
+        if(!desiredKeys_.count(*it))it=attempted_.erase(it);else ++it;
     for(auto it=failed_.begin();it!=failed_.end();)
-        if(!keys.count(it->first))it=failed_.erase(it);else ++it;
+        if(!desiredKeys_.count(it->first))it=failed_.erase(it);else ++it;
     for(auto it=interruptions_.begin();it!=interruptions_.end();)
-        if(!keys.count(it->first))it=interruptions_.erase(it);else ++it;
+        if(!desiredKeys_.count(it->first))it=interruptions_.erase(it);else ++it;
+    for(auto it=diskChecked_.begin();it!=diskChecked_.end();)
+        if(!desiredKeys_.count(*it))it=diskChecked_.erase(it);else ++it;
+    if(desiredKeys_!=previousKeys)
+        qInfo().noquote()<<"WFS-OPT4.4d.1 proxy-coverage"<<"desired="<<qulonglong(desired_.size())
+            <<"diskReady="<<qulonglong(ready_.size())<<"residentIndexes="<<qulonglong(indices_.size())
+            <<"residentIndexBytes="<<qulonglong(indices_.bytes());
 }
 void TimelineProxyStore::prioritize(const Source &source){
-    if(!source.valid() || (!desired_.empty() && desired_.front()==source))return;
+    if(!source.valid()||(!desired_.empty()&&desired_.front()==source))return;
+    const auto found=std::find(desired_.begin(),desired_.end(),source);
+    if(found!=desired_.end()){
+        // Priority changes never discard another desired source or its
+        // failure/ready state, and never cancel a job just for reordering.
+        std::rotate(desired_.begin(),found,std::next(found));return;
+    }
     auto next=desired_;
     next.erase(std::remove_if(next.begin(),next.end(),[&](const Source &s){return s.path==source.path;}),next.end());
-    next.insert(next.begin(),source);
-    setSources(next);
+    next.insert(next.begin(),source);setSources(next);
 }
 QString TimelineProxyStore::residentFailure(const Result &r)
 {
     if(!QFileInfo(localPath(r.source)).isFile())return QStringLiteral("source-missing");
     if(!sameFile(r.source))return QStringLiteral("source-changed");
-    if(!r.index)return QStringLiteral("cache-invalid");
+    const qint64 frames=r.index?qint64(r.index->size()):r.frames;
     const QFileInfo pack(r.pack),index(QDir(pack.absolutePath()).filePath("index.bin"));
-    if(!pack.exists() || !index.exists())return QStringLiteral("cache-missing");
-    if(!WfsProxyJobs::residentFiles(true,
-        pack.isFile() && !pack.isSymLink(),index.isFile() && !index.isSymLink(),
-        r.bytes,pack.size(),qint64(r.index->size()),index.size()))return QStringLiteral("cache-invalid");
+    if(!pack.exists()||!index.exists())return QStringLiteral("cache-missing");
+    if(QFileInfo(pack.absolutePath()).isSymLink()||frames<=0||frames>qint64(WfsProxy::maxFrames)||
+       !WfsProxyJobs::residentFiles(true,pack.isFile()&&!pack.isSymLink(),index.isFile()&&!index.isSymLink(),
+                                  r.bytes,pack.size(),frames,index.size()))return QStringLiteral("cache-invalid");
     return {};
+}
+bool TimelineProxyStore::publishReady(Result result)
+{
+    if(!result.index||!residentFailure(result).isEmpty())return false;
+    const auto id=key(result.source);
+    result.frames=qint64(result.index->size());
+    if(!indices_.insert(id,std::move(result.index)))return false;
+    failed_.erase(id);interruptions_.erase(id);attempted_.insert(id);
+    diskChecked_.insert(id);ready_[id]=std::move(result);return true;
+}
+void TimelineProxyStore::invalidateReady(const QString &id,const QString &reason)
+{
+    // Do not auto-rebuild in a loop after deletion or corruption.
+    failed_[id]=reason;indices_.erase(id);ready_.erase(id);
+    qInfo().noquote()<<"WFS-PROXY invalidated"<<"sourceId="<<id.left(8)<<"reason="<<reason;
+}
+bool TimelineProxyStore::discoverExisting(const Source &source,const QString &id,QString &reason)
+{
+    // No FFmpeg, directory walk, build lock or future wait on the GUI.
+    // One bounded full-index validation per source until normal background
+    // preparation publishes a result or the project membership changes.
+    if(!diskChecked_.insert(id).second)return false;
+    ++diskChecks_;
+    const auto cache=QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    if(cache.isEmpty())return false;
+    const QString dir=QDir(QDir(cache).filePath("wfs-indexed-proxy-v1")).filePath("wfs-p1-"+id);
+    if(!QFileInfo(dir).exists())return false;
+    QElapsedTimer elapsed;elapsed.start();
+    Result result;result.source=source;result.reused=true;
+    result.pack=QDir(dir).filePath("frames.mjpg");
+    result.index=loadIndex(dir,result.bytes);
+    if(!result.index||!publishReady(std::move(result))){
+        reason=QStringLiteral("disk-index-unverified");return false;
+    }
+    ++diskAdoptions_;
+    qInfo().noquote()<<"WFS-OPT4.4d.1 disk-adopt"<<"sourceId="<<id.left(8)
+        <<"loadMs="<<elapsed.elapsed()<<"frames="<<ready_.at(id).frames
+        <<"residentIndexBytes="<<qulonglong(indices_.bytes());
+    return true;
 }
 void TimelineProxyStore::refreshReady()
 {
-    for(auto it=ready_.begin();it!=ready_.end();){
-        const auto reason=residentFailure(*it);
-        if(reason.isEmpty()){++it;continue;}
-        const auto id=key(it->source);
-        // Do not automatically rebuild an evicted cache in a loop when
-        // the desired working set exceeds the existing disk budget.
-        failed_[id]=reason;
-        qInfo().noquote()<<"WFS-PROXY invalidated"<<"sourceId="<<id.left(8)
-            <<"reason="<<failed_.at(id);
-        it=ready_.erase(it);
+    // Bounded periodic scan for external deletion/change. Every actual
+    // lookup additionally validates that source and pack before using it.
+    const auto count=std::min<std::size_t>(16,ready_.size());
+    for(std::size_t i=0;i<count&&!ready_.empty();++i){
+        auto it=ready_.upper_bound(validateAfter_);
+        if(it==ready_.end())it=ready_.begin();
+        validateAfter_=it->first;
+        const auto reason=residentFailure(it->second);
+        if(!reason.isEmpty())invalidateReady(validateAfter_,reason);
     }
 }
 unsigned TimelineProxyStore::interruptions(const QString &id) const
@@ -618,7 +674,7 @@ unsigned TimelineProxyStore::interruptions(const QString &id) const
 }
 bool TimelineProxyStore::waitingForRetry(qint64 idleMs) const
 {
-    if(jobActive_ || idleMs<WfsProxyJobs::idleDelayMs)return false;
+    if(jobActive_||!hasPendingWork()||idleMs<WfsProxyJobs::idleDelayMs)return false;
     for(const auto &source:desired_){
         const auto id=key(source);
         if(!attempted_.count(id) && !failed_.count(id) &&
@@ -633,8 +689,11 @@ QString TimelineProxyStore::poll(bool allowStart,qint64 idleMs){
         Result result;
         try{result=work_.result();}
         catch(...){result.source=working_;result.reason="worker-exception";}
+        // Do not retain a second future-owned index after harvest.
+        work_=QFuture<Result>();
         const bool cancelled=cancel_ && cancel_->load();
-        const bool wanted=std::find(desired_.begin(),desired_.end(),result.source)!=desired_.end();
+        const auto resultId=key(result.source);
+        const bool wanted=desiredKeys_.count(resultId)!=0;
         const auto jobAgeMs=jobClock_.isValid()?jobClock_.elapsed():-1;
         jobClock_.invalidate();
         cancel_.reset();
@@ -644,7 +703,9 @@ QString TimelineProxyStore::poll(bool allowStart,qint64 idleMs){
             <<(cancelRequestAgeMs_>=0 && jobAgeMs>=cancelRequestAgeMs_?
                 jobAgeMs-cancelRequestAgeMs_:-1)
             <<"retryable="<<wanted<<"workerReason="<<result.reason;
-        if(WfsProxyJobs::mayPublish(cancelled,wanted)){
+        // A foreground lookup may have already adopted a fully published
+        // pack; a duplicate worker result/failure must not overwrite it.
+        if(WfsProxyJobs::mayPublish(cancelled,wanted)&&!ready_.count(resultId)){
             interruptions_.erase(key(result.source));
             // Recheck external file changes; own reservation excludes
             // all desired packs in the job's protection snapshot.
@@ -654,28 +715,32 @@ QString TimelineProxyStore::poll(bool allowStart,qint64 idleMs){
                 if(!reason.isEmpty()){result.index.reset();result.reason=reason;}
             }
             if(result.index){
-                qInfo().noquote()<<"WFS-PROXY ready"<<"sourceId="<<key(result.source).left(8)
-                    <<"jobId="<<jobId_<<"reused="<<result.reused
-                    <<"frames="<<qulonglong(result.index->size())<<"bytes="<<result.bytes
-                    <<"buildMs="<<result.elapsedMs;
-                ready_.push_back(std::move(result));
-                return QStringLiteral("Preview proxy ready");
+                const auto frames=result.index->size();
+                const auto bytes=result.bytes,buildMs=result.elapsedMs;
+                const bool reused=result.reused;
+                if(publishReady(std::move(result))){
+                    qInfo().noquote()<<"WFS-PROXY ready"<<"sourceId="<<resultId.left(8)
+                        <<"jobId="<<jobId_<<"reused="<<reused
+                        <<"frames="<<qulonglong(frames)<<"bytes="<<bytes<<"buildMs="<<buildMs;
+                    return QStringLiteral("Preview proxy ready");
+                }
+                result.reason=QStringLiteral("catalog-admission-failed");result.elapsedMs=buildMs;
             }
-            failed_[key(result.source)]=result.reason;
+            failed_[resultId]=result.reason;
             const bool deferred=result.reason==QStringLiteral("disk-budget-deferred") ||
                 result.reason==QStringLiteral("disk-free-space-deferred");
             qInfo().noquote()<<(deferred?"WFS-PROXY deferred":"WFS-PROXY unavailable")
-                <<"sourceId="<<key(result.source).left(8)
+                <<"sourceId="<<resultId.left(8)
                 <<"jobId="<<jobId_<<"reason="<<result.reason<<"ageMs="<<result.elapsedMs;
             return deferred?QStringLiteral("Preview proxy deferred; using original media"):
                 QStringLiteral("Preview proxy unavailable; using original media");
         }
     }
-    if(!allowStart)return {};
+    if(!allowStart||!hasPendingWork())return {};
     for(const auto &source:desired_){
         const auto id=key(source);
         const auto count=interruptions(id);
-        if(attempted_.count(id) || failed_.count(id) ||
+        if(ready_.count(id)||attempted_.count(id)||failed_.count(id)||
            !WfsProxyJobs::mayRetry(allowStart,idleMs,count))continue;
         attempted_.insert(id);working_=source;
         cancel_=std::make_shared<std::atomic_bool>(false);
@@ -685,8 +750,7 @@ QString TimelineProxyStore::poll(bool allowStart,qint64 idleMs){
         qInfo().noquote()<<"WFS-PROXY prepare"<<"sourceId="<<id.left(8)
             <<"jobId="<<jobId<<"interruptions="<<count
             <<"requiredIdleMs="<<WfsProxyJobs::retryIdleMs(count)<<"idleMs="<<idleMs;
-        std::set<QString> protectedKeys;
-        for(const auto &wanted:desired_)protectedKeys.insert(key(wanted));
+        const auto protectedKeys=desiredKeys_;
         const auto budget=diskBudgetBytes_;
         work_=QtConcurrent::run([source,cancel,jobId,budget,protectedKeys]{
             return prepare(source,cancel,jobId,budget,protectedKeys);
@@ -699,14 +763,13 @@ QString TimelineProxyStore::poll(bool allowStart,qint64 idleMs){
 QString TimelineProxyStore::status(const Source &source) const
 {
     using WfsProxyJobs::State;
-    const auto failure=failed_.find(key(source));
-    const auto s=WfsProxyJobs::state(source.valid(),
-        std::find(desired_.begin(),desired_.end(),source)!=desired_.end(),
-        std::any_of(ready_.begin(),ready_.end(),[&](const Result &r){return r.source==source;}),
+    const auto id=key(source);
+    const auto failure=failed_.find(id);
+    const auto s=WfsProxyJobs::state(source.valid(),desiredKeys_.count(id)!=0,ready_.count(id)!=0,
         jobActive_ && working_==source,cancel_ && cancel_->load(),failure!=failed_.end());
     switch(s){
     case State::Missing:return QStringLiteral("Source missing or invalid");
-    case State::OutsideQueue:return QStringLiteral("Not queued (resident limit)");
+    case State::OutsideQueue:return QStringLiteral("Not queued");
     case State::Ready:return QStringLiteral("Ready");
     case State::Preparing:return QStringLiteral("Preparing");
     case State::Cancelling:return QStringLiteral("Cancelling; queued again");
@@ -726,46 +789,75 @@ QString TimelineProxyStore::status(const Source &source) const
 QString TimelineProxyStore::summary() const
 {
     if(desired_.empty())return QStringLiteral("Proxy: no queued video");
-    int ready=0,failed=0,working=0,deferred=0;
-    for(const auto &s:desired_){
-        const auto state=status(s);
-        if(state==QStringLiteral("Ready"))++ready;
-        else if(state.startsWith(QStringLiteral("Unavailable:")))++failed;
-        else if(state.startsWith(QStringLiteral("Deferred:")))++deferred;
-        else if(state==QStringLiteral("Preparing"))++working;
-    }
+    const int ready=int(ready_.size());
+    int deferred=0;
+    for(const auto &f:failed_)if(f.second==QStringLiteral("disk-budget-deferred")||
+        f.second==QStringLiteral("disk-free-space-deferred"))++deferred;
+    const int failed=int(failed_.size())-deferred;
+    const auto workingId=key(working_);
+    const int working=jobActive_&&cancel_&&!cancel_->load()&&desiredKeys_.count(workingId)&&
+        !ready_.count(workingId)&&!failed_.count(workingId)?1:0;
     return QStringLiteral("Proxy (%1 GiB): %2 ready / %3 preparing / %4 queued / %5 deferred / %6 unavailable")
         .arg(diskBudgetBytes_/(1024LL*1024*1024)).arg(ready).arg(working)
         .arg(int(desired_.size())-ready-working-failed-deferred).arg(deferred).arg(failed);
 }
 bool TimelineProxyStore::find(const Source &source,qint64 targetMs,Hit &hit){
     hit={};
-    if(!source.valid())return false;
-    for(auto it=ready_.begin();it!=ready_.end();++it){
-        if(!(it->source==source))continue;
-        const auto *entry=WfsProxy::at(*it->index,targetMs);
-        if(!entry)return false;
-        QFile f(it->pack);
-        if(f.open(QIODevice::ReadOnly) && f.size()==it->bytes && f.seek(entry->offset)){
-            auto data=f.read(entry->bytes);
-            if(data.size()==entry->bytes && jpegMarkers(data)){
-                QBuffer buffer(&data);buffer.open(QIODevice::ReadOnly);
-                QImageReader reader(&buffer,"jpeg");
-                const auto size=reader.size();
-                if(size.isValid() && size.width()>0 && size.height()>0 &&
-                   size.width()<=WfsProxy::width && size.height()<=WfsProxy::height){
-                    auto image=reader.read();
-                    if(!image.isNull() && image.size()==size){
-                        hit={std::move(image),qint64(entry->start),qint64(entry->end)};return true;
-                    }
+    const auto miss=[&](const QString &reason){hit.reason=reason;++lookupMisses_;return false;};
+    if(!source.valid())return miss(QStringLiteral("invalid-source"));
+    const auto id=key(source);
+    if(!desiredKeys_.count(id))return miss(QStringLiteral("outside-project-queue"));
+    auto it=ready_.find(id);
+    QString mode=QStringLiteral("resident-index");
+    if(it==ready_.end()){
+        const auto failure=failed_.find(id);
+        if(failure!=failed_.end())return miss(failure->second);
+        if(!sameFile(source))return miss(QStringLiteral("source-changed-or-missing"));
+        QString reason;
+        if(!discoverExisting(source,id,reason)){
+            if(!reason.isEmpty())return miss(reason);
+            if(jobActive_&&working_==source)
+                return miss(cancel_&&cancel_->load()?QStringLiteral("cancelling"):QStringLiteral("preparing"));
+            return miss(QStringLiteral("not-prepared"));
+        }
+        it=ready_.find(id);mode=QStringLiteral("disk-adopt");
+    }
+    const auto invalid=residentFailure(it->second);
+    if(!invalid.isEmpty()){invalidateReady(id,invalid);return miss(invalid);}
+    auto index=indices_.find(id);
+    if(!index){
+        QElapsedTimer elapsed;elapsed.start();qint64 bytes=0;
+        index=loadIndex(QFileInfo(it->second.pack).absolutePath(),bytes);
+        if(!index||bytes!=it->second.bytes||qint64(index->size())!=it->second.frames||
+           !sameFile(source)||!indices_.insert(id,index)){
+            invalidateReady(id,QStringLiteral("index-reload-failed"));
+            return miss(QStringLiteral("index-reload-failed"));
+        }
+        ++indexReloads_;mode=QStringLiteral("index-reload");
+        qInfo().noquote()<<"WFS-OPT4.4d.1 index-reload"<<"sourceId="<<id.left(8)
+            <<"loadMs="<<elapsed.elapsed()<<"frames="<<it->second.frames
+            <<"residentIndexBytes="<<qulonglong(indices_.bytes());
+    }
+    const auto *entry=WfsProxy::at(*index,targetMs);
+    if(!entry)return miss(QStringLiteral("target-outside-index"));
+    QFile f(it->second.pack);
+    if(f.open(QIODevice::ReadOnly)&&f.size()==it->second.bytes&&f.seek(entry->offset)){
+        const auto data=f.read(entry->bytes);
+        if(data.size()==entry->bytes&&jpegMarkers(data)){
+            QBuffer buffer;buffer.setData(data);buffer.open(QIODevice::ReadOnly);
+            QImageReader reader(&buffer,"jpeg");
+            const auto size=reader.size();
+            if(size.isValid()&&size.width()>0&&size.height()>0&&
+               size.width()<=WfsProxy::width&&size.height()<=WfsProxy::height){
+                auto image=reader.read();
+                if(!image.isNull()&&image.size()==size&&sameFile(source)){
+                    hit={std::move(image),qint64(entry->start),qint64(entry->end),mode};
+                    ++lookupHits_;return true;
                 }
             }
         }
-        // Missing, evicted or corrupted cache is a miss, never an image
-        // substitute. Do not repeatedly reopen the broken pack per mouse move.
-        qInfo().noquote()<<"WFS-PROXY read-failed"<<"sourceId="<<key(source).left(8);
-        failed_[key(source)]=QStringLiteral("cache-read-failed");
-        ready_.erase(it);return false;
     }
-    return false;
+    qInfo().noquote()<<"WFS-PROXY read-failed"<<"sourceId="<<id.left(8);
+    invalidateReady(id,QStringLiteral("cache-read-failed"));
+    return miss(QStringLiteral("cache-read-failed"));
 }

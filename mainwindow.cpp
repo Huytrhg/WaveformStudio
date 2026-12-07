@@ -700,12 +700,12 @@ public:
     // pacing timestamps or committed-frame metadata; the real decoder must
     // still satisfy its existing seek gate before Timeline Play can resume.
     void setTimelineSeekImage(const QImage &image,qint64 targetMs,qint64 ptsUs,
-                              const QElapsedTimer &requestClock,int maxVisibleMs=0)
+                              const QElapsedTimer &requestClock,int maxVisibleMs=0,quint64 requestId=0)
     {
         if(!timelineBlank || image.isNull())return;
         const auto token=++seekImageGeneration;
         timelineSeekImage=image;seekCacheTargetMs=targetMs;seekCachePtsUs=ptsUs;
-        seekCachePaintClock=requestClock;
+        seekCachePaintClock=requestClock;seekCacheRequestId=requestId;
         gpuBackgroundDirty=true;presentationTracePending=true;update();
         if(maxVisibleMs>0)QTimer::singleShot(maxVisibleMs,Qt::PreciseTimer,this,[this,token]{
             if(token==seekImageGeneration && hasTimelineSeekImage())clearTimelineSeekImage();
@@ -719,7 +719,7 @@ public:
     void clearTimelineSeekImage()
     {
         if(timelineSeekImage.isNull())return;
-        ++seekImageGeneration;timelineSeekImage=QImage();seekCachePaintClock.invalidate();
+        ++seekImageGeneration;timelineSeekImage=QImage();seekCachePaintClock.invalidate();seekCacheRequestId=0;
         gpuBackgroundDirty=true;presentationTracePending=true;update();
     }
     bool adoptCachedSinkFrameAt(qint64 targetMs)
@@ -1755,7 +1755,7 @@ protected:
             return;
         }
         if(hasTimelineSeekImage() && seekCachePaintClock.isValid()){
-            qInfo().noquote()<<"WFS-SEEK cache-paint-start"
+            qInfo().noquote()<<"WFS-SEEK cache-paint-start"<<"requestId="<<seekCacheRequestId
                 <<"targetMs="<<seekCacheTargetMs<<"imagePtsUs="<<seekCachePtsUs
                 <<"requestToPaintStartMs="<<seekCachePaintClock.elapsed();
             seekCachePaintClock.invalidate();
@@ -2341,7 +2341,7 @@ private:
     QImage timelineSeekImage;
     QElapsedTimer seekCachePaintClock;
     qint64 seekCacheTargetMs=-1,seekCachePtsUs=-1;
-    quint64 seekImageGeneration=0;
+    quint64 seekImageGeneration=0,seekCacheRequestId=0;
     QImage boundaryHoldImage;
     QElapsedTimer boundaryHoldClock;
     QImage cachedGpuBackground;
@@ -5657,9 +5657,9 @@ QImage MainWindow::committedTimelineFrameImage() const
     return spectrumOverlay?spectrumOverlay->committedFrameImage():QImage();
 }
 void MainWindow::setTimelineSeekImage(const QImage &image,qint64 targetMs,qint64 ptsUs,
-                                      const QElapsedTimer &requestClock,int maxVisibleMs)
+                                      const QElapsedTimer &requestClock,int maxVisibleMs,quint64 requestId)
 {
-    if(spectrumOverlay)spectrumOverlay->setTimelineSeekImage(image,targetMs,ptsUs,requestClock,maxVisibleMs);
+    if(spectrumOverlay)spectrumOverlay->setTimelineSeekImage(image,targetMs,ptsUs,requestClock,maxVisibleMs,requestId);
 }
 bool MainWindow::hasTimelineSeekImage() const
 {
@@ -5831,6 +5831,7 @@ void MainWindow::applyTimelineEffects(const WfsEffectPlan::Plan &plan,qint64 pos
     WfsTimelineSpectrum::RawProfile rawBefore{};
     const auto measuredEpoch=timelineSpectrumBank.rawEpoch();
     const auto measuredResponses=timelineSpectrumBank.responseResets();
+    const auto measuredSeekId=timelineAnalysisSeekId_;
     if(measureSeek){rawBefore=timelineSpectrumBank.rawProfile();seekCost.start();}
     const auto active=plan.at(position);
     QVector<quint64> ids;ids.reserve(qsizetype(active.size()));
@@ -5890,11 +5891,11 @@ void MainWindow::applyTimelineEffects(const WfsEffectPlan::Plan &plan,qint64 pos
     // A synchronous UI observer could invalidate the bank; never subtract
     // counters from different epochs or consume a newer seek's marker.
     if(measureSeek&&timelineAnalysisSeekPending_&&measuredEpoch==timelineSpectrumBank.rawEpoch()&&
-       measuredResponses==timelineSpectrumBank.responseResets()){
+       measuredResponses==timelineSpectrumBank.responseResets()&&measuredSeekId==timelineAnalysisSeekId_){
         timelineAnalysisSeekPending_=false;
         const auto elapsedUs=seekCost.nsecsElapsed()/1000;
         const auto &raw=timelineSpectrumBank.rawProfile();
-        qInfo().noquote()<<"WFS-OPT4.4d seek-effect-refresh"<<"timelineMs="<<position
+        qInfo().noquote()<<"WFS-OPT4.4d seek-effect-refresh"<<"requestId="<<measuredSeekId<<"timelineMs="<<position
             <<"rawEpoch="<<timelineSpectrumBank.rawEpoch()
             <<"responseResets="<<timelineSpectrumBank.responseResets()
             <<"activeEffects="<<active.size()<<"spectrumLayers="<<layers.size()
@@ -5918,12 +5919,12 @@ QJsonObject MainWindow::timelineRawCacheSnapshot() const
 
 void MainWindow::resetTimelineSpectrum()
 {
-    timelineAnalysisSeekPending_=false;
+    timelineAnalysisSeekPending_=false;timelineAnalysisSeekId_=0;
     timelineSpectrumBank.reset();
     timelineOverlayBank.reset();
 }
 
-void MainWindow::resetTimelineSpectrumForSeek(qint64 target)
+void MainWindow::resetTimelineSpectrumForSeek(qint64 target,quint64 requestId)
 {
     const auto before=timelineSpectrumBank.rawSize();
     const bool reusable=timelineAudio&&timelineAudio->analysisSamplesReusable();
@@ -5931,8 +5932,8 @@ void MainWindow::resetTimelineSpectrumForSeek(qint64 target)
         timelineSpectrumBank.resetResponses();
         timelineOverlayBank.reset();
     }else resetTimelineSpectrum();
-    timelineAnalysisSeekPending_=true;
-    qInfo().noquote()<<"WFS-OPT4.4d seek-analysis-reset"<<"timelineMs="<<target
+    timelineAnalysisSeekPending_=true;timelineAnalysisSeekId_=requestId;
+    qInfo().noquote()<<"WFS-OPT4.4d seek-analysis-reset"<<"requestId="<<requestId<<"timelineMs="<<target
         <<"reuseAllowed="<<reusable<<"rawBefore="<<before
         <<"rawAfter="<<timelineSpectrumBank.rawSize()<<"rawEpoch="<<timelineSpectrumBank.rawEpoch()
         <<"responseResets="<<timelineSpectrumBank.responseResets();

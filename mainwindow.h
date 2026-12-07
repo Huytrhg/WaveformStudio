@@ -81,9 +81,10 @@ private:
     void refreshTimelineEffectCache(const WfsEffectPlan::Plan &plan);
     void applyTimelineEffects(const WfsEffectPlan::Plan &plan,qint64 position,bool spectrumReady);
     void resetTimelineSpectrum();
-    void resetTimelineSpectrumForSeek(qint64 target);
+    void resetTimelineSpectrumForSeek(qint64 target,quint64 requestId);
     QJsonObject timelineRawCacheSnapshot() const;
     bool timelineAnalysisSeekPending_=false;
+    quint64 timelineAnalysisSeekId_=0;
     QVector<float> sampleTimelineSpectrum(qint64 position);
     WfsTimelineSpectrum::Bank timelineSpectrumBank;
     WfsTimelineOverlay::Bank timelineOverlayBank;
@@ -103,7 +104,7 @@ private:
                                  bool preserveBoundaryHold = false);
     QImage committedTimelineFrameImage() const;
     void setTimelineSeekImage(const QImage &image,qint64 targetMs,qint64 ptsUs,
-                              const QElapsedTimer &requestClock,int maxVisibleMs=0);
+                              const QElapsedTimer &requestClock,int maxVisibleMs=0,quint64 requestId=0);
     bool hasTimelineSeekImage() const;
     bool adoptCachedTimelineFrame(qint64 targetMs);
     void bindPreviewPlayerSignals();

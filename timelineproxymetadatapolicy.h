@@ -2,6 +2,7 @@
 #define WFS_TIMELINE_PROXY_METADATA_POLICY_H
 
 #include "timelineproxypolicy.h"
+#include "timelineproxycoveragepolicy.h"
 #include "timelineproxysarpolicy.h"
 #include "timelineproxyorientationpolicy.h"
 #include <QByteArray>
@@ -17,6 +18,7 @@
 namespace WfsProxyMetadata {
 struct Inspection {
     qint64 durationUs=-1;
+    int streamIndex=-1;
     bool verifySourceSar=false;
     bool rotate180=false;
     QString reason=QStringLiteral("metadata-invalid-json");
@@ -55,11 +57,23 @@ inline Inspection inspect(const QByteArray &json)
     const auto root=doc.object();
     const auto format=root.value("format").toObject();
     QJsonObject video;
-    int videos=0;
+    std::vector<QJsonObject> videoObjects;
+    std::vector<WfsProxyCoverage::VideoStream> streams;
     for(const auto &value:root.value("streams").toArray()){
         const auto stream=value.toObject();
-        if(stream.value("codec_type").toString()=="video"){video=stream;++videos;}
+        if(stream.value("codec_type").toString()!="video")continue;
+        const auto disposition=stream.value("disposition");
+        const auto attached=disposition.toObject().value("attached_pic");
+        const int flag=disposition.isUndefined()||disposition.isObject()?
+            (attached.isUndefined()?0:attached.toInt(-1)):-1;
+        streams.push_back({stream.value("index").toInt(-1),flag});
+        videoObjects.push_back(stream);
     }
+    const auto selected=WfsProxyCoverage::select(streams);
+    using WfsProxyCoverage::Selection;
+    if(selected.state==Selection::Selected)video=videoObjects[selected.ordinal];
+    else if(!videoObjects.empty())video=videoObjects.back(); // rejection evidence only
+    const int videos=int(streams.size());
     const auto tags=video.value("tags").toObject();
     const bool rotateTag=tags.contains("rotate");
     bool rotationSide=false,displayMatrix=false;
@@ -78,7 +92,8 @@ inline Inspection inspect(const QByteArray &json)
     using T=Token;
     const auto sarValue=video.value("sample_aspect_ratio");
     result.evidence={
-        {"videoStreams",videos},
+        {"videoStreams",videos},{"movingVideoStreams",selected.moving},
+        {"attachedPictureStreams",selected.attached},{"selectedStreamIndex",selected.index},
         {"formatStart",safeToken(format.value("start_time"),T::Number)},
         {"formatDuration",safeToken(format.value("duration"),T::Number)},
         {"streamStart",safeToken(video.value("start_time"),T::Number)},
@@ -135,9 +150,15 @@ inline Inspection inspect(const QByteArray &json)
     const auto sarText=sarValue.toString().toUtf8();
     const auto sar=WfsProxySar::metadata(
         std::string_view(sarText.constData(),std::size_t(sarText.size())));
-    if(videos!=1)return reject("metadata-video-count");
-    if(video.value("disposition").toObject().value("attached_pic").toInt()!=0)
-        return reject("metadata-attached-picture");
+    if(selected.state==Selection::Missing||selected.state==Selection::Ambiguous)
+        return reject("metadata-video-count");
+    if(selected.state==Selection::AttachedOnly)return reject("metadata-attached-picture");
+    if(selected.state!=Selection::Selected)return reject("metadata-stream-selection-invalid");
+    // Absolute index must identify exactly one input stream (not just video).
+    int matching=0;
+    for(const auto &value:root.value("streams").toArray())
+        if(value.toObject().value("index").toInt(-1)==selected.index)++matching;
+    if(matching!=1)return reject("metadata-stream-index-ambiguous");
     if(sar==WfsProxySar::Metadata::Unsupported)return reject("metadata-sar-unsupported");
     if(video.value("width").toInt()<2 || video.value("height").toInt()<2)
         return reject("metadata-dimensions");
@@ -178,6 +199,7 @@ inline Inspection inspect(const QByteArray &json)
     const auto us=qint64(std::llround(duration*1000000.0));
     if(us<=0)return reject("metadata-duration-rounds-zero");
     result.durationUs=us;
+    result.streamIndex=selected.index;
     result.verifySourceSar=sar==WfsProxySar::Metadata::Unspecified;
     result.rotate180=rotate180;
     result.reason=QStringLiteral("eligible");

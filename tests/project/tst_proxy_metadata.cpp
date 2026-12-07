@@ -55,7 +55,7 @@ qint64 legacyInspect(const QByteArray &json,bool &checkSourceSar)
 }
 
 QJsonObject validVideo(){
-    return {{"codec_type","video"},{"codec_name","hevc"},
+    return {{"index",0},{"codec_type","video"},{"codec_name","hevc"},
         {"sample_aspect_ratio","1:1"},{"width",1920},{"height",1080},
         {"pix_fmt","yuv420p"},{"field_order","progressive"},
         {"color_transfer","bt709"},{"color_space","bt709"},{"color_primaries","bt709"},
@@ -155,6 +155,37 @@ private slots:
             QCOMPARE(result.durationUs,oldDuration);
             QCOMPARE(result.verifySourceSar,oldSar);
         }
+    }
+    void attachedPictureSelection(){
+        auto video=validVideo();video.insert("index",5);
+        QJsonObject cover{{"index",2},{"codec_type","video"},{"codec_name","mjpeg"},
+            {"disposition",QJsonObject{{"attached_pic",1}}}};
+        QJsonObject audio{{"index",0},{"codec_type","audio"}};
+        const auto inspect=[](const QJsonArray &streams){
+            return WfsProxyMetadata::inspect(QJsonDocument(QJsonObject{{"format",validFormat()},
+                {"streams",streams}}).toJson(QJsonDocument::Compact));
+        };
+        for(const auto &streams:{QJsonArray{audio,cover,video},QJsonArray{audio,video,cover}}){
+            const auto result=inspect(streams);
+            QVERIFY(result.eligible());QCOMPARE(result.streamIndex,5);
+            QCOMPARE(result.durationUs,qint64(10123456));
+            QCOMPARE(result.evidence.value("attachedPictureStreams").toInt(),1);
+            QCOMPARE(result.evidence.value("movingVideoStreams").toInt(),1);
+            QCOMPARE(result.evidence.value("codec").toString(),QStringLiteral("hevc"));
+        }
+        auto second=video;second.insert("index",7);
+        QCOMPARE(inspect(QJsonArray{video,cover,second}).reason,QStringLiteral("metadata-video-count"));
+        QCOMPARE(inspect(QJsonArray{cover}).reason,QStringLiteral("metadata-attached-picture"));
+        auto duplicate=audio;duplicate.insert("index",5);
+        QVERIFY(!inspect(QJsonArray{video,duplicate,cover}).eligible());
+        auto invalid=video;invalid.remove("index");
+        QVERIFY(!inspect(QJsonArray{invalid,cover}).eligible());
+        invalid=video;invalid.insert("start_time","0.001000");
+        QCOMPARE(inspect(QJsonArray{cover,invalid}).reason,QStringLiteral("metadata-stream-start-nonzero"));
+        invalid=video;invalid.insert("sample_aspect_ratio","4:3");
+        QCOMPARE(inspect(QJsonArray{cover,invalid}).reason,QStringLiteral("metadata-sar-unsupported"));
+        invalid=video;invalid.insert("color_transfer","smpte2084");
+        QCOMPARE(inspect(QJsonArray{cover,invalid}).reason,QStringLiteral("metadata-hdr-transfer"));
     }
     void pure180Only(){
         const QString origin=QStringLiteral("\n00000000: -65536 0 0\n00000001: 0 -65536 0\n00000002: 0 0 1073741824\n");

@@ -301,10 +301,12 @@ void TimelinePlayback::seek(qint64 position,bool coalesce)
         }
         cancelPreload(true);
     }
-    window_->resetTimelineSpectrumForSeek(target);
+    ++seekRequestId_;
+    window_->resetTimelineSpectrumForSeek(target,seekRequestId_);
     position_=target;seekRequestPosition_=target;seekRequestClock_=requestClock;
     spectrumClock_.invalidate();
-    qInfo().noquote()<<"WFS-SEEK request"<<"timelineMs="<<target<<"coalesced="<<coalesce;
+    qInfo().noquote()<<"WFS-SEEK request"<<"timelineMs="<<target<<"coalesced="<<coalesce
+        <<"requestId="<<seekRequestId_;
     // Single click, slider release and final scrub release dispatch now.
     // Only intermediate drag events keep the existing trailing debounce.
     if(action==SeekAction::Dispatch){dispatchSeek();return;}
@@ -374,9 +376,15 @@ void TimelinePlayback::presentCachedSeekFrame()
 {
     if(!seekRequestClock_.isValid() || seekRequestPosition_!=position_)return;
     const auto *chosen=plan_.at(position_);
-    if(!chosen || chosen->path.empty())return;
+    if(!chosen||chosen->path.empty()){
+        qInfo().noquote()<<"WFS-OPT4.4d.1 seek-cache"<<"requestId="<<seekRequestId_
+            <<"timelineMs="<<position_<<"clipId="<<(chosen?qulonglong(chosen->clipId):0)
+            <<"sourceId= none proxyResult= gap-or-no-source";
+        return;
+    }
     const auto source=cacheKey(chosen->path);
     const auto target=chosen->sourceAt(position_);
+    const auto sourceId=TimelineProxyStore::sourceId(source);
     WfsFrameCache::Cache<QImage>::Hit hit;
     const bool found=frameCache_.find(source,target,hit);
     qInfo().noquote()<<"WFS-SEEK frame-cache"<<"hit="<<found
@@ -386,19 +394,33 @@ void TimelinePlayback::presentCachedSeekFrame()
         <<"requestAgeMs="<<seekRequestClock_.elapsed();
     proxyStore_.prioritize(source);
     if(found){
-        window_->setTimelineSeekImage(hit.image,qint64(target),qint64(hit.startUs),seekRequestClock_);
+        window_->setTimelineSeekImage(hit.image,qint64(target),qint64(hit.startUs),seekRequestClock_,0,seekRequestId_);
+        qInfo().noquote()<<"WFS-OPT4.4d.1 seek-cache"<<"requestId="<<seekRequestId_
+            <<"clipId="<<qulonglong(chosen->clipId)<<"sourceId="<<sourceId
+            <<"timelineMs="<<position_<<"targetMs="<<target<<"ramHit="<<true
+            <<"proxyResult= not-needed"<<"imageQueued="<<window_->hasTimelineSeekImage()
+            <<"requestAgeMs="<<seekRequestClock_.elapsed();
         return;
     }
-    // Disk proxy images are independent of the primary player and its
-    // committed-image gate. The original source path never changes.
+    // Disk proxy images remain presentation-only; decoder commit is still
+    // governed by the verified source/PTS seek gate.
     TimelineProxyStore::Hit proxyHit;
     QElapsedTimer lookup;lookup.start();
-    if(proxyStore_.find(source,qint64(target),proxyHit)){
+    const bool proxyFound=proxyStore_.find(source,qint64(target),proxyHit);
+    const auto lookupMs=lookup.elapsed();
+    if(proxyFound){
         qInfo().noquote()<<"WFS-PROXY hit"<<"timelineMs="<<position_
             <<"targetMs="<<target<<"ptsUs="<<proxyHit.startUs
-            <<"readMs="<<lookup.elapsed()<<"requestAgeMs="<<seekRequestClock_.elapsed();
-        window_->setTimelineSeekImage(proxyHit.image,qint64(target),proxyHit.startUs,seekRequestClock_);
+            <<"readMs="<<lookupMs<<"requestAgeMs="<<seekRequestClock_.elapsed();
+        window_->setTimelineSeekImage(proxyHit.image,qint64(target),proxyHit.startUs,seekRequestClock_,0,seekRequestId_);
     }
+    qInfo().noquote()<<"WFS-OPT4.4d.1 seek-cache"<<"requestId="<<seekRequestId_
+        <<"clipId="<<qulonglong(chosen->clipId)<<"sourceId="<<sourceId
+        <<"timelineMs="<<position_<<"targetMs="<<target<<"ramHit="<<false
+        <<"proxyHit="<<proxyFound<<"proxyResult="<<proxyHit.reason
+        <<"lookupMs="<<lookupMs<<"imageQueued="<<window_->hasTimelineSeekImage()
+        <<"ptsUs="<<proxyHit.startUs<<"endUs="<<proxyHit.endUs
+        <<"requestAgeMs="<<seekRequestClock_.elapsed();
 }
 
 void TimelinePlayback::resetProxyPreparation()
@@ -418,8 +440,7 @@ void TimelinePlayback::queueProxySources()
     std::vector<WfsFrameCache::Source> sources;
     std::set<std::string> seen;
     const auto add=[&](const std::string &path){
-        if(path.empty() || sources.size()>=WfsProxy::maxResidentSources ||
-           !seen.insert(path).second)return;
+        if(path.empty()||!seen.insert(path).second)return;
         const auto source=cacheKey(path);
         if(source.valid())sources.push_back(source);
     };
@@ -440,11 +461,11 @@ void TimelinePlayback::queueProxySources()
         for(const auto &segment:plan_.segments)add(segment.path);
     }
     add(selectedPath);
-    if(list)for(int i=0;i<list->count() && sources.size()<WfsProxy::maxResidentSources;++i){
+    if(list)for(int i=0;i<list->count();++i){
         const auto *item=list->item(i);
         if(videoItem(item))add(item->data(Qt::UserRole).toString().toUtf8().toStdString());
     }
-    if(!active_ && sources.size()<WfsProxy::maxResidentSources){
+    if(!active_){
         const auto projectPlan=WfsVideoPlan::build(window_->timelineWidget->projectTimeline());
         for(const auto &segment:projectPlan.segments)add(segment.path);
     }
@@ -1309,6 +1330,8 @@ void TimelinePlayback::traceSeek(const char *event) const
 {
     auto *p=window_->player;
     qInfo().noquote()<<"WFS-SEEK"<<event
+        <<"requestId="<<(seekRequestClock_.isValid()?seekRequestId_:quint64(0))
+        <<"clipId="<<qulonglong(segment_.clipId)<<"sourceId="<<TimelineProxyStore::sourceId(cacheDecoderKey_)
         <<"timelineMs="<<position_<<"targetMs="<<targetSource_
         <<"playerMs="<<p->position()<<"durationMs="<<p->duration()
         <<"mediaStatus="<<int(p->mediaStatus())
