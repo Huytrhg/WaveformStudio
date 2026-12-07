@@ -14,6 +14,7 @@
 #include "timelineexport.h"
 #include <QScopedValueRollback>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include "timelineeffectplan.h"
 #include "timelinevisualsettings.h"
 #include "timelinespectrumframes.h"
@@ -2891,20 +2892,32 @@ MainWindow::MainWindow(QWidget *parent)
             QListWidget::mouseDoubleClickEvent(event);
         }
         void startDrag(Qt::DropActions) override {
-            const auto *item=currentItem();
-            if(!item || item->data(Qt::UserRole).toString().isEmpty() ||
-                item->data(Qt::UserRole+1).toLongLong()<=0)return;
-            auto *mime=new QMimeData;mime->setData("application/x-wfs-media",item->data(Qt::UserRole).toString().toUtf8());
+            auto items=selectedItems();
+            if(items.isEmpty())return;
+            std::sort(items.begin(),items.end(),[this](const auto *a,const auto *b){return row(a)<row(b);});
+            QJsonArray paths;
+            for(const auto *item:items){
+                const auto path=item->data(Qt::UserRole).toString();
+                if(path.isEmpty() || item->data(Qt::UserRole+1).toLongLong()<=0)return;
+                paths.append(path);
+            }
+            auto *mime=new QMimeData;
+            if(paths.size()==1)mime->setData("application/x-wfs-media",paths.first().toString().toUtf8());
+            else {
+                const auto payload=QJsonDocument(paths).toJson(QJsonDocument::Compact);
+                if(payload.size()>4*1024*1024){delete mime;return;}
+                mime->setData("application/x-wfs-media-list",payload);
+            }
             auto *drag=new QDrag(this);drag->setMimeData(mime);drag->exec(Qt::CopyAction);drag->deleteLater();
         }
     };
     auto *projectMediaList = new ProjectMediaList(projectPage);
     projectMediaList->importRequested=[this]{importMedia();};
     projectMediaList->setObjectName("projectMediaList");
-    projectMediaList->setSelectionMode(QAbstractItemView::SingleSelection);
+    projectMediaList->setSelectionMode(QAbstractItemView::ExtendedSelection);
     projectMediaList->addItem("No media imported yet");
     projectMediaList->item(0)->setFlags(Qt::NoItemFlags);
-    projectMediaList->setToolTip("Double-click to import one or more files (or Ctrl+I), then drag media onto the matching Timeline track.");
+    projectMediaList->setToolTip("Ctrl/Shift-select media, then drag the selection onto a matching Timeline track. Double-click or Ctrl+I to import.");
     projectLayout->addWidget(projectMediaList, 1);
     auto *proxyStatus=new QLabel(QStringLiteral("Proxy: no queued video"),projectPage);
     proxyStatus->setObjectName(QStringLiteral("projectProxyStatus"));
@@ -2919,12 +2932,14 @@ MainWindow::MainWindow(QWidget *parent)
     mediaActionsLayout->addWidget(removeProjectMediaButton);
     projectLayout->addLayout(mediaActionsLayout);
     auto updateMediaActionState = [projectMediaList, removeProjectMediaButton]() {
-        QListWidgetItem *item = projectMediaList->currentItem();
-        const bool valid = item && item->data(Qt::UserRole).isValid();
+        const auto items=projectMediaList->selectedItems();
+        const bool valid=items.size()==1 && items.first()->data(Qt::UserRole).isValid();
         removeProjectMediaButton->setEnabled(valid);
     };
     connect(projectMediaList, &QListWidget::currentRowChanged, this,
             [updateMediaActionState](int) { updateMediaActionState(); });
+    connect(projectMediaList,&QListWidget::itemSelectionChanged,this,updateMediaActionState);
+    removeProjectMediaButton->setToolTip(tr("Remove one selected Media item. Files and existing Timeline clips are preserved."));
 
     QWidget *effectsPage = new QWidget(libraryTabs);
     QVBoxLayout *effectsPageLayout = new QVBoxLayout(effectsPage);
@@ -2961,8 +2976,10 @@ MainWindow::MainWindow(QWidget *parent)
     connect(removeProjectMediaButton, &QPushButton::clicked, this,
             [this, projectMediaList, updateMediaActionState]() {
         if(mediaImports_.active()){statusBar()->showMessage("Finish or cancel the media import before removing media.",5000);return;}
-        QListWidgetItem *item = projectMediaList->currentItem();
-        if (!item || !item->data(Qt::UserRole).isValid()) return;
+        const auto items=projectMediaList->selectedItems();
+        if(items.size()!=1)return;
+        QListWidgetItem *item=items.first();
+        if(!item->data(Qt::UserRole).isValid())return;
         const QString path = item->data(Qt::UserRole).toString();
         const QString name = item->text();
         if (QMessageBox::question(this, "Remove Media",
@@ -4041,26 +4058,27 @@ MainWindow::MainWindow(QWidget *parent)
     });
     timelinePlayback=new TimelinePlayback(this);
     connect(timelineWidget,&TimelineWidget::cutModeChanged,this,[this](bool enabled){
-        statusBar()->showMessage(enabled?tr("Cut mode: click a clip to split at the pointer. S or Esc to exit."):tr("Selection mode"),5000);
+        statusBar()->showMessage(enabled?tr("Cut mode: snaps to clip edges on all tracks. Shift bypasses Snap. S or Esc to exit."):tr("Selection mode"),5000);
     });
-    connect(timelineWidget,&TimelineWidget::mediaDropRequested,this,[this,projectMediaList](const QString &path,int track,qint64 start){
-        for(int i=0;i<projectMediaList->count();++i){
-            auto *item=projectMediaList->item(i);
-            if(item->data(Qt::UserRole).toString()!=path)continue;
+    connect(timelineWidget,&TimelineWidget::mediaDropRequested,this,[this,projectMediaList](const QStringList &paths,int track,qint64 start){
+        QVector<TimelineWidget::DroppedMedia> media;
+        media.reserve(paths.size());
+        for(const auto &path:paths){
+            const QListWidgetItem *item=nullptr;
+            for(int i=0;i<projectMediaList->count();++i)
+                if(projectMediaList->item(i)->data(Qt::UserRole).toString()==path){item=projectMediaList->item(i);break;}
+            if(!item){statusBar()->showMessage("Media no longer exists in the Project. No clips added.",5000);return;}
             const QString kind=item->data(Qt::UserRole+2).toString();
-            if(kind!=timelineWidget->trackKind(track)){
-                statusBar()->showMessage("Drop media on a matching Video or Audio track.",5000);return;
-            }
             if(kind=="Video" && !item->data(Qt::UserRole+3).isValid()){
                 if(mediaImportBusy()){statusBar()->showMessage("Finish the current media import before inspecting this video.",5000);return;}
-                probeVideo(path);return; // Old projects lack audio metadata; retry the drop after probe.
+                probeVideo(path);return; // Retry whole batch after legacy audio metadata is resolved.
             }
-            if(timelineWidget->insertDroppedMedia(kind,path,item->text(),item->data(Qt::UserRole+1).toLongLong(),
-                item->data(Qt::UserRole+3).toBool(),track,start)){
-                timelinePlayback->seek(start); // Pause, seek and display the new clip; never auto-play.
-                statusBar()->showMessage("Added to Timeline: "+item->text(),4000);
-            }
-            return;
+            media.append(TimelineWidget::DroppedMedia{kind,path,item->text(),item->data(Qt::UserRole+1).toLongLong(),item->data(Qt::UserRole+3).toBool()});
+        }
+        if(timelineWidget->insertDroppedMediaBatch(media,track,start)){
+            timelinePlayback->seek(start);
+            statusBar()->showMessage(media.size()==1?"Added to Timeline: "+media.first().name:
+                tr("Added %1 Media items to Timeline").arg(media.size()),4000);
         }
     });
     connect(timelineWidget,&TimelineWidget::editRejected,this,[this](const QString &reason){statusBar()->showMessage(reason,5000);});
