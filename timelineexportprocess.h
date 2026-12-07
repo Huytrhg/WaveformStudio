@@ -2,6 +2,7 @@
 #define WFS_TIMELINE_EXPORT_PROCESS_H
 
 #include "timelineexportprofile.h"
+#include "processread.h"
 #include <QByteArray>
 #include <QElapsedTimer>
 #include <QFileInfo>
@@ -81,7 +82,7 @@ public:
 
     void drainError()
     {
-        error_ += p_.readAllStandardError();
+        error_ += WfsProcessRead::standardError(p_);
         if (error_.size() > 16384) error_ = error_.right(16384);
     }
 

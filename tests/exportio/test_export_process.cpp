@@ -1,5 +1,7 @@
 #include "../../timelineexportprocess.h"
 #include "../../timelineexportendurance.h"
+#include "../../processread.h"
+#include <QtLogging>
 #include <QSaveFile>
 #include <QTemporaryDir>
 #include <QDir>
@@ -129,8 +131,60 @@ void publicationTests()
     std::puts("PASS: cancel preserves existing destination, no cancelled new file, verified commit and workspace cleanup");
 }
 
+namespace {
+std::atomic_int closedReadWarnings{0};
+QtMessageHandler previousHandler=nullptr;
+void processReadMessages(QtMsgType type,const QMessageLogContext &context,const QString &message)
+{
+    if(type==QtWarningMsg && message.contains("QIODevice::read") && message.contains("device not open"))
+        ++closedReadWarnings;
+    if(previousHandler)previousHandler(type,context,message);
+}
+struct ProcessReadWarningGuard {
+    ProcessReadWarningGuard(){
+        closedReadWarnings.store(0);
+        previousHandler=qInstallMessageHandler(processReadMessages);
+    }
+    ~ProcessReadWarningGuard(){qInstallMessageHandler(previousHandler);}
+};
+}
+
+void processReadTests()
+{
+    ProcessReadWarningGuard warnings;
+    QProcess process;
+    require(!process.isReadable(),"Fresh QProcess unexpectedly readable");
+    require(WfsProcessRead::standardOutput(process).isEmpty(),"Fresh stdout not empty");
+    require(WfsProcessRead::standardError(process).isEmpty(),"Fresh stderr not empty");
+    WfsProcessRead::discard(process);
+
+    // Failed start must not produce a secondary closed-device read warning.
+    QTemporaryDir temp;
+    require(temp.isValid(),"Cannot create missing-executable fixture");
+    process.start(temp.filePath("missing-program.exe"),QStringList{});
+    require(!process.waitForStarted(3000),"Missing executable unexpectedly started");
+    WfsProcessRead::discard(process);
+
+    // A normal or nonzero exit still leaves both channels readable.
+    // Verify exact buffered data, rather than gating on Running.
+    for(const auto &mode : {QStringLiteral("success"),QStringLiteral("failure")}){
+        process.start(QCoreApplication::applicationFilePath(),{"--process-output",mode});
+        require(process.waitForStarted(3000),"Output fixture failed to start");
+        require(process.waitForFinished(3000),"Output fixture failed to finish");
+        require(process.state()==QProcess::NotRunning,"Output fixture still active");
+        require(process.exitCode()==(mode=="success"?0:7),"Unexpected fixture exit code");
+        require(WfsProcessRead::standardOutput(process)=="fixture-out","Lost buffered stdout");
+        require(WfsProcessRead::standardError(process)=="fixture-err","Lost buffered stderr");
+    }
+    process.close();
+    WfsProcessRead::discard(process);
+    require(closedReadWarnings.load()==0,"Read attempted on closed QProcess device");
+    std::puts("PASS: unopened, failed-start, completed and closed QProcess reads");
+}
+
 void basicTests()
 {
+    processReadTests();
     publicationTests();
     // Fragmented writes, exact frame assembly, retained data after child exit.
     {
@@ -289,6 +343,11 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
     const auto args = app.arguments();
     try {
+        if (args.size() == 3 && args[1] == "--process-output"){
+            std::fputs("fixture-out",stdout);std::fflush(stdout);
+            std::fputs("fixture-err",stderr);std::fflush(stderr);
+            return args[2]=="success"?0:7;
+        }
         if (args.size() == 4 && args[1] == "--writer") return writer(args[2], args[3]);
         if (args.size() == 3 && (args[1] == "--ffmpeg" || args[1] == "--large"))
             ffmpegTests(args[2], args[1] == "--large");

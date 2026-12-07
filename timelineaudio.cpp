@@ -1,4 +1,5 @@
 #include "timelineaudio.h"
+#include "processread.h"
 #include "timelinespectrumfft.h"
 #include <QAudioFormat>
 #include <QAudioDevice>
@@ -495,8 +496,8 @@ TimelineAudio::TimelineAudio(QObject *parent):QObject(parent)
     decoder_.setProcessChannelMode(QProcess::SeparateChannels);
     decodeTimeout_.setSingleShot(true);decodeTimeout_.setInterval(600000);
     connect(&decodeTimeout_,&QTimer::timeout,this,[this]{decodeFailed_=true;decoder_.kill();});
-    connect(&decoder_,&QProcess::readyReadStandardOutput,this,[this]{decoder_.readAllStandardOutput();});
-    connect(&decoder_,&QProcess::readyReadStandardError,this,[this]{decoder_.readAllStandardError();});
+    connect(&decoder_,&QProcess::readyReadStandardOutput,this,[this]{WfsProcessRead::standardOutput(decoder_);});
+    connect(&decoder_,&QProcess::readyReadStandardError,this,[this]{WfsProcessRead::standardError(decoder_);});
     connect(&decoder_,qOverload<int,QProcess::ExitStatus>(&QProcess::finished),this,
         [this](int code,QProcess::ExitStatus status){finish(code==0 && status==QProcess::NormalExit);});
     connect(&decoder_,&QProcess::errorOccurred,this,[this](QProcess::ProcessError error){
@@ -515,7 +516,7 @@ void TimelineAudio::reset()
     servicePlaying_=false;serviceFailureReported_=false;guiSyncIntervals_={};
     resetting_=true;decodeTimeout_.stop();queue_.clear();importPath_.clear();
     if(decoder_.state()!=QProcess::NotRunning){decoder_.kill();decoder_.waitForFinished(1000);}
-    decoder_.readAllStandardOutput();decoder_.readAllStandardError();
+    WfsProcessRead::discard(decoder_);
     if(scanner_){
         scanCancel_->store(true);scanner_->disconnect(this);scanner_->future().waitForFinished();
         delete scanner_;scanner_=nullptr;scanCancel_.reset();
@@ -615,7 +616,7 @@ TimelineAudio::ScanResult TimelineAudio::scanFile(const QString &path,const std:
 void TimelineAudio::finish(bool success)
 {
     if(resetting_ || decoding_.isEmpty() || scanner_)return;
-    decodeTimeout_.stop();decoder_.readAllStandardOutput();decoder_.readAllStandardError();
+    decodeTimeout_.stop();WfsProcessRead::discard(decoder_);
     const auto &entry=*cache_.at(decoding_);
     const qint64 size=QFileInfo(entry.filename).size();
     if(!success || decodeFailed_ || size<=0 || size>decodeLimit_){

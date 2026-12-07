@@ -63,7 +63,11 @@ private:
     friend class TimelinePlayback;
     TimelinePlayback *timelinePlayback = nullptr;
     TimelineAudio *timelineAudio = nullptr;
+    // Modal export session guard: settings, worker and result dialogs.
+    // Keep existing playback/project/reentrancy protections tied to this.
     bool timelineExportRunning=false;
+    // GUI-thread diagnostics only: true from worker launch until join.
+    bool timelineExportWorkerRunning_=false;
     void importMedia();
     bool mediaImportBusy() const;
     void scheduleMediaImport();

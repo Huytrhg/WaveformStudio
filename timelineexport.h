@@ -4,6 +4,7 @@
 #include <QStringList>
 class QWidget;
 namespace WfsTimelineExport {
-void runDialog(QWidget *parent,const WfsProject::Timeline &timeline,const QStringList &protectedPaths);
+void runDialog(QWidget *parent,const WfsProject::Timeline &timeline,const QStringList &protectedPaths,
+               bool &workerRunning);
 }
 #endif

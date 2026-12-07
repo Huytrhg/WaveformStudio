@@ -26,6 +26,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QScopedValueRollback>
 #include <QStandardPaths>
 #include <QStorageInfo>
 #include <QTemporaryDir>
@@ -802,8 +803,8 @@ public:
         bar_=new QProgressBar;bar_->setRange(0,1000);layout->addWidget(bar_);
         cancel_=new QPushButton("Cancel");layout->addWidget(cancel_);
         connect(cancel_,&QPushButton::clicked,this,&ExportProgress::reject);
-        auto *timer=new QTimer(this);timer->setInterval(100);
-        connect(timer,&QTimer::timeout,this,[this]{
+        updateTimer_.setInterval(100);
+        connect(&updateTimer_,&QTimer::timeout,this,[this]{
             static const QStringList stages={"Inspecting sources","Decoding audio","Mixing Audio Tracks",
                 "Rendering and encoding video","Finalizing and verifying MP4","Saving output",
                 "Committing verified output","Finishing export"};
@@ -819,15 +820,18 @@ public:
             const qint64 frames=control_->frames.load(),total=control_->totalFrames.load();
             details_->setText(QString("Elapsed: %1 s | Frames: %2 / %3").arg(clock_.elapsed()/1000).arg(frames).arg(total));
             const auto now=control_->elapsedMs();
-            if(now-lastHeartbeatMs_>=10000){
+            if(state!=State::Finished && now-lastHeartbeatMs_>=10000){
                 lastHeartbeatMs_=now;
                 qInfo().noquote()<<"WFS-OPT4.5 export-heartbeat"<<"runId="<<control_->id
                     <<"elapsedMs="<<now<<"stage="<<stageName(stage)<<"frames="<<frames<<"totalFrames="<<total
                     <<"progressPermille="<<value<<"lastProgressAgeMs="<<qMax<qint64>(0,now-control_->lastProgressMs.load())
                     <<"gateState="<<int(state);
             }
-        });timer->start();
+        });updateTimer_.start();
     }
+    // Both the watcher callback and synchronous join path call this on the
+    // GUI thread; no timer survives into the modal result dialog.
+    void stopUpdates(){updateTimer_.stop();}
     void reject() override{
         const bool accepted=control_->cancel.request();
         const auto state=control_->cancel.state();
@@ -842,10 +846,12 @@ public:
     }
 private:
     std::shared_ptr<Control> control_;QLabel *label_,*details_;QProgressBar *bar_;QPushButton *cancel_;QElapsedTimer clock_;
+    QTimer updateTimer_;
     qint64 lastHeartbeatMs_=-10000;
 };
 }
-void runDialog(QWidget *parent,const Timeline &timeline,const QStringList &protectedPaths)
+void runDialog(QWidget *parent,const Timeline &timeline,const QStringList &protectedPaths,
+               bool &workerRunning)
 {
     WfsProject::Document doc;doc.timeline=timeline;std::string error;
     if(!WfsProject::validate(doc,&error)){
@@ -904,16 +910,34 @@ void runDialog(QWidget *parent,const Timeline &timeline,const QStringList &prote
         o.overwrite=true;
     }
     static std::atomic<quint64> nextRun{0};
-    auto control=std::make_shared<Control>(++nextRun);ExportProgress progressDialog(parent,control);
-    QFutureWatcher<Result> watcher;
-    QObject::connect(&watcher,&QFutureWatcher<Result>::finished,&progressDialog,&QDialog::accept);
-    watcher.setFuture(QtConcurrent::run([o,timeline,protectedAll,control]{return execute(o,timeline,protectedAll,*control);}));
-    if(!watcher.isFinished())progressDialog.exec();
-    watcher.waitForFinished();const auto result=watcher.result();
+    auto control=std::make_shared<Control>(++nextRun);
+    Result result;
+    {
+        // Worker activity is separate from the caller's modal session guard.
+        // It is changed only on the GUI thread, never by QtConcurrent.
+        QScopedValueRollback<bool> workerGuard(workerRunning,true);
+        ExportProgress progressDialog(parent,control);
+        QFutureWatcher<Result> watcher;
+        QObject::connect(&watcher,&QFutureWatcher<Result>::finished,&progressDialog,[&progressDialog]{
+            progressDialog.stopUpdates();
+            progressDialog.accept();
+        });
+        qInfo().noquote()<<"WFS-OPT4.6 export-worker-active"<<"runId="<<control->id
+            <<"elapsedMs="<<control->elapsedMs()<<"exportRunning="<<workerRunning;
+        watcher.setFuture(QtConcurrent::run([o,timeline,protectedAll,control]{return execute(o,timeline,protectedAll,*control);}));
+        if(!watcher.isFinished())progressDialog.exec();
+        watcher.waitForFinished();
+        // Also covers a future that finishes before exec()/finished delivery.
+        progressDialog.stopUpdates();
+        result=watcher.result();
+    } // Destroy progress dialog and reset workerRunning before any result UI.
     qInfo().noquote()<<"WFS-OPT4.5 export-worker-joined"<<"runId="<<control->id
-        <<"elapsedMs="<<control->elapsedMs();
+        <<"elapsedMs="<<control->elapsedMs()<<"exportRunning="<<workerRunning;
     const QString cleanupWarning=control->workspacePresentAfter?
         QStringLiteral("\n\nThe temporary export workspace is still present. Check the destination folder for .wfs-export-* after closing the export dialog."):QString{};
+    const char *outcome=result.ok?"success":result.cancelled?"cancelled":"failed";
+    qInfo().noquote()<<"WFS-OPT4.6 export-result-dialog-open"<<"runId="<<control->id
+        <<"elapsedMs="<<control->elapsedMs()<<"outcome="<<outcome<<"exportRunning="<<workerRunning;
     if(result.ok){
         QString message="Export complete:\n"+o.output;
         if(result.heldFrames>0)message+=QString("\n\nHeld the last valid video frame for %1 output frame(s) at source ends. Audio and effect timing were preserved.").arg(result.heldFrames);
@@ -926,5 +950,7 @@ void runDialog(QWidget *parent,const Timeline &timeline,const QStringList &prote
     else if(result.cancelled)QMessageBox::information(parent,"Timeline Export",
         QStringLiteral("Export cancelled. Destination was not replaced.")+cleanupWarning);
     else QMessageBox::critical(parent,"Timeline Export failed",result.error+cleanupWarning);
+    qInfo().noquote()<<"WFS-OPT4.6 export-result-dialog-closed"<<"runId="<<control->id
+        <<"elapsedMs="<<control->elapsedMs()<<"outcome="<<outcome<<"exportRunning="<<workerRunning;
 }
 }
