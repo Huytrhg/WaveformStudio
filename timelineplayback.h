@@ -31,6 +31,9 @@ public:
     QJsonObject resourceSnapshot() const {
         return {{"active",active_},{"running",running_},
             {"positionMs",position_},{"planEndMs",qint64(plan_.end)},
+            {"avRunId",qint64(avRunId_)},{"avRunAgeMs",avRunClock_.isValid()?avRunClock_.elapsed():qint64(-1)},
+            {"phase",QString::fromLatin1(phase_==Phase::Media?"media":phase_==Phase::Gap?"gap":
+                phase_==Phase::Waiting?"waiting":"end")},
             {"videoSegments",qint64(plan_.segments.size())},
             {"effectItems",qint64(effectPlan_.items.size())},
             {"videoAnimationClips",qint64(videoAnimations_.size())},
