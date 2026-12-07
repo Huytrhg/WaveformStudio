@@ -1,4 +1,9 @@
 #include "../../timelineexportprocess.h"
+#include "../../timelineexportendurance.h"
+#include <QSaveFile>
+#include <QTemporaryDir>
+#include <QDir>
+#include <QFile>
 #include <QCoreApplication>
 #include <QThread>
 #include <QUrl>
@@ -71,8 +76,62 @@ void expectError(const std::function<void()> &fn, const QString &text)
     throw QStringLiteral("Expected error containing: ") + text;
 }
 
+void publicationTests()
+{
+    QTemporaryDir temp;
+    require(temp.isValid(),"Cannot create fixture directory");
+    const auto path=temp.filePath("destination.mp4");
+    const auto read=[&](){
+        QFile f(path);require(f.open(QIODevice::ReadOnly),"Cannot read fixture output");
+        return f.readAll();
+    };
+    {
+        QFile original(path);require(original.open(QIODevice::WriteOnly),"Cannot create old output");
+        require(original.write("original")==8,"Cannot write old output");
+    }
+    {
+        WfsExportEndurance::CancelGate gate;
+        QSaveFile output(path);output.setDirectWriteFallback(false);
+        require(output.open(QIODevice::WriteOnly),"Cannot stage replacement");
+        require(output.write("partial")==7,"Cannot write staging data");
+        require(gate.request()&&!gate.beginCommit(),"Cancellation did not exclude commit");
+        // Destruction without commit must discard the temporary replacement.
+    }
+    require(read()=="original","Cancel changed the existing output");
+    {
+        WfsExportEndurance::CancelGate gate;
+        QSaveFile output(path);output.setDirectWriteFallback(false);
+        require(output.open(QIODevice::WriteOnly),"Cannot stage verified replacement");
+        require(output.write("verified")==8,"Cannot write verified replacement");
+        require(gate.beginCommit()&&!gate.request(),"Commit did not exclude late cancellation");
+        require(output.commit(),"Fixture commit failed");
+    }
+    require(read()=="verified","Verified replacement differs");
+    const auto absent=temp.filePath("absent.mp4");
+    {
+        WfsExportEndurance::CancelGate gate;
+        QSaveFile output(absent);output.setDirectWriteFallback(false);
+        require(output.open(QIODevice::WriteOnly),"Cannot stage new output");
+        require(output.write("partial")==7,"Cannot write new staging data");
+        require(gate.request()&&!gate.beginCommit(),"Cancel did not exclude new-file commit");
+    }
+    require(!QFileInfo::exists(absent),"Cancelled export published a new file");
+    QString workspacePath;
+    {
+        QTemporaryDir workspace(temp.filePath(".wfs-export-XXXXXX"));
+        require(workspace.isValid(),"Workspace fixture creation failed");
+        workspacePath=workspace.path();
+        QFile staging(workspace.filePath("mix.pcm"));
+        require(staging.open(QIODevice::WriteOnly),"Cannot create PCM fixture");
+        require(staging.write("pcm")==3,"Cannot write PCM fixture");
+    }
+    require(!QFileInfo::exists(workspacePath),"Workspace did not auto-remove after files closed");
+    std::puts("PASS: cancel preserves existing destination, no cancelled new file, verified commit and workspace cleanup");
+}
+
 void basicTests()
 {
+    publicationTests();
     // Fragmented writes, exact frame assembly, retained data after child exit.
     {
         Control control;

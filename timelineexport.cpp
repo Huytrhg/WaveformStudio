@@ -2,6 +2,7 @@
 #include "timelineexportframes.h"
 #include "timelineexportrules.h"
 #include "timelineexportprocess.h"
+#include "timelineexportendurance.h"
 #include "timelineexportprofile.h"
 #include <QApplication>
 #include <QComboBox>
@@ -11,6 +12,8 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QDebug>
+#include <QDateTime>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -30,6 +33,7 @@
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
 #include <atomic>
+#include <chrono>
 #include <array>
 #include <algorithm>
 #include <memory>
@@ -48,7 +52,45 @@ using WfsExportRules::frameTime;
 using WfsExportRules::firstFrame;
 using WfsExportRules::sampleCount;
 struct Options {QSize size{1920,1080};int fps=30,crf=23;bool qsv=false,overwrite=false;QString preset="medium",output,ffmpeg,ffprobe;};
-struct Control {std::atomic_bool cancel{false};std::atomic_int stage{0},progress{0};std::atomic<qint64> frames{0},totalFrames{0};};
+using WfsExportEndurance::State;
+struct Control {
+    explicit Control(quint64 run):id(run){}
+    const quint64 id;
+    const std::chrono::steady_clock::time_point created=std::chrono::steady_clock::now();
+    WfsExportEndurance::CancelGate cancel;
+    std::atomic_int stage{0},progress{0};
+    std::atomic<qint64> frames{0},totalFrames{0},lastProgressMs{0};
+    qint64 elapsedMs() const {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-created).count();
+    }
+    // Worker-owned, read by the GUI only after the future has completed.
+    bool workspaceCreated=false,workspacePresentAfter=false,committed=false;
+    qint64 workspaceCleanupMs=0,estimatedPcmBytes=-1,decodedPcmBytes=0,mixedPcmBytes=-1,
+        stagedBytes=-1,saveAvailableBytes=-1,commitMs=-1,committedHeldFrames=0;
+};
+// Preserve QTemporaryDir's existing auto-removal; observe cleanup only
+// after later QFile/Process/QSaveFile locals have been destroyed.
+struct Workspace {
+    Control &control;
+    std::unique_ptr<QTemporaryDir> directory;
+    Workspace(Control &c,const QString &pattern):control(c),directory(std::make_unique<QTemporaryDir>(pattern)){
+        control.workspaceCreated=directory->isValid();
+    }
+    ~Workspace(){
+        const QString path=directory->isValid()?directory->path():QString{};
+        const auto started=control.elapsedMs();
+        directory.reset();
+        control.workspaceCleanupMs=control.elapsedMs()-started;
+        control.workspacePresentAfter=!path.isEmpty()&&QFileInfo::exists(path);
+    }
+};
+const char *stageName(int stage){
+    switch(stage){
+    case 0:return "probe";case 1:return "audio-decode";case 2:return "mix";
+    case 3:return "render";case 4:return "finalize-verify";case 5:return "save";
+    case 6:return "commit";case 7:return "complete";default:return "unknown";
+    }
+}
 struct Result {bool ok=false,cancelled=false;QString error;qint64 heldFrames=0;QString profile;};
 struct Cancelled {};
 void check(const Control &control){if(control.cancel.load())throw Cancelled{};}
@@ -69,7 +111,14 @@ void guardDestination(const QString &output,const QStringList &protectedPaths,bo
     if(QFileInfo(output).exists() && !overwrite)
         throw QStringLiteral("The destination already exists. Choose another name.");
 }
-void progress(Control &c,int stage,int value){c.stage.store(stage);c.progress.store(qBound(0,value,1000));}
+void progress(Control &c,int stage,int value){
+    const auto previous=c.stage.exchange(stage);
+    c.progress.store(qBound(0,value,1000));
+    const auto now=c.elapsedMs();c.lastProgressMs.store(now);
+    if(previous!=stage)qInfo().noquote()<<"WFS-OPT4.5 export-stage"<<"runId="<<c.id
+        <<"elapsedMs="<<now<<"stage="<<stageName(stage)<<"frames="<<c.frames.load()
+        <<"totalFrames="<<c.totalFrames.load()<<"progressPermille="<<c.progress.load();
+}
 void writeAll(QIODevice &device,const QByteArray &data){
     qint64 sent=0;while(sent<data.size()){
         const qint64 n=device.write(data.constData()+sent,data.size()-sent);
@@ -232,7 +281,7 @@ QByteArray mix(const std::vector<Region> &regions,const WfsIntervals::Index &reg
     for(std::size_t i=0;i<sum.size();++i)qToLittleEndian<qint16>(toPcm(sum[i]),data+i*2);
     return pcm;
 }
-Result execute(const Options &o,const Timeline &timeline,const QStringList &protectedPaths,Control &control){
+Result executeInner(const Options &o,const Timeline &timeline,const QStringList &protectedPaths,Control &control){
     try{
         QElapsedTimer wall,step;wall.start();
         qint64 decodeNs=0,composeNs=0,sendNs=0;
@@ -245,6 +294,9 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         const qint64 count=frameCount(plan.end,o.fps),samples=sampleCount(count,o.fps);
         if(count<=0)throw QStringLiteral("The Timeline is empty.");
         control.totalFrames.store(count);
+        qInfo().noquote()<<"WFS-OPT4.5 export-plan"<<"runId="<<control.id
+            <<"durationMs="<<qint64(plan.end)<<"frames="<<count<<"samples="<<samples
+            <<"videoSegments="<<qulonglong(plan.segments.size())<<"audioRegions="<<qulonglong(regions.size());
         // Optional analysis does not change the production RGBA canvas.
         // Never use its instrumented export time for a speed comparison.
         const bool canvasAnalysis=qEnvironmentVariableIntValue("WFS_EXPORT_CANVAS_ANALYSIS")==1;
@@ -255,7 +307,8 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         const bool contiguousCopy=contiguousDefault ||
             qEnvironmentVariableIntValue("WFS_EXPORT_CANVAS_CONTIGUOUS_COPY")==1;
         FrameComposer composer(o.size,o.fps,timeline,&detail,true,canvasAnalysis,contiguousCopy);
-        QTemporaryDir tmp(QDir(QFileInfo(o.output).absolutePath()).filePath(".wfs-export-XXXXXX"));
+        Workspace workspace(control,QDir(QFileInfo(o.output).absolutePath()).filePath(".wfs-export-XXXXXX"));
+        auto &tmp=*workspace.directory;
         if(!tmp.isValid())throw QStringLiteral("Cannot create an export workspace in the destination folder.");
         std::map<QString,Source> sources;
         std::set<QString> explicitAudio;
@@ -284,11 +337,13 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         const qint64 probeMs=wall.elapsed();
         qint64 estimated=samples*BytesPerFrame;
         for(const auto &entry:sources)estimated+=entry.second.audioEnd*FramesPerMs*BytesPerFrame+65536;
+        control.estimatedPcmBytes=estimated;
         constexpr qint64 MaxPcm=16LL*1024*1024*1024;
         if(estimated>MaxPcm)throw QStringLiteral("Temporary PCM exceeds the 16 GiB export limit. Export a shorter project.");
         const QStorageInfo storage(tmp.path());
         if(storage.isValid() && storage.isReady() && storage.bytesAvailable()<estimated+512LL*1024*1024)
             throw QStringLiteral("Insufficient space for export audio cache and output.");
+        progress(control,1,40);
         int decoded=0;
         for(auto &entry:sources){
             check(control);auto &s=entry.second;
@@ -303,10 +358,12 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
                 if(!s.pcm->open(QIODevice::ReadOnly) || s.pcm->size()%BytesPerFrame ||
                     s.pcm->size()>s.audioEnd*FramesPerMs*BytesPerFrame+65536)
                     throw QStringLiteral("Invalid decoded audio cache: ")+entry.first;
+                control.decodedPcmBytes+=s.pcm->size();
             }
             progress(control,1,40+int(++decoded*100/std::max<std::size_t>(1,sources.size())));
         }
         const qint64 audioDecodeMs=wall.elapsed()-probeMs;
+        progress(control,2,140);
         const QString mixedPath=tmp.filePath("mix.pcm");
         QFile mixed(mixedPath);
         if(!mixed.open(QIODevice::WriteOnly))throw QStringLiteral("Cannot create mixed audio cache.");
@@ -322,7 +379,7 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         // One worker-local scratch window. Both consumers finish using it
         // before another read; no alias survives a sampler call.
         std::array<unsigned char,FftSize*BytesPerFrame> mixedWindow{};
-        const qint64 mixedBytes=mixed.size();
+        const qint64 mixedBytes=mixed.size();control.mixedPcmBytes=mixedBytes;
         const auto readMixedPcm=[&](qint64 position,int frames){
             Scope timing(&detail,Stage::PcmRead);
             check(control);
@@ -359,6 +416,7 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         };
         const qint64 mixMs=wall.elapsed()-probeMs-audioDecodeMs;
         const qint64 renderStartMs=wall.elapsed();
+        progress(control,3,250);
         Scope renderTiming(&detail,Stage::Render);
         const QString staged=tmp.filePath("result.mp4");
         Process encoder(control,60000,&detail);
@@ -509,12 +567,13 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         const qint64 finalizeStartMs=wall.elapsed();
         {
             Scope timing(&detail,Stage::EncoderDrain);
-            encoder.closeInput();progress(control,4,950);encoder.finish(1200000);
+            progress(control,4,950);encoder.closeInput();encoder.finish(1200000);
         }
         mixed.close();
         check(control);
         QFile result(staged);
         if(!result.open(QIODevice::ReadOnly) || result.size()<=0)throw QStringLiteral("Encoder produced no output.");
+        control.stagedBytes=result.size();
         // Validate container and expected streams before exposing the final destination.
         Scope verifyTiming(&detail,Stage::Verify);
         Process verifier(control);verifier.start(o.ffprobe,{"-v","error","-count_packets","-show_entries",
@@ -539,7 +598,19 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         verifyTiming.finish();
         const qint64 finalizeMs=wall.elapsed()-finalizeStartMs;
         const qint64 saveStartMs=wall.elapsed();
+        progress(control,5,960);
         guardDestination(o.output,protectedPaths,o.overwrite);
+        check(control);
+        // The staged MP4 is still present; QSaveFile needs another full
+        // copy before atomic replacement. This is a preflight, not a disk
+        // reservation (free space can change during the copy).
+        const QStorageInfo saveStorage(QFileInfo(o.output).absolutePath());
+        if(saveStorage.isValid()&&saveStorage.isReady())control.saveAvailableBytes=saveStorage.bytesAvailable();
+        qInfo().noquote()<<"WFS-OPT4.5 export-save-space"<<"runId="<<control.id
+            <<"stagedBytes="<<control.stagedBytes<<"availableBytes="<<control.saveAvailableBytes
+            <<"known="<<(control.saveAvailableBytes>=0);
+        if(control.saveAvailableBytes>=0&&control.saveAvailableBytes<control.stagedBytes)
+            throw QStringLiteral("Insufficient space to save the verified MP4. The staged file requires an additional full-size copy.");
         QSaveFile final(o.output);final.setDirectWriteFallback(false);
         if(!final.open(QIODevice::WriteOnly))throw QStringLiteral("Cannot open final output: ")+final.errorString();
         while(!result.atEnd()){
@@ -549,7 +620,15 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
             progress(control,5,960+int(result.pos()*39/result.size()));
         }
         check(control);
-        if(!final.commit())throw QStringLiteral("Cannot finalize output: ")+final.errorString();
+        // Exactly one of a cancellation request and commit permission wins.
+        // Once committing, the GUI must not promise cancellation.
+        if(!control.cancel.beginCommit())throw Cancelled{};
+        control.committedHeldFrames=heldFrames;
+        progress(control,6,999);
+        const auto commitStart=control.elapsedMs();
+        const bool published=final.commit();
+        control.committed=published;control.commitMs=control.elapsedMs()-commitStart;
+        if(!published)throw QStringLiteral("Cannot finalize output: ")+final.errorString();
         const qint64 totalMs=wall.elapsed(),saveMs=totalMs-saveStartMs;
         const auto secondsText=[](qint64 ms){return QString::number(ms/1000.0,'f',2);};
         // Requested FFT windows now run inside compose; separate them in
@@ -661,11 +740,57 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         }
         if(heldSegments>shownHeld)profile+=QStringLiteral("\nHeld-tail groups omitted: %1 (totals include all groups)").arg(heldSegments-shownHeld);
         profile+=detailedProfile(detail,payload,sources,o,count,result.size());
-        progress(control,5,1000);return {true,false,{},heldFrames,profile};
+        progress(control,7,1000);return {true,false,{},heldFrames,profile};
     }catch(const Cancelled &){return {false,true,{}};}
     catch(const QString &error){return {false,false,error};}
     catch(const std::exception &e){return {false,false,QString::fromLocal8Bit(e.what())};}
     catch(...){return {false,false,QStringLiteral("Unexpected export error.")};}
+}
+Result execute(const Options &o,const Timeline &timeline,const QStringList &protectedPaths,Control &control){
+    const QFileInfo before(o.output);
+    const bool existed=before.exists();
+    const qint64 beforeBytes=existed?before.size():-1;
+    const qint64 beforeModified=existed?before.lastModified().toMSecsSinceEpoch():-1;
+    qInfo().noquote()<<"WFS-OPT4.5 export-start"<<"runId="<<control.id
+        <<"elapsedMs="<<control.elapsedMs()<<"width="<<o.size.width()<<"height="<<o.size.height()
+        <<"fps="<<o.fps<<"qsv="<<o.qsv<<"overwrite="<<o.overwrite
+        <<"destinationExisted="<<existed<<"destinationBytes="<<beforeBytes;
+    auto result=executeInner(o,timeline,protectedPaths,control);
+    // executeInner's locals (including the staging directory, children and
+    // QSaveFile) have unwound before the terminal event. A rare failure in
+    // profile formatting after publication cannot undo a committed file.
+    if(control.committed&&!result.ok){
+        result.profile=QStringLiteral("Output was verified and committed; post-commit profiling failed: ")+result.error;
+        result.ok=true;result.cancelled=false;result.heldFrames=control.committedHeldFrames;result.error.clear();
+    }
+    const auto terminal=control.cancel.finish();
+    const QFileInfo after(o.output);
+    const bool existsAfter=after.exists();
+    const qint64 afterBytes=existsAfter?after.size():-1;
+    const qint64 afterModified=existsAfter?after.lastModified().toMSecsSinceEpoch():-1;
+    const bool sameMetadata=existed==existsAfter&&beforeBytes==afterBytes&&beforeModified==afterModified;
+    qInfo().noquote()<<"WFS-OPT4.5 export-end"<<"runId="<<control.id
+        <<"outcome="<<(result.ok?"success":result.cancelled?"cancelled":"failed")
+        <<"elapsedMs="<<control.elapsedMs()<<"stage="<<stageName(control.stage.load())
+        <<"frames="<<control.frames.load()<<"totalFrames="<<control.totalFrames.load()
+        <<"cancelAccepted="<<(terminal==State::CancelRequested)<<"commitStarted="<<(terminal==State::Committing)
+        <<"published="<<control.committed<<"commitMs="<<control.commitMs
+        <<"workspaceCreated="<<control.workspaceCreated<<"workspacePresentAfter="<<control.workspacePresentAfter
+        <<"workspaceCleanupMs="<<control.workspaceCleanupMs
+        <<"estimatedPcmBytes="<<control.estimatedPcmBytes<<"decodedPcmBytes="<<control.decodedPcmBytes
+        <<"mixedPcmBytes="<<control.mixedPcmBytes<<"stagedBytes="<<control.stagedBytes
+        <<"saveAvailableBytes="<<control.saveAvailableBytes<<"destinationExistedBefore="<<existed
+        <<"destinationExistsAfter="<<existsAfter<<"destinationBytesBefore="<<beforeBytes
+        <<"destinationBytesAfter="<<afterBytes<<"destinationMetadataUnchanged="<<sameMetadata;
+    if(result.ok)result.profile+=QStringLiteral("\nOPT-4.5 | Run %1 | Workspace created %2 | Workspace present after cleanup %3"
+        " | Cleanup %4 ms | Commit %5 ms"
+        "\nEstimated PCM bytes %6 | Decoded PCM bytes %7 | Mixed PCM bytes %8"
+        " | Staged MP4 bytes %9 | Free bytes before save %10")
+        .arg(control.id).arg(control.workspaceCreated?QStringLiteral("yes"):QStringLiteral("no"))
+        .arg(control.workspacePresentAfter?QStringLiteral("yes"):QStringLiteral("no"))
+        .arg(control.workspaceCleanupMs).arg(control.commitMs).arg(control.estimatedPcmBytes)
+        .arg(control.decodedPcmBytes).arg(control.mixedPcmBytes).arg(control.stagedBytes).arg(control.saveAvailableBytes);
+    return result;
 }
 class ExportProgress final : public QDialog {
 public:
@@ -680,19 +805,44 @@ public:
         auto *timer=new QTimer(this);timer->setInterval(100);
         connect(timer,&QTimer::timeout,this,[this]{
             static const QStringList stages={"Inspecting sources","Decoding audio","Mixing Audio Tracks",
-                "Rendering and encoding video","Finalizing and verifying MP4","Saving output"};
-            bar_->setValue(control_->progress.load());
-            if(!control_->cancel.load())label_->setText(stages.value(control_->stage.load())+"...");
+                "Rendering and encoding video","Finalizing and verifying MP4","Saving output",
+                "Committing verified output","Finishing export"};
+            const auto state=control_->cancel.state();
+            const auto stage=control_->stage.load();
+            const auto value=control_->progress.load();
+            bar_->setValue(value);
+            cancel_->setEnabled(state==State::Working);
+            if(state==State::CancelRequested)label_->setText("Cancelling export...");
+            else if(state==State::Committing)label_->setText("Committing verified output...");
+            else if(state==State::Finished)label_->setText("Finishing export...");
+            else label_->setText(stages.value(stage)+"...");
             const qint64 frames=control_->frames.load(),total=control_->totalFrames.load();
             details_->setText(QString("Elapsed: %1 s | Frames: %2 / %3").arg(clock_.elapsed()/1000).arg(frames).arg(total));
+            const auto now=control_->elapsedMs();
+            if(now-lastHeartbeatMs_>=10000){
+                lastHeartbeatMs_=now;
+                qInfo().noquote()<<"WFS-OPT4.5 export-heartbeat"<<"runId="<<control_->id
+                    <<"elapsedMs="<<now<<"stage="<<stageName(stage)<<"frames="<<frames<<"totalFrames="<<total
+                    <<"progressPermille="<<value<<"lastProgressAgeMs="<<qMax<qint64>(0,now-control_->lastProgressMs.load())
+                    <<"gateState="<<int(state);
+            }
         });timer->start();
     }
     void reject() override{
-        control_->cancel.store(true);cancel_->setEnabled(false);label_->setText("Cancelling export...");
+        const bool accepted=control_->cancel.request();
+        const auto state=control_->cancel.state();
+        qInfo().noquote()<<"WFS-OPT4.5 export-cancel-request"<<"runId="<<control_->id
+            <<"elapsedMs="<<control_->elapsedMs()<<"accepted="<<accepted
+            <<"stage="<<stageName(control_->stage.load())<<"frames="<<control_->frames.load()
+            <<"gateState="<<int(state);
+        cancel_->setEnabled(false);
+        label_->setText(state==State::CancelRequested?"Cancelling export...":
+                        state==State::Committing?"Committing verified output...":"Finishing export...");
         // Keep the modal dialog alive until worker and child processes have stopped.
     }
 private:
     std::shared_ptr<Control> control_;QLabel *label_,*details_;QProgressBar *bar_;QPushButton *cancel_;QElapsedTimer clock_;
+    qint64 lastHeartbeatMs_=-10000;
 };
 }
 void runDialog(QWidget *parent,const Timeline &timeline,const QStringList &protectedPaths)
@@ -753,22 +903,28 @@ void runDialog(QWidget *parent,const Timeline &timeline,const QStringList &prote
             QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes)return;
         o.overwrite=true;
     }
-    auto control=std::make_shared<Control>();ExportProgress progressDialog(parent,control);
+    static std::atomic<quint64> nextRun{0};
+    auto control=std::make_shared<Control>(++nextRun);ExportProgress progressDialog(parent,control);
     QFutureWatcher<Result> watcher;
     QObject::connect(&watcher,&QFutureWatcher<Result>::finished,&progressDialog,&QDialog::accept);
     watcher.setFuture(QtConcurrent::run([o,timeline,protectedAll,control]{return execute(o,timeline,protectedAll,*control);}));
     if(!watcher.isFinished())progressDialog.exec();
     watcher.waitForFinished();const auto result=watcher.result();
+    qInfo().noquote()<<"WFS-OPT4.5 export-worker-joined"<<"runId="<<control->id
+        <<"elapsedMs="<<control->elapsedMs();
+    const QString cleanupWarning=control->workspacePresentAfter?
+        QStringLiteral("\n\nThe temporary export workspace is still present. Check the destination folder for .wfs-export-* after closing the export dialog."):QString{};
     if(result.ok){
         QString message="Export complete:\n"+o.output;
         if(result.heldFrames>0)message+=QString("\n\nHeld the last valid video frame for %1 output frame(s) at source ends. Audio and effect timing were preserved.").arg(result.heldFrames);
-        QMessageBox box(QMessageBox::Information,"Timeline Export",message,QMessageBox::Ok,parent);
+        QMessageBox box(QMessageBox::Information,"Timeline Export",message+cleanupWarning,QMessageBox::Ok,parent);
         box.setDetailedText(result.profile);
         auto *copy=box.addButton("Copy profile",QMessageBox::ActionRole);
         QObject::connect(copy,&QPushButton::clicked,&box,[&result]{QApplication::clipboard()->setText(result.profile);});
         box.setDefaultButton(QMessageBox::Ok);box.exec();
     }
-    else if(result.cancelled)QMessageBox::information(parent,"Timeline Export","Export cancelled. Destination was not replaced.");
-    else QMessageBox::critical(parent,"Timeline Export failed",result.error);
+    else if(result.cancelled)QMessageBox::information(parent,"Timeline Export",
+        QStringLiteral("Export cancelled. Destination was not replaced.")+cleanupWarning);
+    else QMessageBox::critical(parent,"Timeline Export failed",result.error+cleanupWarning);
 }
 }

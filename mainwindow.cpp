@@ -5219,6 +5219,12 @@ MainWindow::MainWindow(QWidget *parent)
             {"version",1},{"event",QString::fromLatin1(event)},
             {"seq",++session->sequence},{"elapsedMs",elapsed},{"sampleGapMs",gap},
             {"exportRunning",timelineExportRunning},{"importBusy",mediaImportBusy()},
+            {"qtRuntime",QString::fromLatin1(qVersion())},
+#ifdef NDEBUG
+            {"ndebug",true},
+#else
+            {"ndebug",false},
+#endif
             {"playerPlaying",player && player->playbackState()==QMediaPlayer::PlayingState}};
         qint64 mediaCount=0;
         for(int i=0;i<projectMediaList->count();++i)
