@@ -81,6 +81,9 @@ private:
     void refreshTimelineEffectCache(const WfsEffectPlan::Plan &plan);
     void applyTimelineEffects(const WfsEffectPlan::Plan &plan,qint64 position,bool spectrumReady);
     void resetTimelineSpectrum();
+    void resetTimelineSpectrumForSeek(qint64 target);
+    QJsonObject timelineRawCacheSnapshot() const;
+    bool timelineAnalysisSeekPending_=false;
     QVector<float> sampleTimelineSpectrum(qint64 position);
     WfsTimelineSpectrum::Bank timelineSpectrumBank;
     WfsTimelineOverlay::Bank timelineOverlayBank;

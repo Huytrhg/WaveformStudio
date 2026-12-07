@@ -5160,6 +5160,7 @@ MainWindow::MainWindow(QWidget *parent)
                 {"sourceAnalyzer",spectrumAnalyzer->resourceSnapshot()}};
             if(timelinePlayback)resetState.insert("playback",timelinePlayback->resourceSnapshot());
             if(timelineAudio)resetState.insert("timelineAudio",timelineAudio->resourceSnapshot());
+            resetState.insert("spectrumRawCache",timelineRawCacheSnapshot());
             qInfo().noquote()<<"WFS-OPT4.2a project-reset"
                 <<QString::fromUtf8(QJsonDocument(resetState).toJson(QJsonDocument::Compact));
 
@@ -5247,12 +5248,7 @@ MainWindow::MainWindow(QWidget *parent)
         if(timelinePlayback)snapshot.insert("playback",timelinePlayback->resourceSnapshot());
         if(timelineAudio)snapshot.insert("timelineAudio",timelineAudio->resourceSnapshot());
         if(spectrumAnalyzer)snapshot.insert("sourceAnalyzer",spectrumAnalyzer->resourceSnapshot());
-        const auto &raw=timelineSpectrumBank.rawProfile();
-        snapshot.insert("spectrumRawCache",QJsonObject{{"epoch",qint64(timelineSpectrumBank.rawEpoch())},
-            {"entries",qint64(timelineSpectrumBank.rawSize())},{"limit",qint64(WfsTimelineSpectrum::RawLimit)},
-            {"requests",qint64(raw.requests)},{"hits",qint64(raw.hits)},{"misses",qint64(raw.misses)},
-            {"evictions",qint64(raw.evictions)},{"accountingOk",raw.requests==raw.hits+raw.misses&&
-                raw.misses==raw.evictions+timelineSpectrumBank.rawSize()}});
+        snapshot.insert("spectrumRawCache",timelineRawCacheSnapshot());
         if(spectrumOverlay)snapshot.insert("preview",spectrumOverlay->projectPresentationSnapshot());
         snapshot.insert("playerSourcePresent",player && !player->source().isEmpty());
         snapshot.insert("sampleBuildMs",double(cost.nsecsElapsed())/1000000.0);
@@ -5830,6 +5826,12 @@ void MainWindow::refreshTimelineEffectCache(const WfsEffectPlan::Plan &plan)
 void MainWindow::applyTimelineEffects(const WfsEffectPlan::Plan &plan,qint64 position,bool spectrumReady)
 {
     if(!timelineEffectsActive)return;
+    const bool measureSeek=spectrumReady&&timelineAnalysisSeekPending_;
+    QElapsedTimer seekCost;
+    WfsTimelineSpectrum::RawProfile rawBefore{};
+    const auto measuredEpoch=timelineSpectrumBank.rawEpoch();
+    const auto measuredResponses=timelineSpectrumBank.responseResets();
+    if(measureSeek){rawBefore=timelineSpectrumBank.rawProfile();seekCost.start();}
     const auto active=plan.at(position);
     QVector<quint64> ids;ids.reserve(qsizetype(active.size()));
     for(const auto *item:active)ids.append(quint64(item->id));
@@ -5885,12 +5887,55 @@ void MainWindow::applyTimelineEffects(const WfsEffectPlan::Plan &plan,qint64 pos
         [this](std::uint64_t id){return timelineEffectCache.value(quint64(id));},spectrumReady);
     spectrumOverlay->setTimelineOverlayFrame(overlayFrame);
     spectrumDisplay->setTimelineOverlayFrame(overlayFrame);
+    // A synchronous UI observer could invalidate the bank; never subtract
+    // counters from different epochs or consume a newer seek's marker.
+    if(measureSeek&&timelineAnalysisSeekPending_&&measuredEpoch==timelineSpectrumBank.rawEpoch()&&
+       measuredResponses==timelineSpectrumBank.responseResets()){
+        timelineAnalysisSeekPending_=false;
+        const auto elapsedUs=seekCost.nsecsElapsed()/1000;
+        const auto &raw=timelineSpectrumBank.rawProfile();
+        qInfo().noquote()<<"WFS-OPT4.4d seek-effect-refresh"<<"timelineMs="<<position
+            <<"rawEpoch="<<timelineSpectrumBank.rawEpoch()
+            <<"responseResets="<<timelineSpectrumBank.responseResets()
+            <<"activeEffects="<<active.size()<<"spectrumLayers="<<layers.size()
+            <<"rawRequests="<<raw.requests-rawBefore.requests
+            <<"rawHits="<<raw.hits-rawBefore.hits<<"rawMisses="<<raw.misses-rawBefore.misses
+            <<"elapsedUs="<<elapsedUs<<"rawEntries="<<timelineSpectrumBank.rawSize();
+    }
+}
+
+QJsonObject MainWindow::timelineRawCacheSnapshot() const
+{
+    const auto &raw=timelineSpectrumBank.rawProfile();
+    return {{"epoch",qint64(timelineSpectrumBank.rawEpoch())},
+        {"responseResets",qint64(timelineSpectrumBank.responseResets())},
+        {"entries",qint64(timelineSpectrumBank.rawSize())},{"limit",qint64(WfsTimelineSpectrum::RawLimit)},
+        {"requests",qint64(raw.requests)},{"hits",qint64(raw.hits)},{"misses",qint64(raw.misses)},
+        {"evictions",qint64(raw.evictions)},{"accountingOk",raw.requests==raw.hits+raw.misses&&
+            raw.misses==raw.evictions+timelineSpectrumBank.rawSize()},
+        {"analysisSamplesReusable",timelineAudio&&timelineAudio->analysisSamplesReusable()}};
 }
 
 void MainWindow::resetTimelineSpectrum()
 {
+    timelineAnalysisSeekPending_=false;
     timelineSpectrumBank.reset();
     timelineOverlayBank.reset();
+}
+
+void MainWindow::resetTimelineSpectrumForSeek(qint64 target)
+{
+    const auto before=timelineSpectrumBank.rawSize();
+    const bool reusable=timelineAudio&&timelineAudio->analysisSamplesReusable();
+    if(reusable){
+        timelineSpectrumBank.resetResponses();
+        timelineOverlayBank.reset();
+    }else resetTimelineSpectrum();
+    timelineAnalysisSeekPending_=true;
+    qInfo().noquote()<<"WFS-OPT4.4d seek-analysis-reset"<<"timelineMs="<<target
+        <<"reuseAllowed="<<reusable<<"rawBefore="<<before
+        <<"rawAfter="<<timelineSpectrumBank.rawSize()<<"rawEpoch="<<timelineSpectrumBank.rawEpoch()
+        <<"responseResets="<<timelineSpectrumBank.responseResets();
 }
 QVector<float> MainWindow::sampleTimelineSpectrum(qint64 position)
 {

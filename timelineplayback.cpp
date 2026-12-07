@@ -210,6 +210,8 @@ void TimelinePlayback::resetForProject()
     // inactive. Project replacement needs a separate, unconditional reset.
     ++projectGeneration_;
     leave(false);
+    // Unconditional full reset, including projects replaced from Source mode.
+    window_->resetTimelineSpectrum();
     stopClockCompensation("project-reset");
     active_=false;running_=false;phase_=Phase::End;
     window_->timelineWidget->endPlaybackFollow();
@@ -299,7 +301,7 @@ void TimelinePlayback::seek(qint64 position,bool coalesce)
         }
         cancelPreload(true);
     }
-    window_->resetTimelineSpectrum();
+    window_->resetTimelineSpectrumForSeek(target);
     position_=target;seekRequestPosition_=target;seekRequestClock_=requestClock;
     spectrumClock_.invalidate();
     qInfo().noquote()<<"WFS-SEEK request"<<"timelineMs="<<target<<"coalesced="<<coalesce;

@@ -43,6 +43,12 @@ public:
     void sync(qint64 position,bool playing,float volume);
     QVector<float> spectrum(qint64 position);
     WfsTimelineFft::Bands spectrumBands(qint64 position);
+    // GUI-thread only. After an analysis read error, a prior raw window
+    // may contain missing samples; retry with a full cache reset on seeks.
+    bool analysisSamplesReusable() const {
+        const auto &stats=pcmBlocks_.stats();
+        return stats.readFailures==0&&stats.requestFailures==0;
+    }
     double linesLevel(qint64 start,qint64 position,int points);
     WfsLines::ActivityProfile linesProfile() const{return linesLevels_.profile();}
     // Read-only sampled backend clock; does not drive transport.
