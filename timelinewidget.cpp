@@ -2219,7 +2219,7 @@ bool TimelineWidget::deleteGroup(bool ripple)
         case E::LinkedLocked:
             return rejectEdit(tr("Unlock all affected tracks and linked partners. No clips were changed."));
         case E::Overlap:
-            return rejectEdit(tr("Ripple Delete would overlap another clip. No clips were changed."));
+            return rejectEdit(tr("Ripple Delete would overlap or reorder another clip. No clips were changed."));
         default:
             return rejectEdit(tr("Invalid selection or linked timing. No clips were changed."));
         }

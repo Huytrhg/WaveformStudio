@@ -176,7 +176,7 @@ inline Plan planSelection(const std::vector<Track> &tracks,const std::vector<Id>
                     merged.back().end=std::max(merged.back().end,g.end);
                 else merged.push_back(g);
             }
-            for(const auto &g:merged)sums.push_back(sums.back()+g.end-g.start);
+            for(const auto &g:merged)sums.push_back(sums.back()+(g.end-g.start));
         }
         Time before(Time at)const{
             const auto i=std::upper_bound(merged.begin(),merged.end(),at,
@@ -205,16 +205,21 @@ inline Plan planSelection(const std::vector<Track> &tracks,const std::vector<Id>
     };
     Plan result{Error::None,{}, {}};
     for(std::size_t t=0;t<tracks.size();++t){
-        std::vector<std::pair<Time,Time>> ranges;
+        struct Range {Time original,start,end;};
+        std::vector<Range> ranges;
         for(const auto &c:tracks[t].clips){
             if(removed.count(c.id)){result.changes.push_back({c.id,c.start,true});continue;}
             const Time delta=deltaFor(t,c);
             if(delta>c.start)return fail(Error::InvalidTimeline);
             if(delta && tracks[t].locked)return fail(c.linked?Error::LinkedLocked:Error::Locked);
-            ranges.emplace_back(c.start-delta,c.end-delta);
+            ranges.push_back({c.start,c.start-delta,c.end-delta});
             if(delta)result.changes.push_back({c.id,c.start-delta,false});
         }
-        if(!disjoint(ranges))return fail(Error::Overlap);
+        // Keep original chronological order as well as disjointness:
+        // a linked survivor must not leap over an unrelated earlier clip.
+        std::sort(ranges.begin(),ranges.end(),[](const Range &a,const Range &b){return a.original<b.original;});
+        for(std::size_t i=1;i<ranges.size();++i)
+            if(ranges[i].start<ranges[i-1].end)return fail(Error::Overlap);
     }
     return result;
 }

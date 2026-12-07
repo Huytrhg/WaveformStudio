@@ -78,6 +78,14 @@ int main(){
         model[1].clips[0].linked=99;
         expect(planSelection(model,{1,2},false).error==Error::InvalidTimeline,"invalid link atomic");
     }
+    {
+        // A linked pair must not leap over a stationary earlier clip even
+        // when the final intervals would be disjoint.
+        std::vector<Track> model={{false,{{1,0,0,4},{2,0,4,8},{3,4,10,11}}},
+            {false,{{5,0,6,7},{4,3,10,11}}}};
+        auto x=planSelection(model,{1,2},true);
+        expect(x.error==Error::Overlap&&x.changes.empty(),"linked survivor cannot reorder track");
+    }
     std::mt19937 rng(20261202);
     for(int n=0;n<5000;++n){
         Time len=1+rng()%5000,gap=1+rng()%5000,next=1+rng()%5000,later=1+rng()%5000;
