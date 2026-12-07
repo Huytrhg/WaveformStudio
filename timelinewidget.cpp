@@ -6,6 +6,7 @@
 #include "effectprojectstate.h"
 #include "animationeditor.h"
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
 #include <QDropEvent>
@@ -343,23 +344,83 @@ bool TimelineWidget::unlinkSelected()
 bool TimelineWidget::insertDroppedMedia(const QString &kind,const QString &path,const QString &name,qint64 length,
                                         bool hasAudio,int target,qint64 start)
 {
-    const bool pair=kind=="Video" && hasAudio;
-    if(mode!=Idle || !hasRoomFor(pair?2:1) || path.isEmpty() || length<=0 ||
-        !WfsProject::validText(path.toUtf8().toStdString()) || !WfsProject::validText(name.toUtf8().toStdString()) ||
-        target<0 || target>=tracks.size() || (kind!="Audio" && kind!="Video") || tracks[target].kind!=kind)
+    return insertDroppedMediaBatch({DroppedMedia{kind,path,name,length,hasAudio}},target,start);
+}
+
+bool TimelineWidget::insertDroppedMediaBatch(const QVector<DroppedMedia> &media,int target,qint64 start)
+{
+    if(mode!=Idle || media.isEmpty() || std::size_t(media.size())>WfsProject::MaxMedia ||
+       target<0 || target>=tracks.size() || tracks[target].locked ||
+       (tracks[target].kind!="Video" && tracks[target].kind!="Audio"))
         return rejectEdit(tr("Drop media onto a compatible unlocked track."));
-    Clip c;c.name=name;c.sourcePath=path;c.start=start;c.duration=length;c.sourceDuration=length;
+    const QString targetKind=tracks[target].kind;
+    bool matches=false;
+    int needed=0;
+    qint64 end=start;
+    for(const auto &m:media){
+        if((m.kind!="Video" && m.kind!="Audio") || m.path.isEmpty() ||
+           !WfsProject::validText(m.path.toUtf8().toStdString()) ||
+           !WfsProject::validText(m.name.toUtf8().toStdString()) ||
+           TimelineClipRules::validate({end,m.length,0,m.length})!=TimelineClipRules::Error::None ||
+           m.length>maxTime)
+            return rejectEdit(tr("Invalid media metadata or insufficient Timeline duration. No clips were added."));
+        matches|=m.kind==targetKind;
+        needed+=m.kind=="Video"&&m.hasAudio?2:1;
+        end+=m.length;
+    }
+    if(!matches || !hasRoomFor(needed))
+        return rejectEdit(tr("Choose a matching track with room for the selected media."));
+    // No signals/history while staging: roll back all clips, tracks and IDs
+    // on any conflict. The entire successful drop is one Undo step.
+    const auto beforeTracks=tracks;
+    const auto beforeDuration=duration;
+    const auto beforeNextId=nextClipId;
+    const int beforeTrack=selectedTrack,beforeClip=selectedClip;
     QString error;
-    if(!validPlacement(c,target,0,&error))return rejectEdit(error);
+    qint64 at=start;
+    for(const auto &m:media){
+        int destination=target;
+        if(m.kind!=targetKind){
+            destination=-1;
+            Clip candidate;candidate.start=at;candidate.duration=m.length;candidate.sourceDuration=m.length;
+            for(int i=0;i<tracks.size();++i)
+                if(tracks[i].kind==m.kind && validPlacement(candidate,i,0,nullptr)){destination=i;break;}
+            if(destination<0 && std::size_t(tracks.size())<WfsProject::MaxTracks){
+                QString label;int n=1;do{label=QString("%1 %2").arg(m.kind).arg(n++);}while(!trackNameAvailable(label));
+                destination=appendTrack(label,m.kind);
+            }
+        }
+        if(!insertDroppedMediaOne(m,destination,at,error)){
+            tracks=beforeTracks;duration=beforeDuration;nextClipId=beforeNextId;
+            selectedTrack=beforeTrack;selectedClip=beforeClip;
+            return rejectEdit(error+tr(" No clips were added."));
+        }
+        at+=m.length;
+    }
+    commitEdit();
+    return true;
+}
+
+bool TimelineWidget::insertDroppedMediaOne(const DroppedMedia &media,int target,qint64 start,QString &error)
+{
+    const bool pair=media.kind=="Video" && media.hasAudio;
+    if(target<0 || target>=tracks.size() || tracks[target].kind!=media.kind){
+        error=tr("No compatible track is available.");return false;
+    }
+    Clip c;c.name=media.name;c.sourcePath=media.path;c.start=start;c.duration=media.length;c.sourceDuration=media.length;
+    if(!validPlacement(c,target,0,&error))return false;
     int audioTrack=-1;
     Clip audio=c;
     if(pair){
         audio.name+=tr(" (Audio)");
+        if(!WfsProject::validText(audio.name.toUtf8().toStdString())){
+            error=tr("The linked Audio name is too long.");return false;
+        }
         for(int i=0;i<tracks.size();++i)if(tracks[i].kind=="Audio" && validPlacement(audio,i,0,nullptr)){
             audioTrack=i;break;
         }
         if(audioTrack<0){
-            if(std::size_t(tracks.size())>=WfsProject::MaxTracks)return rejectEdit(tr("No available Audio track."));
+            if(std::size_t(tracks.size())>=WfsProject::MaxTracks){error=tr("No available Audio track.");return false;}
             QString label;int n=1;do{label=QString("Audio %1").arg(n++);}while(!trackNameAvailable(label));
             audioTrack=appendTrack(label,"Audio");
         }
@@ -372,8 +433,7 @@ bool TimelineWidget::insertDroppedMedia(const QString &kind,const QString &path,
         tracks[audioTrack].clips.append(audio);
     }
     tracks[target].clips.append(c);selectedTrack=target;selectedClip=int(tracks[target].clips.size())-1;
-    duration=qMax(duration,qMin(maxTime,start+length+10000));
-    commitEdit();
+    duration=qMax(duration,qMin(maxTime,start+media.length+10000));
     return true;
 }
 
@@ -636,14 +696,15 @@ bool TimelineWidget::setEffectClipProperties(quint64 id,const QJsonObject &prope
 }
 void TimelineWidget::dragEnterEvent(QDragEnterEvent *event)
 {
-    if(event->mimeData()->hasFormat("application/x-wfs-effect") || event->mimeData()->hasFormat("application/x-wfs-media")){
+    if(event->mimeData()->hasFormat("application/x-wfs-effect") || event->mimeData()->hasFormat("application/x-wfs-media") ||
+       event->mimeData()->hasFormat("application/x-wfs-media-list")){
         suspendFollow("timeline-drop");event->acceptProposedAction();
     }
 }
 void TimelineWidget::dragMoveEvent(QDragMoveEvent *event)
 {
     const int track=trackAt(int(event->position().y()));
-    if(event->mimeData()->hasFormat("application/x-wfs-media") && track>=0 && !tracks[track].locked &&
+    if((event->mimeData()->hasFormat("application/x-wfs-media") || event->mimeData()->hasFormat("application/x-wfs-media-list")) && track>=0 && !tracks[track].locked &&
         (tracks[track].kind=="Video" || tracks[track].kind=="Audio") && event->position().x()>=labelW){event->acceptProposedAction();return;}
     if(event->mimeData()->hasFormat("application/x-wfs-effect") && track>=0 &&
        (tracks[track].kind=="Spectrum" || tracks[track].kind=="Overlay") &&
@@ -652,12 +713,34 @@ void TimelineWidget::dragMoveEvent(QDragMoveEvent *event)
 }
 void TimelineWidget::dropEvent(QDropEvent *event)
 {
-    if(event->mimeData()->hasFormat("application/x-wfs-media")){
-        const auto bytes=event->mimeData()->data("application/x-wfs-media");
+    if(event->mimeData()->hasFormat("application/x-wfs-media") || event->mimeData()->hasFormat("application/x-wfs-media-list")){
         const int track=trackAt(int(event->position().y()));
-        if(bytes.size()<=131072 && track>=0 && event->position().x()>=labelW){
-            emit mediaDropRequested(QString::fromUtf8(bytes),track,xToTime(event->position().x()));event->acceptProposedAction();
+        if(mode!=Idle || track<0 || tracks[track].locked || event->position().x()<labelW ||
+           (tracks[track].kind!="Video" && tracks[track].kind!="Audio")){event->ignore();return;}
+        QStringList paths;
+        if(event->mimeData()->hasFormat("application/x-wfs-media-list")){
+            const auto bytes=event->mimeData()->data("application/x-wfs-media-list");
+            if(bytes.size()>4*1024*1024){event->ignore();return;}
+            QJsonParseError error;
+            const auto doc=QJsonDocument::fromJson(bytes,&error);
+            if(error.error!=QJsonParseError::NoError || !doc.isArray() ||
+               std::size_t(doc.array().size())>WfsProject::MaxMedia){event->ignore();return;}
+            QSet<QString> seen;
+            const auto array=doc.array();
+            for(const auto &value:array){
+                const auto path=value.toString();
+                if(!value.isString() || !WfsProject::validText(path.toUtf8().toStdString()) || seen.contains(path)){
+                    event->ignore();return;
+                }
+                seen.insert(path);paths.append(path);
+            }
+        }else{
+            const auto bytes=event->mimeData()->data("application/x-wfs-media");
+            if(bytes.size()>131072){event->ignore();return;}
+            paths.append(QString::fromUtf8(bytes));
         }
+        if(paths.isEmpty() || paths.first().isEmpty()){event->ignore();return;}
+        emit mediaDropRequested(paths,track,xToTime(event->position().x()));event->acceptProposedAction();
         return;
     }
     const auto bytes=event->mimeData()->data("application/x-wfs-effect");

@@ -11,6 +11,8 @@
 #include <QPoint>
 #include <QCursor>
 #include <QHash>
+#include <QSet>
+#include <QStringList>
 #include <QJsonObject>
 #include "projectrules.h"
 #include "timelinealignment.h"
@@ -71,6 +73,8 @@ public:
     bool unlinkSelected();
     bool insertDroppedMedia(const QString &kind,const QString &path,const QString &name,qint64 length,
                             bool hasAudio,int target,qint64 start);
+    struct DroppedMedia { QString kind,path,name; qint64 length=0; bool hasAudio=false; };
+    bool insertDroppedMediaBatch(const QVector<DroppedMedia> &media,int target,qint64 start);
     bool addEffectClip(const QString &type,const QString &name,const QJsonObject &properties,
                        qint64 start,qint64 length,int target=-1);
     struct EffectSelection {
@@ -156,7 +160,7 @@ signals:
     void cutModeChanged(bool enabled);
     void seekRequested(qint64 position);
     void scrubRequested(qint64 position);
-    void mediaDropRequested(const QString &path,int track,qint64 start);
+    void mediaDropRequested(const QStringList &paths,int track,qint64 start);
     void effectClipAdded(qint64 start);
     void historyChanged(bool canUndo, bool canRedo);
     void selectedClipChanged();
@@ -235,6 +239,7 @@ private:
     bool insertClipCopy(int track, Clip clip);
     bool insertLinkedCopies(int target,Clip primary,Clip partner,const QString &kind,int preferred=-1);
     void snapDrag();
+    bool insertDroppedMediaOne(const DroppedMedia &media,int target,qint64 start,QString &error);
     void updateAlignmentGuides();
     bool insertMedia(int track, const QString &path, const QString &name, qint64 duration,
                      bool sourceKnown);
