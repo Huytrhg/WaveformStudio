@@ -5,6 +5,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <map>
+#include <unordered_set>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -108,6 +110,109 @@ inline Plan plan(const std::vector<Track> &tracks,std::size_t target,Id selected
             if(c.start<delta)return fail(Error::InvalidTimeline);
             ranges.emplace_back(c.start-delta,c.end-delta);
             result.changes.push_back({c.id,c.start-delta,false});
+        }
+        if(!disjoint(ranges))return fail(Error::Overlap);
+    }
+    return result;
+}
+
+// Multi-clip Delete/Ripple Delete. Close the removal set over reciprocal
+// links first. For each affected track, ripple only over removed intervals.
+// A surviving linked pair uses the union of both tracks' removed intervals,
+// so the same time span is never subtracted twice and A/V stays in sync.
+// Unselected tracks do not ripple except for their affected linked partners.
+// Reject an impossible placement rather than moving unrelated clips.
+inline Plan planSelection(const std::vector<Track> &tracks,const std::vector<Id> &selected,bool ripple)
+{
+    const auto fail=[](Error e){return Plan{e,{}, {}};};
+    if(selected.empty())return fail(Error::InvalidTarget);
+    struct Ref {std::size_t track;const Clip *clip;};
+    std::unordered_map<Id,Ref> refs;
+    const auto disjoint=[](std::vector<std::pair<Time,Time>> &ranges){
+        std::sort(ranges.begin(),ranges.end());
+        for(std::size_t i=1;i<ranges.size();++i)
+            if(ranges[i].first<ranges[i-1].second)return false;
+        return true;
+    };
+    for(std::size_t t=0;t<tracks.size();++t){
+        std::vector<std::pair<Time,Time>> ranges;
+        for(const auto &c:tracks[t].clips){
+            if(!c.id||c.start<0||c.end<=c.start||!refs.emplace(c.id,Ref{t,&c}).second)
+                return fail(Error::InvalidTimeline);
+            ranges.emplace_back(c.start,c.end);
+        }
+        if(!disjoint(ranges))return fail(Error::InvalidTimeline);
+    }
+    for(const auto &entry:refs){
+        const auto &c=*entry.second.clip;
+        if(!c.linked)continue;
+        const auto p=refs.find(c.linked);
+        if(p==refs.end()||p->second.track==entry.second.track||p->second.clip->linked!=c.id||
+           p->second.clip->start!=c.start||p->second.clip->end!=c.end)
+            return fail(Error::InvalidTimeline);
+    }
+    std::unordered_set<Id> removed;
+    for(const auto id:selected){
+        const auto p=refs.find(id);
+        if(p==refs.end())return fail(Error::InvalidTarget);
+        removed.insert(id);
+        if(p->second.clip->linked)removed.insert(p->second.clip->linked);
+    }
+    std::vector<std::vector<Gap>> intervals(tracks.size());
+    for(std::size_t t=0;t<tracks.size();++t)for(const auto &c:tracks[t].clips){
+        if(!removed.count(c.id))continue;
+        if(tracks[t].locked)return fail(c.linked?Error::LinkedLocked:Error::Locked);
+        if(ripple)intervals[t].push_back({c.start,c.end});
+    }
+    // Prefix lengths of merged intervals; query O(log n). Cache per
+    // track and per unordered pair of tracks, not per surviving clip.
+    struct Prefix {
+        std::vector<Gap> merged;
+        std::vector<Time> sums{0};
+        explicit Prefix(std::vector<Gap> ranges){
+            std::sort(ranges.begin(),ranges.end(),[](const Gap &a,const Gap &b){return a.start<b.start;});
+            for(const auto &g:ranges){
+                if(!merged.empty() && g.start<=merged.back().end)
+                    merged.back().end=std::max(merged.back().end,g.end);
+                else merged.push_back(g);
+            }
+            for(const auto &g:merged)sums.push_back(sums.back()+g.end-g.start);
+        }
+        Time before(Time at)const{
+            const auto i=std::upper_bound(merged.begin(),merged.end(),at,
+                [](Time value,const Gap &g){return value<g.end;});
+            return sums[std::size_t(i-merged.begin())];
+        }
+    };
+    std::vector<Prefix> local;
+    local.reserve(tracks.size());
+    for(const auto &v:intervals)local.emplace_back(v);
+    std::map<std::pair<std::size_t,std::size_t>,Prefix> paired;
+    const auto deltaFor=[&](std::size_t t,const Clip &c)->Time{
+        if(!ripple)return 0;
+        if(!c.linked)return local[t].before(c.start);
+        const auto other=refs.at(c.linked).track;
+        if(intervals[other].empty())return local[t].before(c.start);
+        if(intervals[t].empty())return local[other].before(c.start);
+        const auto key=std::make_pair(std::min(t,other),std::max(t,other));
+        auto p=paired.find(key);
+        if(p==paired.end()){
+            auto combined=intervals[t];
+            combined.insert(combined.end(),intervals[other].begin(),intervals[other].end());
+            p=paired.emplace(key,Prefix(std::move(combined))).first;
+        }
+        return p->second.before(c.start);
+    };
+    Plan result{Error::None,{}, {}};
+    for(std::size_t t=0;t<tracks.size();++t){
+        std::vector<std::pair<Time,Time>> ranges;
+        for(const auto &c:tracks[t].clips){
+            if(removed.count(c.id)){result.changes.push_back({c.id,c.start,true});continue;}
+            const Time delta=deltaFor(t,c);
+            if(delta>c.start)return fail(Error::InvalidTimeline);
+            if(delta && tracks[t].locked)return fail(c.linked?Error::LinkedLocked:Error::Locked);
+            ranges.emplace_back(c.start-delta,c.end-delta);
+            if(delta)result.changes.push_back({c.id,c.start-delta,false});
         }
         if(!disjoint(ranges))return fail(Error::Overlap);
     }

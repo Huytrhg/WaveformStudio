@@ -612,8 +612,8 @@ void TimelineWidget::selectGapAt(int track,qint64 at)
 
 bool TimelineWidget::rippleDeleteSelectedClip()
 {
-    if(!groupIds_.isEmpty())return rejectEdit(tr("Select one clip for this command. Multiple selection supports group movement."));
     if(mode!=Idle)return rejectEdit(tr("Finish the Timeline gesture first."));
+    if(!groupIds_.isEmpty())return deleteGroup(true);
     if(selectionValid())return applyRipple(selectedTrack,selectionId(),0);
     if(selectedGap_)return rippleDeleteGap(selectedTrack,selectedGap_->start);
     return rejectEdit(tr("Select a clip or an empty gap between clips first."));
@@ -2202,10 +2202,54 @@ void TimelineWidget::mouseReleaseEvent(QMouseEvent *event)
     endDrag(true); event->accept();
 }
 
+bool TimelineWidget::deleteGroup(bool ripple)
+{
+    if(mode!=Idle || groupIds_.isEmpty() || !selectionValid())return false;
+    std::vector<WfsRipple::Track> model;
+    model.reserve(std::size_t(tracks.size()));
+    for(int t=0;t<tracks.size();++t)model.push_back(rippleTrack(t));
+    std::vector<WfsRipple::Id> ids;
+    ids.reserve(std::size_t(groupIds_.size()));
+    for(const auto id:groupIds_)ids.push_back(id);
+    const auto edit=WfsRipple::planSelection(model,ids,ripple);
+    if(!edit){
+        using E=WfsRipple::Error;
+        switch(edit.error){
+        case E::Locked:
+        case E::LinkedLocked:
+            return rejectEdit(tr("Unlock all affected tracks and linked partners. No clips were changed."));
+        case E::Overlap:
+            return rejectEdit(tr("Ripple Delete would overlap another clip. No clips were changed."));
+        default:
+            return rejectEdit(tr("Invalid selection or linked timing. No clips were changed."));
+        }
+    }
+    std::unordered_map<WfsRipple::Id,WfsRipple::Change> changes;
+    for(const auto &c:edit.changes)changes.emplace(c.id,c);
+    // Stage all removals and moves, preserving the remaining clip payloads
+    // (source timing, fades, animation, effects and links). Publish once.
+    auto next=tracks;
+    for(auto &track:next){
+        const auto &before=std::as_const(track.clips);
+        if(std::none_of(before.cbegin(),before.cend(),[&](const Clip &c){return changes.count(c.id)!=0;}))continue;
+        QVector<Clip> kept;kept.reserve(before.size());
+        for(const auto &c:before){
+            const auto action=changes.find(c.id);
+            if(action!=changes.end() && action->second.remove)continue;
+            kept.append(c);
+            if(action!=changes.end())kept.last().start=qint64(action->second.start);
+        }
+        track.clips.swap(kept);
+    }
+    tracks.swap(next);
+    selectedClip=-1;groupIds_.clear();selectedGap_.reset();
+    commitEdit();return true;
+}
+
 void TimelineWidget::deleteSelectedClip()
 {
-    if(!groupIds_.isEmpty()){rejectEdit(tr("Select one clip for deletion."));return;}
     if (mode != Idle || !selectionValid()) return;
+    if(!groupIds_.isEmpty()){deleteGroup(false);return;}
     if (tracks[selectedTrack].locked) { emit editRejected(tr("Unlock this track before deleting its clip.")); return; }
     const auto id=tracks[selectedTrack].clips[selectedClip].linkedId;
     if(id){int t=-1,i=-1;if(!locateClip(id,t,i) || tracks[t].locked){emit editRejected(tr("Unlock both linked tracks before deleting."));return;}
@@ -2317,6 +2361,21 @@ void TimelineWidget::contextMenuEvent(QContextMenuEvent *event)
             commitEdit();
         }
         event->accept(); return;
+    }
+    // Right-click inside the existing selection must not collapse it.
+    if(!groupIds_.isEmpty() && groupIds_.contains(tracks[track].clips[clip].id)){
+        const auto ids=groupIds_;
+        QMenu menu(this);
+        auto *remove=menu.addAction(tr("Delete Selected Clips"));
+        remove->setShortcut(QKeySequence::Delete);
+        auto *ripple=menu.addAction(tr("Ripple Delete Selected Clips"));
+        ripple->setShortcut(QKeySequence(QStringLiteral("Shift+Delete")));
+        const auto *chosen=menu.exec(event->globalPos());
+        if(mode==Idle && groupIds_==ids){
+            if(chosen==remove)deleteGroup(false);
+            else if(chosen==ripple)deleteGroup(true);
+        }
+        event->accept();return;
     }
     selectClip(track,clip);
     QMenu menu(this);

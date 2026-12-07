@@ -1253,3 +1253,6 @@ See docs/OPT4_5_LONG_PLAYBACK_EXPORT.md. Candidate 3276855d3b0ec2af12f41ef46b7be
 
 ## OPT-4.6 — Diagnostics Lifecycle Cleanup — 2026-12-07
 User authorized the targeted maintenance after OPT-4 functional acceptance at 3276855. L1–L6 user PASS on long Debug workload; Release regression F1–F4 confirmed, F5 functional PASS but six late heartbeats, F6 two startup closed-device reads. Long Debug playback/export (>35 min, 63380 frames); Release short retry and overwrite SHA-256 identical; no audible/visible interruption reported. Keep 3276855 as rollback. See OPT4_6_DIAGNOSTICS_LIFECYCLE.md for scope, changes and D1–D5 Release acceptance. Candidate requires build and runtime validation; OPT-5 not started.
+
+## Pre-OPT5 — Multi-clip Delete & Ripple Delete
+User confirmed Release 5c37be0 U1–U5 PASS including Undo/Redo, linked AV, track locks, Save/Open, playback and export. User requested group Delete/Ripple Delete. See docs/PRE_OPT5_MULTI_DELETE.md. New candidate requires M1–M4 Windows validation; OPT-5.1 not started.

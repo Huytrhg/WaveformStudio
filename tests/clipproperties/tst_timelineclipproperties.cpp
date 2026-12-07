@@ -29,6 +29,47 @@ private:
     }
 
 private slots:
+
+    void multiDeleteAndRippleDelete()
+    {
+        TimelineWidget w;w.show();QApplication::processEvents();
+        using M=TimelineWidget::DroppedMedia;
+        QVERIFY(w.insertDroppedMediaBatch({M{"Video","a.mp4","A",2000,true},M{"Video","b.mp4","B",2000,true},
+            M{"Video","c.mp4","C",2000,true},M{"Video","d.mp4","D",2000,true}},0,0));
+        const auto selectTwo=[&]{
+            w.selectClip(0,0);
+            QTest::mouseClick(&w,Qt::LeftButton,Qt::ControlModifier,QPoint(356,91)); // C audio at 5s.
+        };
+        selectTwo();
+        QTest::keyClick(&w,Qt::Key_Delete);
+        QCOMPARE(w.clipCount(0),2);QCOMPARE(w.clipCount(1),2);
+        QCOMPARE(w.clipProperties(0,0).start,2000LL);QCOMPARE(w.clipProperties(0,1).start,6000LL);
+        w.undo();QCOMPARE(w.clipCount(0),4);QCOMPARE(w.clipCount(1),4);
+        w.redo();QCOMPARE(w.clipCount(0),2);w.undo();
+        selectTwo();
+        QTest::keyClick(&w,Qt::Key_Delete,Qt::ShiftModifier);
+        QCOMPARE(w.clipCount(0),2);QCOMPARE(w.clipCount(1),2);
+        QCOMPARE(w.clipProperties(0,0).start,0LL);QCOMPARE(w.clipProperties(1,0).start,0LL);
+        QCOMPARE(w.clipProperties(0,1).start,2000LL);QCOMPARE(w.clipProperties(1,1).start,2000LL);
+        WfsProject::Document doc;doc.timeline=w.projectTimeline();QVERIFY(WfsProject::validate(doc));
+        w.undo();QCOMPARE(w.clipCount(0),4);QCOMPARE(w.clipCount(1),4);
+        w.redo();QCOMPARE(w.clipCount(0),2);
+    }
+    void lockedMultiDeleteIsAtomic()
+    {
+        TimelineWidget w;w.show();QApplication::processEvents();
+        using M=TimelineWidget::DroppedMedia;
+        QVERIFY(w.insertDroppedMediaBatch({M{"Video","a.mp4","A",2000,true},M{"Video","b.mp4","B",2000,true}},0,0));
+        QTest::mouseClick(&w,Qt::LeftButton,Qt::NoModifier,QPoint(60,91));
+        w.selectClip(0,0);
+        QTest::mouseClick(&w,Qt::LeftButton,Qt::ControlModifier,QPoint(260,49));
+        QSignalSpy rejected(&w,&TimelineWidget::editRejected);
+        QTest::keyClick(&w,Qt::Key_Delete);
+        QTest::keyClick(&w,Qt::Key_Delete,Qt::ShiftModifier);
+        QCOMPARE(rejected.count(),2);QCOMPARE(w.clipCount(0),2);QCOMPARE(w.clipCount(1),2);
+        w.undo(); // Undo only the lock; neither failed deletion created a step.
+        QCOMPARE(w.clipCount(0),2);QVERIFY(!w.clipProperties(1,0).locked);
+    }
     void timelineUsesFullWidthWithoutInspector()
     {
         QWidget host;auto *layout=new QVBoxLayout(&host);auto *scroll=new QScrollArea(&host);
