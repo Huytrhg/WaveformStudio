@@ -274,6 +274,7 @@ private:
     void endDrag(bool commit);
     void resetDrag();
     void deleteSelectedClip();
+    bool deleteGroup(bool ripple);
     void recordHistory();
     void restoreHistoryState();
     bool modelMatches(const State &state) const;
