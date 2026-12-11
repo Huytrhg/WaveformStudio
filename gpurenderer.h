@@ -6,7 +6,6 @@
 #include <QRectF>
 #include <QColor>
 #include <QVector>
-#include <functional>
 
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
@@ -30,9 +29,6 @@ class GpuRenderer final
 {
 public:
     static GpuRenderer &instance();
-    // OPT-5.1: isolated, synchronous synthetic export feasibility probe.
-    // Never shares the GUI preview renderer or feeds pixels to the encoder.
-    static QString exportFeasibilityProbe(int width,int height,const std::function<bool()> &cancelled);
     bool initialize();
     bool isAvailable() const;
     bool isHardwareAccelerated() const;
