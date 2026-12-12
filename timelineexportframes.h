@@ -87,9 +87,25 @@ public:
             }
     }
     bool needsBands(qint64 pos) const {return !effects_.at(pos).empty();}
+    // Cheap, side-effect-free preflight for the worker's one-frame lookahead.
+    // composeImpl independently rechecks the actual paint/storage eligibility.
+    bool wantsDisposableBackground(std::uint64_t videoId,qint64 pos)const{
+        if(!enableFastPath_||canvasAnalysis_.enabled())return false;
+        const auto video=videos_.find(videoId);
+        if(video!=videos_.end() && !(WfsAnimation::videoAt(video->second.animation,
+                pos-video->second.timing.start,video->second.timing.duration)==WfsAnimation::VideoFrame{}))
+            return false;
+        const auto active=effects_.at(pos);
+        if(active.empty())return false; // Existing direct path already avoids a copy.
+        for(const auto *item:active)
+            if(item->type=="AudioZoom"||item->type=="AudioShake"||item->type=="ExposurePulse")return false;
+        return true;
+    }
     qint64 directFrames() const{return directFrames_;}
     qint64 fastBackgroundFrames() const{return fastBackgroundFrames_;}
     qint64 fittedBackgroundFrames() const{return fittedBackgroundFrames_;}
+    qint64 disposableBackgroundFrames()const{return disposableBackgroundFrames_;}
+    qint64 disposableDetachedFrames()const{return disposableDetachedFrames_;}
     const WfsExportBackground::Writes &fittedWrites()const{return fittedWrites_;}
     qint64 canvasAllocations() const{return canvasAllocations_;}
     qint64 canvasReuses() const{return canvasReuses_;}
@@ -120,10 +136,19 @@ public:
                           const BandSampleAt &sampleAt,const WfsTimelineSpectrum::LinesLevelAt &linesLevelAt={}){
         return composeImpl(source,videoId,pos,knownOpaque,sampleAt,linesLevelAt);
     }
+    // ONLY for exclusive, disposable decoder storage. The successor must
+    // already be complete and pristine. The caller keeps the backing bytes
+    // alive and does not read/swap/reuse them until BOTH images are destroyed
+    // after synchronous encoder.send(). Never call this for a held frame.
+    QImage composeDisposableSampled(QImage &source,std::uint64_t videoId,qint64 pos,bool knownOpaque,
+                          const BandSampleAt &sampleAt,const WfsTimelineSpectrum::LinesLevelAt &linesLevelAt={}){
+        return composeImpl(source,videoId,pos,knownOpaque,sampleAt,linesLevelAt,&source);
+    }
 private:
     template<class Sample>
     QImage composeImpl(const QImage &source,std::uint64_t videoId,qint64 pos,bool knownOpaque,
-                       Sample &&sample,const WfsTimelineSpectrum::LinesLevelAt &linesLevelAt){
+                       Sample &&sample,const WfsTimelineSpectrum::LinesLevelAt &linesLevelAt,
+                       QImage *disposable=nullptr){
         using WfsExportProfile::Scope;
         using WfsExportProfile::Stage;
         Scope composeTiming(profile_,Stage::Compose);
@@ -174,6 +199,13 @@ private:
             WfsExportBackground::centered(size_.width(),size_.height(),source.width(),source.height()):
             WfsExportBackground::Layout{};
         const bool fittedBackground=fittedLayout.valid();
+        // In-place painting is opt-in at the call site, never inferred from
+        // QImage::isDetached alone (a const external view can be detached).
+        const bool consumeBackground=disposable && disposable==&source && fastBackground &&
+            !canvasAnalysis_.enabled() && disposable->isDetached() &&
+            source.bytesPerLine()==qsizetype(size_.width())*4 &&
+            source.sizeInBytes()==qsizetype(size_.width())*size_.height()*4;
+        const auto *originalStorage=consumeBackground?source.constBits():nullptr;
         const bool probeFrame=canvasAnalysis_.enabled() && fastBackground && active.size()==1 &&
             active.front().item->type=="Spectrum" && number(active.front().properties,"VisualMode")==0 &&
             size_.width()>=2 && size_.height()>=2 && size_.width()<=1920 && size_.height()<=1080 &&
@@ -185,13 +217,18 @@ private:
         // profile; do not conflate them with the nested Canvas total.
         {
             Scope storage(profile_,Stage::CanvasStorage);
-            if(canvasBuffer_.isNull() || !canvasBuffer_.isDetached()){
-                canvasBuffer_=QImage(size_,QImage::Format_RGBA8888);
-                ++canvasAllocations_;
-            }else ++canvasReuses_;
-            if(canvasBuffer_.isNull())throw QStringLiteral("Cannot allocate export frame.");
+            if(!consumeBackground){
+                if(canvasBuffer_.isNull() || !canvasBuffer_.isDetached()){
+                    canvasBuffer_=QImage(size_,QImage::Format_RGBA8888);
+                    ++canvasAllocations_;
+                }else ++canvasReuses_;
+                if(canvasBuffer_.isNull())throw QStringLiteral("Cannot allocate export frame.");
+            }
         }
-        if(fastBackground){
+        if(consumeBackground){
+            // Already contains the entire opaque background. No fill, copy,
+            // or source-image draw; all effects below use the same painter.
+        }else if(fastBackground){
             Scope copy(profile_,Stage::CanvasCopy);
             // Existing fastBackground eligibility and exclusive owned storage
             // are unchanged. Contiguous copy additionally requires tightly
@@ -242,7 +279,7 @@ private:
             Scope fill(profile_,Stage::CanvasFill);
             canvasBuffer_.fill(Qt::black);
         }
-        QImage &image=canvasBuffer_;
+        QImage &image=consumeBackground?*disposable:canvasBuffer_;
         Scope painterBegin(profile_,Stage::PainterBegin);
         QPainter p(&image);p.setRenderHint(QPainter::Antialiasing);p.setRenderHint(QPainter::SmoothPixmapTransform);
         const QRectF canvas(QPointF(0,0),QSizeF(size_));
@@ -326,6 +363,12 @@ private:
         }
         spectra_.retain(present);
         WfsExportProfile::timed(profile_,Stage::PainterEnd,[&]{p.end();});
+        if(consumeBackground){
+            ++disposableBackgroundFrames_;
+            // A platform paint engine may detach even an exclusive external
+            // image. Output is still valid, but do not claim avoided copies.
+            if(image.constBits()!=originalStorage)++disposableDetachedFrames_;
+        }
         if(analysisLayer){
             Scope probe(profile_,Stage::CanvasAnalysis);
             canvasAnalysis_.sample(source,image,*analysisLayer);
@@ -357,6 +400,7 @@ private:
     bool enableFittedBackground_=false;
     qint64 fittedBackgroundFrames_=0;
     WfsExportBackground::Writes fittedWrites_;
+    qint64 disposableBackgroundFrames_=0,disposableDetachedFrames_=0;
 
 };
 
@@ -442,6 +486,97 @@ inline FittedBackgroundParity verifyFittedBackground(const QSize &size,const std
         if(eligible!=(i<4)||a.size()!=size||b.size()!=size||
            a.format()!=QImage::Format_RGBA8888||b.format()!=a.format()){
             r.status=QStringLiteral("route-or-layout-mismatch");r.failedCase=i;return r;
+        }
+        for(int y=0;y<h;++y)
+            if(std::memcmp(a.constScanLine(y),b.constScanLine(y),std::size_t(w)*4)!=0){
+                r.status=QStringLiteral("pixel-mismatch");r.failedCase=i;return r;
+            }
+        ++r.exact;
+    }
+    r.status=QStringLiteral("pass");return r;
+}
+
+struct DisposableBackgroundParity {
+    static constexpr int Cases=12;
+    QString status=QStringLiteral("not-run");
+    int compared=0,exact=0,inPlace=0,failedCase=-1;
+    bool passed()const{return status==QStringLiteral("pass")&&compared==Cases&&exact==Cases&&inPlace==4;}
+    QString summary()const{
+        return QStringLiteral("status=%1 | exact=%2/%3 | in-place cases=%4/4 | failedCase=%5")
+            .arg(status).arg(exact).arg(compared).arg(inPlace).arg(failedCase);
+    }
+};
+// Compare the actual reference and disposable FrameComposer using mutable
+// external RGBA storage, not an independently approximated renderer.
+inline DisposableBackgroundParity verifyDisposableBackground(const QSize &size,bool fitted,
+                                                const std::function<bool()> &cancelled){
+    DisposableBackgroundParity r;
+    const int w=size.width(),h=size.height();
+    if(w<32||h<32||w>3840||h>2160||w%2||h%2){
+        r.status=QStringLiteral("unsupported-size");return r;
+    }
+    if(cancelled()){r.status=QStringLiteral("cancelled");return r;}
+    auto doc=WfsProject::emptyDocument();
+    const auto effect=[](std::uint64_t id,const char *type,qint64 start,qint64 duration,int mode=0){
+        WfsProject::Clip clip;clip.id=id;clip.name=type;clip.effectType=type;
+        clip.timing={start,duration,0,0};
+        auto props=WfsEffects::defaultProperties();
+        props["VisualMode"]=mode;props["GlowPercent"]=35;props["PeakHoldEnabled"]=1;
+        props["BokehCount"]=4;props["BokehAudioReactive"]=0;
+        clip.effectJson=QJsonDocument(props).toJson(QJsonDocument::Compact).toStdString();
+        return clip;
+    };
+    doc.timeline.tracks[2].clips={effect(1,"Spectrum",0,100,0),effect(5,"Spectrum",100,50,1),
+        effect(6,"Spectrum",150,50,3),effect(7,"Spectrum",200,1800,0)};
+    doc.timeline.tracks[3].clips={effect(2,"Bokeh",0,1000),effect(3,"AudioZoom",1000,1000)};
+    WfsProject::Clip video;video.id=4;video.name="Video";video.path="fixture.mp4";
+    video.timing={0,2000,0,2000};
+    video.animation.curves["VideoScale"]={{0,75,0},{10000,75,0}};
+    doc.timeline.tracks[0].clips={video};
+    FrameComposer ref(size,30,doc.timeline,nullptr,true,false,true,false,fitted);
+    FrameComposer opt(size,30,doc.timeline,nullptr,true,false,true,false,fitted);
+    const FrameComposer::BandSampleAt sample=[](qint64 at){
+        QVector<float> bands(64);
+        for(int j=0;j<64;++j)bands[j]=float((at/13+j*23)%101)/100;
+        return WfsTimelineSpectrum::fromVector(bands);
+    };
+    const WfsTimelineSpectrum::LinesLevelAt activity=[](qint64,qint64,int){return 0.5;};
+    for(int i=0;i<DisposableBackgroundParity::Cases;++i){
+        if(cancelled()){r.status=QStringLiteral("cancelled");return r;}
+        const QSize inputSize=i==6?QSize(w-2*(w/3),h):size;
+        QImage pattern(inputSize,QImage::Format_RGBA8888);
+        if(pattern.isNull()){r.status=QStringLiteral("allocation-failed");return r;}
+        pattern.fill(QColor(43+i*11,91,157,i==5?128:255));
+        {QPainter bg(&pattern);
+         if(!bg.isActive()){r.status=QStringLiteral("painter-failed");return r;}
+         bg.fillRect(QRect(0,0,pattern.width()/3,pattern.height()),QColor(211,74,19));
+         bg.fillRect(QRect(0,pattern.height()/3,pattern.width(),pattern.height()/3),QColor(17,181,127));}
+        // Same external mutable QByteArray-backed QImage as the worker.
+        QByteArray raw(reinterpret_cast<const char*>(pattern.constBits()),pattern.sizeInBytes());
+        QImage source(reinterpret_cast<uchar*>(raw.data()),pattern.width(),pattern.height(),
+                      pattern.bytesPerLine(),QImage::Format_RGBA8888);
+        if(i==7){source.setDevicePixelRatio(2.0);pattern.setDevicePixelRatio(2.0);}
+        const QImage shared=i==11?source:QImage();
+        const qint64 at=i==9?1500:i==10?2100:i==11?2200:10+i*50;
+        // Shared view must test the effect path, not the direct bypass.
+        const qint64 position=i==11?600:at;
+        const bool opaque=i!=5;
+        const std::uint64_t id=i==8?4:0;
+        const auto a=ref.composeSampled(pattern,id,position,opaque,sample,activity);
+        const auto before=opt.disposableBackgroundFrames();
+        const auto detached=opt.disposableDetachedFrames();
+        // Case 4 simulates a held/last frame, which must never be consumed.
+        const auto b=i==4?opt.composeSampled(source,id,position,opaque,sample,activity):
+            opt.composeDisposableSampled(source,id,position,opaque,sample,activity);
+        const bool consumed=opt.disposableBackgroundFrames()!=before;
+        ++r.compared;if(consumed)++r.inPlace;
+        if(consumed!=(i<4)||opt.disposableDetachedFrames()!=detached||
+           (consumed && b.constBits()!=reinterpret_cast<const uchar*>(raw.constData()))||
+           a.size()!=size||b.size()!=size||a.format()!=QImage::Format_RGBA8888||b.format()!=a.format()){
+            r.status=QStringLiteral("route-or-storage-mismatch");r.failedCase=i;return r;
+        }
+        if(!consumed && std::memcmp(raw.constData(),pattern.constBits(),std::size_t(raw.size()))!=0){
+            r.status=QStringLiteral("protected-source-changed");r.failedCase=i;return r;
         }
         for(int y=0;y<h;++y)
             if(std::memcmp(a.constScanLine(y),b.constScanLine(y),std::size_t(w)*4)!=0){
