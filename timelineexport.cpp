@@ -54,7 +54,7 @@ using WfsExportRules::frameCount;
 using WfsExportRules::frameTime;
 using WfsExportRules::firstFrame;
 using WfsExportRules::sampleCount;
-struct Options {QSize size{1920,1080};int fps=30,crf=23;bool qsv=false,overwrite=false,gpuProbe=false,optimizeBars=false;QString preset="medium",output,ffmpeg,ffprobe;};
+struct Options {QSize size{1920,1080};int fps=30,crf=23;bool qsv=false,overwrite=false,gpuProbe=false,optimizeBars=false,fittedBackground=false;QString preset="medium",output,ffmpeg,ffprobe;};
 using WfsExportEndurance::State;
 struct Control {
     explicit Control(quint64 run):id(run){}
@@ -304,7 +304,7 @@ QByteArray mix(const std::vector<Region> &regions,const WfsIntervals::Index &reg
             if(sum>1000000000ULL/Ns(fps))++overBudget;
         }
     };
-    std::array<Bucket,3> paths;
+    std::array<Bucket,4> paths;
     std::array<Bucket,4> effects;
     static Snapshot snapshot(const WfsExportProfile::Recorder &r){
         return {r.at(Stage::Input).total,r.at(Stage::Compose).total,r.at(Stage::Bands).total,
@@ -320,7 +320,7 @@ QByteArray mix(const std::vector<Region> &regions,const WfsIntervals::Index &reg
         effects[std::size_t(effect)].add(s,fps);
     }
     QString summary(const WfsExportProfile::Recorder &r,qint64 frames,int fps,
-                    qint64 direct,qint64 fast)const{
+                    qint64 direct,qint64 fast,qint64 fitted)const{
         const auto ms=[](Ns n){return double(n)/WfsExportProfile::NsPerMs;};
         const auto mean=[&](const Stats &s){return s.calls?QString::number(ms(s.total)/double(s.calls),'f',3):QStringLiteral("-");};
         const auto p95=[](const Stats &s){return s.p95UpperMs()>int(WfsExportProfile::HistogramLimit)?
@@ -341,6 +341,7 @@ QByteArray mix(const std::vector<Region> &regions,const WfsIntervals::Index &reg
                 .arg(ms(b.work.max),0,'f',3).arg(qulonglong(b.overBudget)).arg(mean(b.bars),mean(b.bokeh));
         };
         row("direct",paths[0]);row("fast-background",paths[1]);row("reference-canvas",paths[2]);
+        row("fitted-background",paths[3]);
         row("neither Bars nor Bokeh",effects[0]);row("Bars only (of these two)",effects[1]);
         row("Bokeh only (of these two)",effects[2]);row("Bars+Bokeh",effects[3]);
         const auto accounted=[&](const auto &buckets){
@@ -352,7 +353,8 @@ QByteArray mix(const std::vector<Region> &regions,const WfsIntervals::Index &reg
                 bars==r.at(Stage::Bars).total&&bokeh==r.at(Stage::Bokeh).total;
         };
         const bool ok=accounted(paths)&&accounted(effects)&&paths[0].work.calls==Ns(direct)&&
-            paths[1].work.calls==Ns(fast)&&paths[2].work.calls==Ns(frames-direct-fast);
+            paths[1].work.calls==Ns(fast)&&paths[2].work.calls==Ns(frames-direct-fast-fitted)&&
+            paths[3].work.calls==Ns(fitted);
         out+=QStringLiteral("\nCohort accounting: %1 (both partitions and stage totals)").arg(ok?"PASS":"CHECK COUNTERS");
         return out;
     }
@@ -398,7 +400,27 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
         qInfo().noquote()<<"WFS-OPT5.2a bars-route"<<"runId="<<control.id
             <<"requested="<<(o.optimizeBars?"optimized":"reference")
             <<"effective="<<(optimizedBars?"optimized":"reference")<<barsParity.summary();
-        // Both optional preflights are outside the established export benchmark.
+        FittedBackgroundParity fittedParity;
+        bool fittedBackground=false;
+        qint64 fittedProbeMs=0;
+        if(o.fittedBackground){
+            check(control);guardDestination(o.output,protectedPaths,o.overwrite);
+            if(canvasAnalysis)fittedParity.status=QStringLiteral("reference-canvas-analysis-enabled");
+            else{
+                QElapsedTimer clock;clock.start();
+                qInfo().noquote()<<"WFS-OPT5.3a fitted-parity-start"<<"runId="<<control.id;
+                try{fittedParity=verifyFittedBackground(o.size,[&]{return control.cancel.load();});}
+                catch(...){fittedParity.status=QStringLiteral("exception");}
+                fittedProbeMs=clock.elapsed();fittedBackground=fittedParity.passed();
+                qInfo().noquote()<<"WFS-OPT5.3a fitted-parity-end"<<"runId="<<control.id
+                    <<"wallMs="<<fittedProbeMs<<fittedParity.summary();
+                check(control);
+            }
+        }
+        qInfo().noquote()<<"WFS-OPT5.3a fitted-route"<<"runId="<<control.id
+            <<"requested="<<(o.fittedBackground?"fitted-copy":"reference")
+            <<"effective="<<(fittedBackground?"fitted-copy":"reference")<<fittedParity.summary();
+        // Optional preflights are outside the established export benchmark.
         QElapsedTimer wall,step;wall.start();
         qint64 decodeNs=0,composeNs=0,sendNs=0;
         FrameCohorts cohorts;
@@ -422,7 +444,7 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
         const bool contiguousDefault=!qEnvironmentVariableIsSet("WFS_EXPORT_CANVAS_CONTIGUOUS_COPY");
         const bool contiguousCopy=contiguousDefault ||
             qEnvironmentVariableIntValue("WFS_EXPORT_CANVAS_CONTIGUOUS_COPY")==1;
-        FrameComposer composer(o.size,o.fps,timeline,&detail,true,canvasAnalysis,contiguousCopy,optimizedBars);
+        FrameComposer composer(o.size,o.fps,timeline,&detail,true,canvasAnalysis,contiguousCopy,optimizedBars,fittedBackground);
         Workspace workspace(control,QDir(QFileInfo(o.output).absolutePath()).filePath(".wfs-export-XXXXXX"));
         auto &tmp=*workspace.directory;
         if(!tmp.isValid())throw QStringLiteral("Cannot create an export workspace in the destination folder.");
@@ -605,6 +627,7 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
                 check(control);const qint64 position=frameTime(index,o.fps);
                 const auto cohortBefore=FrameCohorts::snapshot(detail);
                 const auto directBefore=composer.directFrames(),fastBefore=composer.fastBackgroundFrames();
+                const auto fittedBefore=composer.fittedBackgroundFrames();
                 step.start();
                 Scope inputTiming(&detail,Stage::Input);
                 QImage input;
@@ -663,7 +686,8 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
                     if(source)++payload.videoFrames;
                 }
                 sendNs+=step.nsecsElapsed();
-                const int path=composer.directFrames()!=directBefore?0:composer.fastBackgroundFrames()!=fastBefore?1:2;
+                const int path=composer.directFrames()!=directBefore?0:composer.fastBackgroundFrames()!=fastBefore?1:
+                    composer.fittedBackgroundFrames()!=fittedBefore?3:2;
                 cohorts.add(cohortBefore,FrameCohorts::snapshot(detail),path,o.fps);
                 ++index;control.frames.store(index);progress(control,3,250+int(index*700/count));
             }
@@ -774,40 +798,48 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
             .arg(average(decodeNs)).arg(average(fftNs)).arg(average(composeOnlyNs)).arg(average(sendNs))
             .arg(composer.directFrames()).arg(count).arg(heldFrames)
             .arg(QString::fromLatin1(qVersion()));
-        profile+=QStringLiteral("\nOPT-3.2 | Fast background frames: %1 / %2 | Reference canvas frames: %3")
+        const auto fitted=composer.fittedBackgroundFrames();
+        profile+=QStringLiteral("\nOPT-3.2 | Fast background frames: %1 / %2 | Reference canvas frames: %3 | Fitted background frames: %4")
             .arg(composer.fastBackgroundFrames()).arg(count)
-            .arg(count-composer.directFrames()-composer.fastBackgroundFrames());
+            .arg(count-composer.directFrames()-composer.fastBackgroundFrames()-fitted).arg(fitted);
         profile+=QStringLiteral("\nOPT-3.3a | Receive buffers: fresh complete frames %1 | reused complete frames %2 | child poll interval %3 ms")
             .arg(freshReceiveFrames).arg(reusedReceiveFrames).arg(Process::RawChildPollMs);
         const auto canvasFrames=count-composer.directFrames();
         const auto fast=composer.fastBackgroundFrames();
         const auto &analysis=composer.canvasAnalysis();
-        const bool canvasOk=canvasFrames>=0 && fast>=0 && fast<=canvasFrames &&
+        const auto &fittedWrites=composer.fittedWrites();
+        const quint64 frameBytes=quint64(o.size.width())*quint64(o.size.height())*4;
+        const bool fittedOk=fitted>=0 && (fittedBackground||fitted==0) &&
+            fittedWrites.videoBytes+fittedWrites.blackBytes==quint64(fitted)*frameBytes &&
+            (fitted==0?(fittedWrites.videoBytes==0&&fittedWrites.blackBytes==0&&fittedWrites.copyCalls==0):
+                fittedWrites.videoBytes>0&&fittedWrites.blackBytes>0&&fittedWrites.copyCalls>=quint64(fitted)) &&
+            detail.at(Stage::CanvasCopyFitted).calls==quint64(fitted);
+        const bool canvasOk=canvasFrames>=0 && fast>=0 && fittedOk && fast+fitted<=canvasFrames &&
             composer.canvasAllocations()+composer.canvasReuses()==canvasFrames &&
             detail.at(Stage::Canvas).calls==quint64(canvasFrames) &&
             detail.at(Stage::CanvasStorage).calls==quint64(canvasFrames) &&
-            detail.at(Stage::CanvasCopy).calls==quint64(fast) &&
-            detail.at(Stage::CanvasFill).calls==quint64(canvasFrames-fast) &&
+            detail.at(Stage::CanvasCopy).calls==quint64(fast+fitted) &&
+            detail.at(Stage::CanvasFill).calls==quint64(canvasFrames-fast-fitted) &&
             detail.at(Stage::PainterBegin).calls==quint64(canvasFrames) &&
             detail.at(Stage::PainterEnd).calls==quint64(canvasFrames) &&
             detail.at(Stage::CanvasAnalysis).calls==analysis.selected() &&
             analysis.selected()<=analysis.eligible() && analysis.eligible()<=quint64(fast) &&
-            composer.canvasCopyBytes()==quint64(fast)*quint64(o.size.width())*quint64(o.size.height())*4 &&
+            composer.canvasCopyBytes()==quint64(fast)*frameBytes+fittedWrites.videoBytes &&
             detail.at(Stage::Canvas).total==detail.at(Stage::Canvas).self+
                 detail.at(Stage::CanvasStorage).total+detail.at(Stage::CanvasCopy).total+
                 detail.at(Stage::CanvasFill).total+detail.at(Stage::PainterBegin).total;
         const auto contiguousFrames=composer.contiguousCopyFrames(),rowFrames=composer.rowCopyFrames();
-        const quint64 frameBytes=quint64(o.size.width())*quint64(o.size.height())*4;
         const bool copyOk=canvasOk && contiguousFrames>=0 && rowFrames>=0 &&
             contiguousFrames+rowFrames==fast &&
             (contiguousCopy || contiguousFrames==0) &&
             composer.contiguousCopyBytes()==quint64(contiguousFrames)*frameBytes &&
             composer.rowCopyBytes()==quint64(rowFrames)*frameBytes &&
-            composer.contiguousCopyBytes()+composer.rowCopyBytes()==composer.canvasCopyBytes() &&
+            composer.contiguousCopyBytes()+composer.rowCopyBytes()+fittedWrites.videoBytes==composer.canvasCopyBytes() &&
             detail.at(Stage::CanvasCopyContiguous).calls==quint64(contiguousFrames) &&
             detail.at(Stage::CanvasCopyRows).calls==quint64(rowFrames) &&
             detail.at(Stage::CanvasCopy).total==detail.at(Stage::CanvasCopy).self+
-                detail.at(Stage::CanvasCopyContiguous).total+detail.at(Stage::CanvasCopyRows).total;
+                detail.at(Stage::CanvasCopyContiguous).total+detail.at(Stage::CanvasCopyRows).total+
+                detail.at(Stage::CanvasCopyFitted).total;
         profile+=QStringLiteral(
             "\nOPT-3.5c | Canvas allocations: %1 | reused: %2 | background copy logical bytes: %3"
             "\nCanvas accounting: %4")
@@ -826,6 +858,21 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
             .arg(composer.contiguousCopyBytes()).arg(composer.rowCopyBytes())
             .arg(quint64(contiguousFrames)+quint64(rowFrames)*quint64(o.size.height()))
             .arg(copyOk?QStringLiteral("PASS"):QStringLiteral("CHECK COUNTERS"));
+        const auto fittedReport=QStringLiteral("\n\nOPT-5.3a | Fitted background preparation"
+            "\nRequested: %1 | effective: %2 | preflight wall %3 ms (excluded from Total)"
+            "\nSynthetic composer parity: %4"
+            "\nFitted frames: %5 | video copy bytes: %6 | opaque-black margin bytes: %7"
+            "\nFitted memcpy calls: %8 | avoided redundant full-fill bytes: %9"
+            "\nFitted background accounting: %10"
+            "\nLogical avoided writes = fitted video area that no longer needs black initialization; not measured bandwidth."
+            "\nExisting full-size copy rows/counters exclude fitted copies.")
+            .arg(o.fittedBackground?"fitted-copy":"reference").arg(fittedBackground?"fitted-copy":"reference")
+            .arg(fittedProbeMs).arg(fittedParity.summary()).arg(fitted)
+            .arg(qulonglong(fittedWrites.videoBytes)).arg(qulonglong(fittedWrites.blackBytes))
+            .arg(qulonglong(fittedWrites.copyCalls)).arg(qulonglong(fittedWrites.videoBytes))
+            .arg(fittedOk?"PASS":"CHECK COUNTERS");
+        profile+=fittedReport;
+        qInfo().noquote()<<"WFS-OPT5.3a fitted-profile"<<"runId="<<control.id<<fittedReport;
         profile+=analysis.summary();
         if(analysis.enabled())profile+=QStringLiteral(
             "\nAnalysis overhead included in compose and total export time: %1 ms."
@@ -860,7 +907,7 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
         }
         if(heldSegments>shownHeld)profile+=QStringLiteral("\nHeld-tail groups omitted: %1 (totals include all groups)").arg(heldSegments-shownHeld);
         profile+=detailedProfile(detail,payload,sources,o,count,result.size());
-        const auto cohortReport=cohorts.summary(detail,count,o.fps,composer.directFrames(),composer.fastBackgroundFrames());
+        const auto cohortReport=cohorts.summary(detail,count,o.fps,composer.directFrames(),composer.fastBackgroundFrames(),fitted);
         profile+=cohortReport;
         const auto &bars=composer.optimizedBarsStats();
         const bool barsAccounting=bars.consistent() &&
@@ -1028,6 +1075,11 @@ void runDialog(QWidget *parent,const Timeline &timeline,const QStringList &prote
     barsRoute->setCurrentIndex(0);
     barsRoute->setToolTip("Timeline Bars only. Optimized caches static geometry and brushes. If the synthetic pixel check fails, use Reference. Preview and other Spectrum modes are unchanged.");
     form->addRow("CPU Bars renderer",barsRoute);
+    auto *backgroundRoute=new QComboBox;
+    backgroundRoute->addItems({"Reference (accepted)","Fitted background copy (experimental)"});
+    backgroundRoute->setCurrentIndex(0);
+    backgroundRoute->setToolTip("For opaque decoder frames already fitted at integer 1:1 scale, copy the video and fill only black margins. Other cases use the existing compositor. Candidate requires an exact-pixel preflight.");
+    form->addRow("Canvas preparation",backgroundRoute);
     auto *duration=new QLabel(QString("%1 seconds (all Timeline clips; not empty ruler space)").arg(plan.end/1000.0,0,'f',3));
     duration->setWordWrap(true);form->addRow("Duration",duration);
     auto *note=new QLabel("Timeline effects use the CPU compositor. Hardware encoding is optional. Output: MP4 / H.264 / AAC stereo 48 kHz.");
@@ -1039,7 +1091,7 @@ void runDialog(QWidget *parent,const Timeline &timeline,const QStringList &prote
     const QSize sizes[]={QSize(1280,720),QSize(1920,1080),QSize(3840,2160)};
     const int qualities[]={18,23,28};
     o.size=sizes[resolution->currentIndex()];o.fps=fps->currentText().toInt();
-    o.crf=qualities[quality->currentIndex()];o.qsv=encoder->currentIndex()==1;o.gpuProbe=gpuProbe->isChecked();o.optimizeBars=barsRoute->currentIndex()==1;
+    o.crf=qualities[quality->currentIndex()];o.qsv=encoder->currentIndex()==1;o.gpuProbe=gpuProbe->isChecked();o.optimizeBars=barsRoute->currentIndex()==1;o.fittedBackground=backgroundRoute->currentIndex()==1;
     const QStringList presets={"medium","fast","veryfast"};o.preset=presets.value(speed->currentIndex(),"medium");
     o.output=QFileDialog::getSaveFileName(parent,"Export Timeline MP4",QDir::home().filePath("timeline.mp4"),
         "MP4 Video (*.mp4)",nullptr,QFileDialog::DontConfirmOverwrite);

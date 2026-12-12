@@ -1262,3 +1262,6 @@ Pre-OPT5b 804cfc8 accepted by user (Release M1–M4 PASS). See docs/OPT5_1_COMPO
 
 ## OPT-5.2a — CPU Spectrum Bars Optimization & Visual Parity
 OPT-5.1 ff466c5 functional acceptance, P3 Lines deferred; user approved OPT-5.2a. Reference default with opt-in exact layout/brush cache and bounded pixel preflight. See docs/OPT5_2A_CPU_BARS.md. No production GPU switch. Await A1–A4 Release validation.
+
+## OPT-5.3a — Canvas Preparation & Copy Elimination
+OPT-5.2a 2acd610 accepted functional/parity, no measurable gain; Reference Bars remains default. User approved fitted background candidate: exact 1:1 centered copies plus margin-only initialization, conservative fallback and actual FrameComposer pixel preflight. See docs/OPT5_3A_FITTED_BACKGROUND.md. Await C1–C4 Windows Release acceptance.

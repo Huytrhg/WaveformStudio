@@ -2,6 +2,7 @@
 #define WFS_TIMELINE_EXPORT_FRAMES_H
 #include "timelineeffectplan.h"
 #include "timelineexportprofile.h"
+#include "timelineexportbackground.h"
 #include "spectrumbarsoptimized.h"
 #include "timelineexportcanvasanalysis.h"
 #include "timelinevisualsettings.h"
@@ -64,10 +65,11 @@ class FrameComposer {
 public:
     FrameComposer(const QSize &size,int fps,const WfsProject::Timeline &t,
                   WfsExportProfile::Recorder *profile=nullptr,bool enableFastPath=true,bool analyzeCanvas=false,
-                  bool enableContiguousCopy=false,bool enableOptimizedBars=false)
+                  bool enableContiguousCopy=false,bool enableOptimizedBars=false,bool enableFittedBackground=false)
         :size_(size),effects_(WfsEffectPlan::build(t)),bokeh_(nullptr,{},size,fps),profile_(profile),
          enableFastPath_(enableFastPath),canvasAnalysis_(analyzeCanvas),enableContiguousCopy_(enableContiguousCopy),
-         enableOptimizedBars_(enableOptimizedBars && !analyzeCanvas)
+         enableOptimizedBars_(enableOptimizedBars && !analyzeCanvas),
+         enableFittedBackground_(enableFittedBackground && !analyzeCanvas)
     {
         for(const auto &item:effects_.items){
             const auto props=QJsonDocument::fromJson(QByteArray::fromStdString(item.properties)).object();
@@ -87,6 +89,8 @@ public:
     bool needsBands(qint64 pos) const {return !effects_.at(pos).empty();}
     qint64 directFrames() const{return directFrames_;}
     qint64 fastBackgroundFrames() const{return fastBackgroundFrames_;}
+    qint64 fittedBackgroundFrames() const{return fittedBackgroundFrames_;}
+    const WfsExportBackground::Writes &fittedWrites()const{return fittedWrites_;}
     qint64 canvasAllocations() const{return canvasAllocations_;}
     qint64 canvasReuses() const{return canvasReuses_;}
     quint64 canvasCopyBytes() const{return canvasCopyBytes_;}
@@ -159,6 +163,17 @@ private:
             source.size()==size_ && source.format()==QImage::Format_RGBA8888 &&
             source.devicePixelRatio()==1.0 && transform==WfsAnimation::VideoFrame{} &&
             !zoom && !shake && !pulse;
+        // OPT-5.3a: FFmpeg's aspect-fit already has one matching dimension.
+        // For identity placement with integer margins, copy 1:1 and write
+        // opaque black only outside the fitted rectangle. Never rescale,
+        // modify the borrowed decoder image or bypass geometry effects.
+        const auto fittedLayout=enableFittedBackground_ && enableFastPath_ &&
+            knownOpaque && !source.isNull() && source.format()==QImage::Format_RGBA8888 &&
+            source.devicePixelRatio()==1.0 && transform==WfsAnimation::VideoFrame{} &&
+            !zoom && !shake && !pulse?
+            WfsExportBackground::centered(size_.width(),size_.height(),source.width(),source.height()):
+            WfsExportBackground::Layout{};
+        const bool fittedBackground=fittedLayout.valid();
         const bool probeFrame=canvasAnalysis_.enabled() && fastBackground && active.size()==1 &&
             active.front().item->type=="Spectrum" && number(active.front().properties,"VisualMode")==0 &&
             size_.width()>=2 && size_.height()>=2 && size_.width()<=1920 && size_.height()<=1080 &&
@@ -211,6 +226,18 @@ private:
                 ++rowCopyFrames_;rowCopyBytes_+=quint64(frameBytes);
             }
             ++fastBackgroundFrames_;canvasCopyBytes_+=quint64(frameBytes);
+        }else if(fittedBackground){
+            Scope copy(profile_,Stage::CanvasCopy);
+            Scope method(profile_,Stage::CanvasCopyFitted);
+            WfsExportBackground::Writes writes;
+            if(source.bytesPerLine()<=0 || canvasBuffer_.bytesPerLine()<=0 ||
+               !WfsExportBackground::write(fittedLayout,source.constBits(),std::size_t(source.sizeInBytes()),
+                    std::size_t(source.bytesPerLine()),canvasBuffer_.bits(),std::size_t(canvasBuffer_.sizeInBytes()),
+                    std::size_t(canvasBuffer_.bytesPerLine()),writes))
+                throw QStringLiteral("Invalid fitted export background storage.");
+            ++fittedBackgroundFrames_;canvasCopyBytes_+=writes.videoBytes;
+            fittedWrites_.videoBytes+=writes.videoBytes;fittedWrites_.blackBytes+=writes.blackBytes;
+            fittedWrites_.copyCalls+=writes.copyCalls;
         }else{
             Scope fill(profile_,Stage::CanvasFill);
             canvasBuffer_.fill(Qt::black);
@@ -219,11 +246,12 @@ private:
         Scope painterBegin(profile_,Stage::PainterBegin);
         QPainter p(&image);p.setRenderHint(QPainter::Antialiasing);p.setRenderHint(QPainter::SmoothPixmapTransform);
         const QRectF canvas(QPointF(0,0),QSizeF(size_));
-        QRectF target=canvas;
+        // Overlays must keep the reference video's fitted target, NOT the full canvas.
+        QRectF target=fittedBackground?QRectF(fittedLayout.left,fittedLayout.top,fittedLayout.sw,fittedLayout.sh):canvas;
         if(!p.isActive())throw QStringLiteral("Cannot begin export painter.");
         painterBegin.finish();
         canvasTiming.finish();
-        if(!source.isNull() && !fastBackground){
+        if(!source.isNull() && !fastBackground && !fittedBackground){
             Scope timing(profile_,Stage::Video);
             const qreal fit=qMin(qreal(size_.width())/source.width(),qreal(size_.height())/source.height());
             const QSizeF fitted(source.width()*fit,source.height()*fit);
@@ -326,7 +354,102 @@ private:
     quint64 contiguousCopyBytes_=0,rowCopyBytes_=0;
     bool enableOptimizedBars_=false;
     WfsOptimizedBars::Renderer bars_;
+    bool enableFittedBackground_=false;
+    qint64 fittedBackgroundFrames_=0;
+    WfsExportBackground::Writes fittedWrites_;
 
 };
+
+struct FittedBackgroundParity {
+    static constexpr int Cases=12;
+    QString status=QStringLiteral("not-run");
+    int compared=0,exact=0,eligible=0,failedCase=-1;
+    bool passed()const{return status==QStringLiteral("pass")&&compared==Cases&&exact==Cases&&eligible==4;}
+    QString summary()const{
+        return QStringLiteral("status=%1 | exact=%2/%3 | fitted cases=%4/4 | failedCase=%5")
+            .arg(status).arg(exact).arg(compared).arg(eligible).arg(failedCase);
+    }
+};
+// Compare actual FrameComposer paths (not a second approximation of the
+// reference). A small deterministic mixed fixture with Bars, Bokeh and
+// guarded geometry cases at the selected export resolution.
+inline FittedBackgroundParity verifyFittedBackground(const QSize &size,const std::function<bool()> &cancelled){
+    FittedBackgroundParity r;
+    const int w=size.width(),h=size.height();
+    if(w<32||h<32||w>3840||h>2160||w%2||h%2){
+        r.status=QStringLiteral("unsupported-size");return r;
+    }
+    if(cancelled()){r.status=QStringLiteral("cancelled");return r;}
+    auto doc=WfsProject::emptyDocument();
+    const auto effect=[](std::uint64_t id,const char *type,qint64 start,qint64 duration){
+        WfsProject::Clip clip;clip.id=id;clip.name=type;clip.effectType=type;
+        clip.timing={start,duration,0,0};
+        auto props=WfsEffects::defaultProperties();
+        props["VisualMode"]=0;props["GlowPercent"]=35;props["PeakHoldEnabled"]=1;
+        props["BokehCount"]=4;props["BokehAudioReactive"]=0;
+        clip.effectJson=QJsonDocument(props).toJson(QJsonDocument::Compact).toStdString();
+        return clip;
+    };
+    doc.timeline.tracks[2].clips={effect(1,"Spectrum",0,2000)};
+    doc.timeline.tracks[3].clips={effect(2,"Bokeh",0,1000),effect(3,"AudioZoom",1000,1000)};
+    WfsProject::Clip video;video.id=4;video.name="Video";video.path="fixture.mp4";
+    video.timing={0,2000,0,2000};
+    video.animation.curves["VideoScale"]={{0,75,0},{10000,75,0}};
+    doc.timeline.tracks[0].clips={video};
+    FrameComposer ref(size,30,doc.timeline,nullptr,true,false,true,false,false);
+    FrameComposer opt(size,30,doc.timeline,nullptr,true,false,true,false,true);
+    const QSize wide(w,h-2*(h/8)),portrait(w-2*(w/3),h);
+    const std::array<QSize,FittedBackgroundParity::Cases> inputs={
+        wide,portrait,wide,portrait,portrait,QSize(w-1,h),QSize(w/2,h/2),
+        QSize(),size,wide,portrait,wide};
+    const auto sample=[](qint64 at){
+        QVector<float> bands(64);
+        for(int j=0;j<64;++j)bands[j]=float((at/13+j*23)%101)/100;
+        return bands;
+    };
+    for(int i=0;i<FittedBackgroundParity::Cases;++i){
+        if(cancelled()){r.status=QStringLiteral("cancelled");return r;}
+        QByteArray padded;
+        QImage source;
+        if(!inputs[std::size_t(i)].isEmpty()){
+            source=QImage(inputs[std::size_t(i)],QImage::Format_RGBA8888);
+            if(source.isNull()){r.status=QStringLiteral("allocation-failed");return r;}
+            source.fill(QColor(43+i*11,91,157,i==4?128:255));
+            {
+                QPainter bg(&source);
+                if(!bg.isActive()){r.status=QStringLiteral("painter-failed");return r;}
+                bg.fillRect(QRect(0,0,source.width()/3,source.height()),QColor(211,74,19));
+                bg.fillRect(QRect(0,source.height()/3,source.width(),source.height()/3),QColor(17,181,127));
+            }
+            if(i==3){
+                const qsizetype row=qsizetype(source.width())*4,stride=row+32;
+                padded=QByteArray(stride*source.height(),char(0x6b));
+                for(int y=0;y<source.height();++y)
+                    std::memcpy(padded.data()+y*stride,source.constScanLine(y),std::size_t(row));
+                source=QImage(reinterpret_cast<const uchar*>(padded.constData()),source.width(),source.height(),stride,QImage::Format_RGBA8888);
+            }
+            if(i==10)source.setDevicePixelRatio(2.0);
+        }
+        const qint64 at=i==11?1500:10+i*50;
+        const bool opaque=i!=4&&!source.isNull();
+        const std::uint64_t id=i==9?4:0;
+        const auto bands=sample(at);
+        const auto before=opt.fittedBackgroundFrames();
+        const auto a=ref.compose(source,id,at,bands,opaque,sample);
+        const auto b=opt.compose(source,id,at,bands,opaque,sample);
+        const bool eligible=opt.fittedBackgroundFrames()!=before;
+        ++r.compared;if(eligible)++r.eligible;
+        if(eligible!=(i<4)||a.size()!=size||b.size()!=size||
+           a.format()!=QImage::Format_RGBA8888||b.format()!=a.format()){
+            r.status=QStringLiteral("route-or-layout-mismatch");r.failedCase=i;return r;
+        }
+        for(int y=0;y<h;++y)
+            if(std::memcmp(a.constScanLine(y),b.constScanLine(y),std::size_t(w)*4)!=0){
+                r.status=QStringLiteral("pixel-mismatch");r.failedCase=i;return r;
+            }
+        ++r.exact;
+    }
+    r.status=QStringLiteral("pass");return r;
+}
 }
 #endif

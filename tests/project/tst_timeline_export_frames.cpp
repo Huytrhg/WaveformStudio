@@ -17,6 +17,42 @@ private:
     }
     static bool differs(const QImage &a,const QImage &b){return a!=b;}
 private slots:
+    void fittedBackgroundSyntheticParity(){
+        for(const QSize size:{QSize(320,180),QSize(1280,720),QSize(1920,1080)}){
+            const auto result=verifyFittedBackground(size,[]{return false;});
+            QVERIFY2(result.passed(),qPrintable(result.summary()));
+        }
+        const auto cancelled=verifyFittedBackground(QSize(320,180),[]{return true;});
+        QCOMPARE(cancelled.status,QStringLiteral("cancelled"));QCOMPARE(cancelled.compared,0);
+    }
+    void fittedBackgroundOwnershipAndCounters(){
+        using namespace WfsExportProfile;
+        const QSize size(320,180);
+        auto doc=WfsProject::emptyDocument();
+        doc.timeline.tracks[2].clips={spectrum(1,0,2000,0)};
+        Recorder detail;
+        FrameComposer ref(size,30,doc.timeline,nullptr,true,false,true,false,false),
+            opt(size,30,doc.timeline,&detail,true,false,true,false,true);
+        QImage wide(QSize(320,100),QImage::Format_RGBA8888);wide.fill(QColor(101,50,230));
+        QImage portrait(QSize(100,180),QImage::Format_RGBA8888);portrait.fill(QColor(211,42,13));
+        const auto wideSaved=wide.copy(),portraitSaved=portrait.copy();
+        const QVector<float> bands(64,0.7f);
+        const auto first=opt.compose(wide,0,100,bands,true);
+        QCOMPARE(first,ref.compose(wide,0,100,bands,true));
+        const auto saved=first.copy();
+        for(qint64 at:{200,300,400}){
+            const auto &src=at==300?wide:portrait;
+            QCOMPARE(opt.compose(src,0,at,bands,true),ref.compose(src,0,at,bands,true));
+            QCOMPARE(first,saved);QCOMPARE(wide,wideSaved);QCOMPARE(portrait,portraitSaved);
+        }
+        QCOMPARE(opt.fittedBackgroundFrames(),qint64(4));
+        QCOMPARE(opt.fastBackgroundFrames(),qint64(0));
+        QCOMPARE(detail.at(Stage::CanvasFill).calls,Ns(0));
+        QCOMPARE(detail.at(Stage::Video).calls,Ns(0));
+        QCOMPARE(detail.at(Stage::CanvasCopyFitted).calls,Ns(4));
+        QCOMPARE(quint64(opt.fittedWrites().videoBytes+opt.fittedWrites().blackBytes),quint64(4)*320*180*4);
+        QCOMPARE(detail.selfTotal(),detail.at(Stage::Compose).total);
+    }
 
     void optimizedBarsSyntheticParity(){
         for(const QSize size:{QSize(320,180),QSize(1280,720),QSize(1920,1080)}){

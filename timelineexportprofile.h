@@ -17,7 +17,7 @@ enum class Stage:std::size_t {
     SpectrumState,Bars,Lines,Circular,Filled,Dancing,OtherSpectrum,PainterEnd,
     EncoderSend,EncoderWrite,EncoderWait,EncoderDrain,Verify,
     CanvasStorage,CanvasCopy,CanvasFill,PainterBegin,CanvasAnalysis,
-    CanvasCopyContiguous,CanvasCopyRows,Count
+    CanvasCopyContiguous,CanvasCopyRows,CanvasCopyFitted,Count
 };
 inline constexpr std::array<const char*,std::size_t(Stage::Count)> Names={
     "render","frame","encoder-start","decoder-start","frame-input","decoder-read",
@@ -28,7 +28,7 @@ inline constexpr std::array<const char*,std::size_t(Stage::Count)> Names={
     "spectrum-dancing","spectrum-other","painter-end","encoder-send","encoder-write",
     "encoder-pipe-wait","encoder-drain","output-verify",
     "canvas-storage","canvas-copy","canvas-fill","painter-begin-setup","canvas-format-analysis",
-    "canvas-copy-contiguous","canvas-copy-rows"
+    "canvas-copy-contiguous","canvas-copy-rows","canvas-copy-fitted"
 };
 inline Stage spectrumStage(int mode){
     switch(mode){case 0:return Stage::Bars;case 1:return Stage::Lines;case 2:return Stage::Circular;
