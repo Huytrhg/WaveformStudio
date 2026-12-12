@@ -1015,3 +1015,6 @@ OPT-5.1 ff466c5 functional acceptance, P3 Lines deferred; user approved OPT-5.2a
 
 ## OPT-5.3a — Canvas Preparation & Copy Elimination
 OPT-5.2a 2acd610 accepted functional/parity, no measurable gain; Reference Bars remains default. User approved fitted background candidate: exact 1:1 centered copies plus margin-only initialization, conservative fallback and actual FrameComposer pixel preflight. See docs/OPT5_3A_FITTED_BACKGROUND.md. Await C1–C4 Windows Release acceptance.
+
+## OPT-5.3b — Frame Transport & Safe Copy Reduction
+OPT-5.3a c06709a functional/benchmark parity accepted (Fitted opt-in, cancel only separately proven Reference). User approved safe disposable-frame candidate. See docs/OPT5_3B_SAFE_FRAME_REUSE.md. One complete successor required before in-place painting; pristine held/recovery frames, no threads/transport change. Reference default. Await T1–T4 Release validation.

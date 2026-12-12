@@ -17,6 +17,43 @@ private:
     }
     static bool differs(const QImage &a,const QImage &b){return a!=b;}
 private slots:
+    void disposableBackgroundSyntheticParity(){
+        for(const QSize size:{QSize(320,180),QSize(1280,720),QSize(1920,1080)})
+            for(bool fitted:{false,true}){
+                const auto result=verifyDisposableBackground(size,fitted,[]{return false;});
+                QVERIFY2(result.passed(),qPrintable(result.summary()));
+            }
+        const auto cancelled=verifyDisposableBackground(QSize(320,180),false,[]{return true;});
+        QCOMPARE(cancelled.status,QStringLiteral("cancelled"));QCOMPARE(cancelled.compared,0);
+    }
+    void disposableBackgroundAllModes(){
+        using namespace WfsExportProfile;
+        const QSize size(320,180);
+        QImage original(size,QImage::Format_RGBA8888);original.fill(QColor(13,91,177));
+        const FrameComposer::BandSampleAt sample=[](qint64 at){
+            QVector<float> bands(64);
+            for(int i=0;i<64;++i)bands[i]=float((at/11+i*17)%101)/100;
+            return WfsTimelineSpectrum::fromVector(bands);
+        };
+        const WfsTimelineSpectrum::LinesLevelAt activity=[](qint64,qint64,int){return 0.5;};
+        for(int mode=0;mode<5;++mode){
+            auto doc=WfsProject::emptyDocument();doc.timeline.tracks[2].clips={spectrum(1,0,2000,mode)};
+            Recorder detail;
+            FrameComposer ref(size,30,doc.timeline),candidate(size,30,doc.timeline,&detail);
+            for(qint64 at:{100,200,300,400}){
+                QByteArray raw(reinterpret_cast<const char*>(original.constBits()),original.sizeInBytes());
+                QImage source(reinterpret_cast<uchar*>(raw.data()),size.width(),size.height(),size.width()*4,QImage::Format_RGBA8888);
+                const auto actual=candidate.composeDisposableSampled(source,0,at,true,sample,activity);
+                QCOMPARE(actual,ref.composeSampled(original,0,at,true,sample,activity));
+                QVERIFY(actual.constBits()==reinterpret_cast<const uchar*>(raw.constData()));
+            }
+            QCOMPARE(candidate.disposableBackgroundFrames(),qint64(4));
+            QCOMPARE(candidate.disposableDetachedFrames(),qint64(0));
+            QCOMPARE(candidate.canvasAllocations()+candidate.canvasReuses(),qint64(0));
+            QCOMPARE(detail.at(Stage::CanvasCopy).calls,Ns(0));
+            QCOMPARE(detail.selfTotal(),detail.at(Stage::Compose).total);
+        }
+    }
     void fittedBackgroundSyntheticParity(){
         for(const QSize size:{QSize(320,180),QSize(1280,720),QSize(1920,1080)}){
             const auto result=verifyFittedBackground(size,[]{return false;});

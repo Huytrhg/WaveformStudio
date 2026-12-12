@@ -1,5 +1,6 @@
 #include "timelineexport.h"
 #include "timelineexportframes.h"
+#include "timelineexportlookahead.h"
 #include "timelineexportrules.h"
 #include "timelineexportprocess.h"
 #include "timelineexportendurance.h"
@@ -54,7 +55,7 @@ using WfsExportRules::frameCount;
 using WfsExportRules::frameTime;
 using WfsExportRules::firstFrame;
 using WfsExportRules::sampleCount;
-struct Options {QSize size{1920,1080};int fps=30,crf=23;bool qsv=false,overwrite=false,gpuProbe=false,optimizeBars=false,fittedBackground=false;QString preset="medium",output,ffmpeg,ffprobe;};
+struct Options {QSize size{1920,1080};int fps=30,crf=23;bool qsv=false,overwrite=false,gpuProbe=false,optimizeBars=false,fittedBackground=false,reuseDecodedFrame=false;QString preset="medium",output,ffmpeg,ffprobe;};
 using WfsExportEndurance::State;
 struct Control {
     explicit Control(quint64 run):id(run){}
@@ -304,7 +305,7 @@ QByteArray mix(const std::vector<Region> &regions,const WfsIntervals::Index &reg
             if(sum>1000000000ULL/Ns(fps))++overBudget;
         }
     };
-    std::array<Bucket,4> paths;
+    std::array<Bucket,5> paths;
     std::array<Bucket,4> effects;
     static Snapshot snapshot(const WfsExportProfile::Recorder &r){
         return {r.at(Stage::Input).total,r.at(Stage::Compose).total,r.at(Stage::Bands).total,
@@ -320,7 +321,7 @@ QByteArray mix(const std::vector<Region> &regions,const WfsIntervals::Index &reg
         effects[std::size_t(effect)].add(s,fps);
     }
     QString summary(const WfsExportProfile::Recorder &r,qint64 frames,int fps,
-                    qint64 direct,qint64 fast,qint64 fitted)const{
+                    qint64 direct,qint64 fast,qint64 fitted,qint64 disposable)const{
         const auto ms=[](Ns n){return double(n)/WfsExportProfile::NsPerMs;};
         const auto mean=[&](const Stats &s){return s.calls?QString::number(ms(s.total)/double(s.calls),'f',3):QStringLiteral("-");};
         const auto p95=[](const Stats &s){return s.p95UpperMs()>int(WfsExportProfile::HistogramLimit)?
@@ -341,7 +342,7 @@ QByteArray mix(const std::vector<Region> &regions,const WfsIntervals::Index &reg
                 .arg(ms(b.work.max),0,'f',3).arg(qulonglong(b.overBudget)).arg(mean(b.bars),mean(b.bokeh));
         };
         row("direct",paths[0]);row("fast-background",paths[1]);row("reference-canvas",paths[2]);
-        row("fitted-background",paths[3]);
+        row("fitted-background",paths[3]);row("disposable-background",paths[4]);
         row("neither Bars nor Bokeh",effects[0]);row("Bars only (of these two)",effects[1]);
         row("Bokeh only (of these two)",effects[2]);row("Bars+Bokeh",effects[3]);
         const auto accounted=[&](const auto &buckets){
@@ -353,8 +354,8 @@ QByteArray mix(const std::vector<Region> &regions,const WfsIntervals::Index &reg
                 bars==r.at(Stage::Bars).total&&bokeh==r.at(Stage::Bokeh).total;
         };
         const bool ok=accounted(paths)&&accounted(effects)&&paths[0].work.calls==Ns(direct)&&
-            paths[1].work.calls==Ns(fast)&&paths[2].work.calls==Ns(frames-direct-fast-fitted)&&
-            paths[3].work.calls==Ns(fitted);
+            paths[1].work.calls==Ns(fast)&&paths[2].work.calls==Ns(frames-direct-fast-fitted-disposable)&&
+            paths[3].work.calls==Ns(fitted)&&paths[4].work.calls==Ns(disposable);
         out+=QStringLiteral("\nCohort accounting: %1 (both partitions and stage totals)").arg(ok?"PASS":"CHECK COUNTERS");
         return out;
     }
@@ -420,6 +421,30 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
         qInfo().noquote()<<"WFS-OPT5.3a fitted-route"<<"runId="<<control.id
             <<"requested="<<(o.fittedBackground?"fitted-copy":"reference")
             <<"effective="<<(fittedBackground?"fitted-copy":"reference")<<fittedParity.summary();
+        DisposableBackgroundParity disposableParity;
+        bool reuseDecodedFrame=false;
+        qint64 disposableProbeMs=0;
+        if(o.reuseDecodedFrame){
+            check(control);guardDestination(o.output,protectedPaths,o.overwrite);
+            if(canvasAnalysis)disposableParity.status=QStringLiteral("reference-canvas-analysis-enabled");
+            else if(optimizedBars)disposableParity.status=QStringLiteral("reference-optimized-bars-enabled");
+            else if(qEnvironmentVariableIsSet("WFS_EXPORT_CANVAS_CONTIGUOUS_COPY") &&
+                    qEnvironmentVariableIntValue("WFS_EXPORT_CANVAS_CONTIGUOUS_COPY")!=1)
+                disposableParity.status=QStringLiteral("reference-row-copy-override");
+            else{
+                QElapsedTimer clock;clock.start();
+                qInfo().noquote()<<"WFS-OPT5.3b disposable-parity-start"<<"runId="<<control.id;
+                try{disposableParity=verifyDisposableBackground(o.size,fittedBackground,[&]{return control.cancel.load();});}
+                catch(...){disposableParity.status=QStringLiteral("exception");}
+                disposableProbeMs=clock.elapsed();reuseDecodedFrame=disposableParity.passed();
+                qInfo().noquote()<<"WFS-OPT5.3b disposable-parity-end"<<"runId="<<control.id
+                    <<"wallMs="<<disposableProbeMs<<disposableParity.summary();
+                check(control);
+            }
+        }
+        qInfo().noquote()<<"WFS-OPT5.3b transport-route"<<"runId="<<control.id
+            <<"requested="<<(o.reuseDecodedFrame?"disposable":"reference")
+            <<"effective="<<(reuseDecodedFrame?"disposable":"reference")<<disposableParity.summary();
         // Optional preflights are outside the established export benchmark.
         QElapsedTimer wall,step;wall.start();
         qint64 decodeNs=0,composeNs=0,sendNs=0;
@@ -574,6 +599,7 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
         std::array<HeldTail,16> heldTails{};
         qint64 heldSegments=0,expectedHeldFrames=0;
         qint64 freshReceiveFrames=0,reusedReceiveFrames=0;
+        qint64 lookaheadRequests=0,lookaheadReady=0,lookaheadEof=0,lookaheadTaken=0,mutableViews=0;
         for(const auto &segment:plan.segments){
             check(control);
             const qint64 first=firstFrame(segment.start,o.fps),last=firstFrame(segment.end,o.fps);
@@ -581,22 +607,22 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
             if(index!=first)throw QStringLiteral("Non-contiguous export frame schedule.");
             std::unique_ptr<Process> decoder;
             QSize fitted;
-            // Two exclusive buffers: only publish a complete frame by swapping.
-            // The scratch buffer may contain partial data at EOF or on failure.
-            QByteArray lastGoodFrame,receiveScratch;
+            // Two segment-local buffers. A complete successor, never a partial
+            // receive or an EOF guess, is the sole permission to consume the
+            // current frame. No buffer/view survives the segment.
+            WfsExportLookahead::Slots<QByteArray> frames;
             const QString sourcePath=pathText(segment.path);
             Source *source=sourcePath.isEmpty()?nullptr:&sources.at(sourcePath);
             ++payload.segments;if(!source)++payload.gapSegments;
             const auto inputBefore=detail.at(Stage::Input).total,composeBefore=detail.at(Stage::Compose).total,
                 sendBefore=detail.at(Stage::EncoderSend).total;
-            const auto read=[&](Process &p,qint64 bytes){
-                const bool reusable=receiveScratch.size()==bytes && receiveScratch.isDetached();
-                if(!timed(&detail,Stage::DecoderRead,[&]{return p.readFrameInto(bytes,receiveScratch);}))
+            const auto read=[&](Process &p,qint64 bytes,QByteArray &scratch){
+                const bool reusable=scratch.size()==bytes && scratch.isDetached();
+                if(!timed(&detail,Stage::DecoderRead,[&]{return p.readFrameInto(bytes,scratch);}))
                     return false;
                 if(reusable)++reusedReceiveFrames;else ++freshReceiveFrames;
-                lastGoodFrame.swap(receiveScratch);
-                ++payload.decodedFrames;payload.decoderBytes+=quint64(lastGoodFrame.size());
-                ++source->rawFrames;source->rawBytes+=quint64(lastGoodFrame.size());
+                ++payload.decodedFrames;payload.decoderBytes+=quint64(scratch.size());
+                ++source->rawFrames;source->rawBytes+=quint64(scratch.size());
                 return true;
             };
             const auto finishDecoder=[&](Process &p){
@@ -628,33 +654,39 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
                 const auto cohortBefore=FrameCohorts::snapshot(detail);
                 const auto directBefore=composer.directFrames(),fastBefore=composer.fastBackgroundFrames();
                 const auto fittedBefore=composer.fittedBackgroundFrames();
+                const auto disposableBefore=composer.disposableBackgroundFrames();
                 step.start();
                 Scope inputTiming(&detail,Stage::Input);
                 QImage input;
+                bool writable=false;
                 if(source){
                     const qint64 bytes=qint64(fitted.width())*fitted.height()*4;
+                    const auto receive=[&](QByteArray &scratch){return read(*decoder,bytes,scratch);};
                     if(!hold){
-                        if(!read(*decoder,bytes)){
+                        const bool pending=frames.pending();
+                        if(frames.advance(receive)){
+                            if(pending)++lookaheadTaken;
+                        }else{
                             finishDecoder(*decoder);decoder.reset();
                             if(!WfsExportRules::canHoldTail(last-index,o.fps,sourceEnd,source->videoEnd))
                                 throw QStringLiteral("Video ended substantially before the scheduled clip end.");
-                            const bool needsRecovery=lastGoodFrame.isEmpty();
+                            const bool needsRecovery=!frames.hasGood();
                             if(needsRecovery){
                                 // A trim may begin in the final partial frame or audio-only tail.
                                 // First try the native frame at the exact seek, without FPS rounding.
                                 ++payload.recoveryStarts;auto native=launch(sourceStart,1,false);
-                                const bool nativeOk=read(*native,bytes);finishDecoder(*native);
+                                const bool nativeOk=frames.recover([&](QByteArray &scratch){return read(*native,bytes,scratch);});finishDecoder(*native);
                                 if(!nativeOk){
                                     // Recover the last available frame from a bounded preceding window.
                                     // Reuse CFR decoding to limit memory and decode work.
                                     const qint64 earlier=WfsExportRules::recoverySeek(sourceStart,source->videoEnd);
                                     ++payload.recoveryStarts;auto tail=launch(earlier,o.fps+2,true);
                                     for(int i=0;i<o.fps+2;++i){
-                                        if(!read(*tail,bytes))break;
+                                        if(!frames.recover([&](QByteArray &scratch){return read(*tail,bytes,scratch);}))break;
                                     }
                                     finishDecoder(*tail);
                                 }
-                                if(lastGoodFrame.isEmpty())throw QStringLiteral("No decodable video frame near the scheduled trim.");
+                                if(!frames.hasGood())throw QStringLiteral("No decodable video frame near the scheduled trim.");
                             }
                             // Only after a clean decoder EOF and the existing
                             // canHoldTail gate; no policy or rendered frame change.
@@ -669,13 +701,39 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
                         }
                     }
                     if(hold)++heldFrames;
-                    // This view remains valid through compose and synchronous encoder.send().
-                    // No subsequent receive/swap occurs until both images leave scope.
-                    input=QImage(reinterpret_cast<const uchar*>(lastGoodFrame.constData()),fitted.width(),fitted.height(),fitted.width()*4,QImage::Format_RGBA8888);
+                    QByteArray *retired=nullptr;
+                    if(reuseDecodedFrame && !hold && source->opaque && fitted==o.size &&
+                       index+1<last && composer.wantsDisposableBackground(segment.clipId,position)){
+                        ++lookaheadRequests;
+                        // Complete next frame replaces lastGood; current moves
+                        // to scratch. Clean EOF leaves current pristine and
+                        // the next iteration enters the existing held-tail gate.
+                        retired=frames.retireCurrent(true,receive);
+                        if(retired)++lookaheadReady;else ++lookaheadEof;
+                    }
+                    const QByteArray &current=retired?*retired:frames.lastGood();
+                    if(!frames.hasGood()||current.size()!=bytes)
+                        throw QStringLiteral("Invalid complete decoder frame storage.");
+                    // This view remains valid through compose and synchronous
+                    // encoder.send(). Both images die before the next read.
+                    // Even if mutable eligibility unexpectedly fails, retired
+                    // storage still represents THIS frame, not its successor.
+                    if(retired && retired->isDetached() &&
+                       reinterpret_cast<quintptr>(retired->constData())%4==0){
+                        input=QImage(reinterpret_cast<uchar*>(retired->data()),fitted.width(),fitted.height(),
+                                     fitted.width()*4,QImage::Format_RGBA8888);
+                        writable=true;++mutableViews;
+                    }else{
+                        input=QImage(reinterpret_cast<const uchar*>(current.constData()),fitted.width(),fitted.height(),
+                                     fitted.width()*4,QImage::Format_RGBA8888);
+                    }
+                    if(input.isNull())throw QStringLiteral("Cannot view complete decoder frame.");
                 }
                 inputTiming.finish();
                 decodeNs+=step.nsecsElapsed();step.restart();
-                const auto output=composer.composeSampled(input,segment.clipId,position,
+                const auto output=writable?composer.composeDisposableSampled(input,segment.clipId,position,
+                    source && source->opaque,readMixedSpectrum,readLinesLevel):
+                    composer.composeSampled(input,segment.clipId,position,
                     source && source->opaque,readMixedSpectrum,readLinesLevel);
                 composeNs+=step.nsecsElapsed();step.restart();
                 {
@@ -687,10 +745,12 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
                 }
                 sendNs+=step.nsecsElapsed();
                 const int path=composer.directFrames()!=directBefore?0:composer.fastBackgroundFrames()!=fastBefore?1:
-                    composer.fittedBackgroundFrames()!=fittedBefore?3:2;
+                    composer.fittedBackgroundFrames()!=fittedBefore?3:
+                    composer.disposableBackgroundFrames()!=disposableBefore?4:2;
                 cohorts.add(cohortBefore,FrameCohorts::snapshot(detail),path,o.fps);
                 ++index;control.frames.store(index);progress(control,3,250+int(index*700/count));
             }
+            if(frames.pending())throw QStringLiteral("Unconsumed decoder successor at segment boundary.");
             if(decoder)finishDecoder(*decoder);
             if(source){
                 source->outputFrames+=quint64(last-first);
@@ -798,10 +858,11 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
             .arg(average(decodeNs)).arg(average(fftNs)).arg(average(composeOnlyNs)).arg(average(sendNs))
             .arg(composer.directFrames()).arg(count).arg(heldFrames)
             .arg(QString::fromLatin1(qVersion()));
-        const auto fitted=composer.fittedBackgroundFrames();
-        profile+=QStringLiteral("\nOPT-3.2 | Fast background frames: %1 / %2 | Reference canvas frames: %3 | Fitted background frames: %4")
+        const auto fitted=composer.fittedBackgroundFrames(),disposable=composer.disposableBackgroundFrames();
+        const auto detached=composer.disposableDetachedFrames();
+        profile+=QStringLiteral("\nOPT-3.2 | Fast background frames: %1 / %2 | Reference canvas frames: %3 | Fitted background frames: %4 | Disposable background frames: %5")
             .arg(composer.fastBackgroundFrames()).arg(count)
-            .arg(count-composer.directFrames()-composer.fastBackgroundFrames()-fitted).arg(fitted);
+            .arg(count-composer.directFrames()-composer.fastBackgroundFrames()-fitted-disposable).arg(fitted).arg(disposable);
         profile+=QStringLiteral("\nOPT-3.3a | Receive buffers: fresh complete frames %1 | reused complete frames %2 | child poll interval %3 ms")
             .arg(freshReceiveFrames).arg(reusedReceiveFrames).arg(Process::RawChildPollMs);
         const auto canvasFrames=count-composer.directFrames();
@@ -814,12 +875,16 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
             (fitted==0?(fittedWrites.videoBytes==0&&fittedWrites.blackBytes==0&&fittedWrites.copyCalls==0):
                 fittedWrites.videoBytes>0&&fittedWrites.blackBytes>0&&fittedWrites.copyCalls>=quint64(fitted)) &&
             detail.at(Stage::CanvasCopyFitted).calls==quint64(fitted);
-        const bool canvasOk=canvasFrames>=0 && fast>=0 && fittedOk && fast+fitted<=canvasFrames &&
-            composer.canvasAllocations()+composer.canvasReuses()==canvasFrames &&
+        const bool transportOk=lookaheadRequests==lookaheadReady+lookaheadEof &&
+            lookaheadReady==lookaheadTaken && lookaheadReady>=mutableViews &&
+            mutableViews>=disposable && disposable>=detached && detached>=0 &&
+            (reuseDecodedFrame||lookaheadRequests==0);
+        const bool canvasOk=canvasFrames>=0 && fast>=0 && fittedOk && transportOk && fast+fitted+disposable<=canvasFrames &&
+            composer.canvasAllocations()+composer.canvasReuses()+disposable==canvasFrames &&
             detail.at(Stage::Canvas).calls==quint64(canvasFrames) &&
             detail.at(Stage::CanvasStorage).calls==quint64(canvasFrames) &&
             detail.at(Stage::CanvasCopy).calls==quint64(fast+fitted) &&
-            detail.at(Stage::CanvasFill).calls==quint64(canvasFrames-fast-fitted) &&
+            detail.at(Stage::CanvasFill).calls==quint64(canvasFrames-fast-fitted-disposable) &&
             detail.at(Stage::PainterBegin).calls==quint64(canvasFrames) &&
             detail.at(Stage::PainterEnd).calls==quint64(canvasFrames) &&
             detail.at(Stage::CanvasAnalysis).calls==analysis.selected() &&
@@ -873,6 +938,21 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
             .arg(fittedOk?"PASS":"CHECK COUNTERS");
         profile+=fittedReport;
         qInfo().noquote()<<"WFS-OPT5.3a fitted-profile"<<"runId="<<control.id<<fittedReport;
+        const auto disposableReport=QStringLiteral("\n\nOPT-5.3b | Safe decoded-frame reuse"
+            "\nRequested: %1 | effective: %2 | preflight wall %3 ms (excluded from Total)"
+            "\nSynthetic composer parity: %4"
+            "\nSuccessor attempts: %5 | complete: %6 | clean EOF: %7 | consumed next iteration: %8"
+            "\nMutable views: %9 | disposable painted frames: %10 | painter detaches: %11"
+            "\nAvoided full-size canvas copy logical bytes: %12 | transport accounting: %13"
+            "\nOne-frame lookahead shifts decoder-read timing between output frames; aggregate times remain comparable."
+            "\nNo encoder transport or pixel-format change. Held frames remain pristine.")
+            .arg(o.reuseDecodedFrame?"disposable":"reference").arg(reuseDecodedFrame?"disposable":"reference")
+            .arg(disposableProbeMs).arg(disposableParity.summary())
+            .arg(lookaheadRequests).arg(lookaheadReady).arg(lookaheadEof).arg(lookaheadTaken)
+            .arg(mutableViews).arg(disposable).arg(detached)
+            .arg(qulonglong(disposable-detached)*frameBytes).arg(transportOk?"PASS":"CHECK COUNTERS");
+        profile+=disposableReport;
+        qInfo().noquote()<<"WFS-OPT5.3b transport-profile"<<"runId="<<control.id<<disposableReport;
         profile+=analysis.summary();
         if(analysis.enabled())profile+=QStringLiteral(
             "\nAnalysis overhead included in compose and total export time: %1 ms."
@@ -907,7 +987,7 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
         }
         if(heldSegments>shownHeld)profile+=QStringLiteral("\nHeld-tail groups omitted: %1 (totals include all groups)").arg(heldSegments-shownHeld);
         profile+=detailedProfile(detail,payload,sources,o,count,result.size());
-        const auto cohortReport=cohorts.summary(detail,count,o.fps,composer.directFrames(),composer.fastBackgroundFrames(),fitted);
+        const auto cohortReport=cohorts.summary(detail,count,o.fps,composer.directFrames(),composer.fastBackgroundFrames(),fitted,disposable);
         profile+=cohortReport;
         const auto &bars=composer.optimizedBarsStats();
         const bool barsAccounting=bars.consistent() &&
@@ -1080,6 +1160,11 @@ void runDialog(QWidget *parent,const Timeline &timeline,const QStringList &prote
     backgroundRoute->setCurrentIndex(0);
     backgroundRoute->setToolTip("For opaque decoder frames already fitted at integer 1:1 scale, copy the video and fill only black margins. Other cases use the existing compositor. Candidate requires an exact-pixel preflight.");
     form->addRow("Canvas preparation",backgroundRoute);
+    auto *transportRoute=new QComboBox;
+    transportRoute->addItems({"Reference (accepted)","Disposable frame (one-frame lookahead, experimental)"});
+    transportRoute->setCurrentIndex(0);
+    transportRoute->setToolTip("Paint into a full-size opaque decoder frame only after its complete successor is received. Never consume the last-good or held frame. Requires Reference Bars and an exact-pixel preflight.");
+    form->addRow("Frame transport",transportRoute);
     auto *duration=new QLabel(QString("%1 seconds (all Timeline clips; not empty ruler space)").arg(plan.end/1000.0,0,'f',3));
     duration->setWordWrap(true);form->addRow("Duration",duration);
     auto *note=new QLabel("Timeline effects use the CPU compositor. Hardware encoding is optional. Output: MP4 / H.264 / AAC stereo 48 kHz.");
@@ -1091,7 +1176,7 @@ void runDialog(QWidget *parent,const Timeline &timeline,const QStringList &prote
     const QSize sizes[]={QSize(1280,720),QSize(1920,1080),QSize(3840,2160)};
     const int qualities[]={18,23,28};
     o.size=sizes[resolution->currentIndex()];o.fps=fps->currentText().toInt();
-    o.crf=qualities[quality->currentIndex()];o.qsv=encoder->currentIndex()==1;o.gpuProbe=gpuProbe->isChecked();o.optimizeBars=barsRoute->currentIndex()==1;o.fittedBackground=backgroundRoute->currentIndex()==1;
+    o.crf=qualities[quality->currentIndex()];o.qsv=encoder->currentIndex()==1;o.gpuProbe=gpuProbe->isChecked();o.optimizeBars=barsRoute->currentIndex()==1;o.fittedBackground=backgroundRoute->currentIndex()==1;o.reuseDecodedFrame=transportRoute->currentIndex()==1;
     const QStringList presets={"medium","fast","veryfast"};o.preset=presets.value(speed->currentIndex(),"medium");
     o.output=QFileDialog::getSaveFileName(parent,"Export Timeline MP4",QDir::home().filePath("timeline.mp4"),
         "MP4 Video (*.mp4)",nullptr,QFileDialog::DontConfirmOverwrite);
