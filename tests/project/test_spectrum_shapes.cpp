@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <vector>
+#include <random>
 using namespace WfsSpectrumShapes;
 int checks=0;
 void check(bool ok){++checks;if(!ok){std::cerr<<"FAIL "<<checks<<'\n';std::exit(1);}}
@@ -67,5 +68,40 @@ int main(){
     auto bars=scene(hd,s,bands,peaks);for(int i=0;i<64;++i){const auto &bar=bars[i*6+4],&peak=bars[i*6+5];check(bar.role==Role::Bar&&peak.role==Role::Peak);check(near(bar.height,std::max(1.0,double(bands[i])*1080*0.42)));check(near(peak.y,1080*0.78-std::max(1.0,double(peaks[i])*1080*0.42)-3));check(near(peak.height,1.6));}
     int calls=0;forEach(hd,s,nullptr,0,nullptr,0,[&](Shape){++calls;});check(calls==0);
     s.mode=1;check(scene(hd,s,bands,peaks).empty());
+
+    // Exact double/role/order parity for cached Bars, including warm hits,
+    // changes in geometry and independent peak counts.
+    {
+        std::mt19937 rng(20261212);
+        CachedBarsLayout cache;
+        std::array<float,128> bands{},peaks{};
+        Stage stage{};Settings style;int bn=0,pn=0;
+        for(int n=0;n<12000;++n){
+            if(n%3==0){
+                stage={double(int(rng()%201)-100),double(int(rng()%201)-100),
+                    double(2+rng()%3839),double(2+rng()%2159)};
+                style.mode=0;style.positionX=int(rng()%101);style.positionY=int(rng()%101);
+                style.columns=8+int(rng()%121);style.scale=1+int(rng()%100);
+                style.height=1+int(rng()%100);style.thickness=1+int(rng()%100);
+                style.glow=int(rng()%101);style.glowRadius=int(rng()%101);style.glowIntensity=int(rng()%101);
+                style.peakHold=rng()%2!=0;style.referenceWidth=rng()%2?1920:0;
+                bn=1+int(rng()%128);pn=int(rng()%129);
+            }
+            for(auto &v:bands)v=float(rng()%1001)/1000;
+            for(auto &v:peaks)v=float(rng()%1001)/1000;
+            const bool hit=cache.prepare(stage,style,bn,pn);
+            if(n%3!=0)check(hit);
+            std::vector<Shape> ref,actual;
+            forEach(stage,style,bands.data(),bn,peaks.data(),pn,[&](Shape s){ref.push_back(s);});
+            cache.forEachBar(bands.data(),peaks.data(),[&](Shape s){actual.push_back(s);});
+            check(ref.size()==actual.size());
+            for(std::size_t i=0;i<ref.size();++i){
+                const auto &a=ref[i],&b=actual[i];
+                check(a.x==b.x && a.y==b.y && a.width==b.width && a.height==b.height &&
+                    a.radius==b.radius && a.band==b.band && a.role==b.role &&
+                    a.level==b.level && a.alphaOverride==b.alphaOverride);
+            }
+        }
+    }
     std::cout<<"PASS "<<checks<<" Spectrum geometry checks\n";
 }

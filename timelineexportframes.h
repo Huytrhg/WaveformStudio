@@ -2,6 +2,7 @@
 #define WFS_TIMELINE_EXPORT_FRAMES_H
 #include "timelineeffectplan.h"
 #include "timelineexportprofile.h"
+#include "spectrumbarsoptimized.h"
 #include "timelineexportcanvasanalysis.h"
 #include "timelinevisualsettings.h"
 #include "timelinespectrumframes.h"
@@ -63,9 +64,10 @@ class FrameComposer {
 public:
     FrameComposer(const QSize &size,int fps,const WfsProject::Timeline &t,
                   WfsExportProfile::Recorder *profile=nullptr,bool enableFastPath=true,bool analyzeCanvas=false,
-                  bool enableContiguousCopy=false)
+                  bool enableContiguousCopy=false,bool enableOptimizedBars=false)
         :size_(size),effects_(WfsEffectPlan::build(t)),bokeh_(nullptr,{},size,fps),profile_(profile),
-         enableFastPath_(enableFastPath),canvasAnalysis_(analyzeCanvas),enableContiguousCopy_(enableContiguousCopy)
+         enableFastPath_(enableFastPath),canvasAnalysis_(analyzeCanvas),enableContiguousCopy_(enableContiguousCopy),
+         enableOptimizedBars_(enableOptimizedBars && !analyzeCanvas)
     {
         for(const auto &item:effects_.items){
             const auto props=QJsonDocument::fromJson(QByteArray::fromStdString(item.properties)).object();
@@ -94,6 +96,7 @@ public:
     quint64 contiguousCopyBytes() const{return contiguousCopyBytes_;}
     quint64 rowCopyBytes() const{return rowCopyBytes_;}
     const CanvasFormatAnalysis &canvasAnalysis()const{return canvasAnalysis_;}
+    const WfsOptimizedBars::Renderer::Stats &optimizedBarsStats()const{return bars_.stats();}
     using SampleAt=std::function<QVector<float>(qint64)>;
     using BandSampleAt=std::function<WfsTimelineSpectrum::Bands(qint64)>;
     const WfsTimelineSpectrum::RawProfile &rawAnalysisProfile()const{return spectra_.rawProfile();}
@@ -286,8 +289,10 @@ private:
                 snapshots_.at(it->item->id),pos,sample,true,linesLevelAt);
             state.finish();
             Scope paint(profile_,WfsExportProfile::spectrumStage(layer.settings.mode));
-            SpectrumRenderer::paint(p,canvas,layer.bands,layer.settings,
-                layer.settings.peakHold?layer.peaks:QVector<float>{});
+            const auto peaks=layer.settings.peakHold?layer.peaks:QVector<float>{};
+            if(enableOptimizedBars_ && layer.settings.mode==0)
+                bars_.paint(p,canvas,layer.bands,layer.settings,peaks);
+            else SpectrumRenderer::paint(p,canvas,layer.bands,layer.settings,peaks);
             paint.finish();
             if(probeFrame)analysisLayer=layer;
         }
@@ -319,6 +324,8 @@ private:
     bool enableContiguousCopy_=false;
     qint64 contiguousCopyFrames_=0,rowCopyFrames_=0;
     quint64 contiguousCopyBytes_=0,rowCopyBytes_=0;
+    bool enableOptimizedBars_=false;
+    WfsOptimizedBars::Renderer bars_;
 
 };
 }

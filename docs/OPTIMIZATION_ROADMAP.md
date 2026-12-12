@@ -1009,3 +1009,6 @@ User confirmed Release 5c37be0 U1–U5 PASS including Undo/Redo, linked AV, trac
 
 ## OPT-5.1 — Compositor Profiling & GPU Feasibility
 Pre-OPT5b 804cfc8 accepted by user (Release M1–M4 PASS). See docs/OPT5_1_COMPOSITOR_FEASIBILITY.md. CPU cohort profiling and optional isolated synchronous D3D11 synthetic probe; production CPU output unchanged. Windows Release and P1–P4 validation pending. OPT-5.2 not started.
+
+## OPT-5.2a — CPU Spectrum Bars Optimization & Visual Parity
+OPT-5.1 ff466c5 functional acceptance, P3 Lines deferred; user approved OPT-5.2a. Reference default with opt-in exact layout/brush cache and bounded pixel preflight. See docs/OPT5_2A_CPU_BARS.md. No production GPU switch. Await A1–A4 Release validation.

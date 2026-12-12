@@ -17,6 +17,40 @@ private:
     }
     static bool differs(const QImage &a,const QImage &b){return a!=b;}
 private slots:
+
+    void optimizedBarsSyntheticParity(){
+        for(const QSize size:{QSize(320,180),QSize(1280,720),QSize(1920,1080)}){
+            const auto result=WfsOptimizedBars::verify(size,[]{return false;});
+            QVERIFY2(result.passed(),qPrintable(result.summary()));
+        }
+        const auto cancelled=WfsOptimizedBars::verify(QSize(320,180),[]{return true;});
+        QCOMPARE(cancelled.status,QStringLiteral("cancelled"));QCOMPARE(cancelled.compared,0);
+    }
+    void optimizedBarsComposerParity(){
+        const QSize size(320,180);
+        QImage source(size,QImage::Format_RGBA8888);source.fill(QColor(14,105,190));
+        auto doc=WfsProject::emptyDocument();
+        auto clip=spectrum(1,17,2000,0);
+        auto props=QJsonDocument::fromJson(QByteArray::fromStdString(clip.effectJson)).object();
+        props["GlowPercent"]=80;props["PeakHoldEnabled"]=1;props["GradientSpeed"]=55;
+        props["ColorMode"]=0;props["ColumnCount"]=128;
+        clip.effectJson=QJsonDocument(props).toJson(QJsonDocument::Compact).toStdString();
+        doc.timeline.tracks[2].clips={clip};
+        WfsExportProfile::Recorder detail;
+        FrameComposer ref(size,30,doc.timeline),opt(size,30,doc.timeline,&detail,true,false,false,true);
+        const FrameComposer::SampleAt sample=[](qint64 at){
+            QVector<float> out(64);for(int i=0;i<64;++i)out[i]=float((at*7+i*13)%101)/100;
+            return out;
+        };
+        for(qint64 at=0;at<2200;at+=33){
+            const auto bands=sample(at);
+            QCOMPARE(opt.compose(source,0,at,bands,true,sample),ref.compose(source,0,at,bands,true,sample));
+        }
+        const auto &stats=opt.optimizedBarsStats();
+        QVERIFY(stats.consistent());QVERIFY(stats.layoutHits>0);
+        QCOMPARE(stats.calls,quint64(detail.at(WfsExportProfile::Stage::Bars).calls));
+        QCOMPARE(ref.optimizedBarsStats().calls,quint64(0));
+    }
     void profileDoesNotChangeFrames(){
         using namespace WfsExportProfile;
         const QSize size(320,180);

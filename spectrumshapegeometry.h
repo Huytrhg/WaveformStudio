@@ -101,5 +101,83 @@ void forEach(const Stage &stage,const Settings &s,const float *bands,int bandCou
         }
     }
 }
+
+// OPT-5.2a: exact Bars geometry, with one bounded layout per consumer.
+// The original forEach() above stays the independent reference used by
+// Preview, other Spectrum modes and pixel/geometry regression tests.
+class CachedBarsLayout {
+public:
+    // Returns true for a hit. Call with a nonempty band array, valid stage
+    // and mode 0. Peak count may be zero. No FFT level is cached.
+    bool prepare(const Stage &stage,const Settings &s,int bandCount,int peakCount){
+        const int count=std::clamp(s.columns,8,MaxColumns);
+        const int peaks=s.peakHold?peakCount:0;
+        if(valid_ && stage.x==stage_.x && stage.y==stage_.y &&
+           stage.width==stage_.width && stage.height==stage_.height &&
+           s.positionX==settings_.positionX && s.positionY==settings_.positionY &&
+           s.scale==settings_.scale && count==count_ && s.height==settings_.height &&
+           s.thickness==settings_.thickness && s.glow==settings_.glow &&
+           s.glowRadius==settings_.glowRadius && s.glowIntensity==settings_.glowIntensity &&
+           s.referenceWidth==settings_.referenceWidth && s.peakHold==settings_.peakHold &&
+           bandCount==bandCount_ && peaks==peakCount_)return true;
+        valid_=true;stage_=stage;settings_=s;count_=count;bandCount_=bandCount;peakCount_=peaks;
+        unit_=s.referenceWidth>0?stage.width/s.referenceWidth:1.0;
+        const double cx=stage.x+stage.width*s.positionX/100.0;
+        cy_=stage.y+stage.height*s.positionY/100.0;
+        const double maxW=stage.width*s.scale/100.0;
+        maxH_=stage.height*0.42*(s.scale/72.0)*(s.height/100.0);
+        const double cell=maxW/count,start=cx-maxW/2;
+        width_=std::max(0.6*unit_,cell*s.thickness/100.0);
+        const double strength=s.glow/100.0*s.glowIntensity/100.0;
+        haloCount_=strength>0?4:0;
+        if(haloCount_){
+            constexpr double radii[]={1.0,0.72,0.46,0.22},alphas[]={0.045,0.085,0.16,0.30};
+            const double spread=(1.0+12.0*s.glowRadius/100.0)*unit_;
+            for(int j=0;j<4;++j){
+                haloRadius_[j]=spread*radii[j];
+                haloWidth_[j]=width_+2*haloRadius_[j];
+                haloAlpha_[j]=std::clamp(std::round(255*strength*alphas[j]),0.0,90.0)/255.0;
+            }
+        }else haloAlpha_.fill(0);
+        for(int i=0;i<count_;++i){
+            const double x=start+(i+0.5)*cell;
+            left_[i]=x-width_/2;
+            bandIndex_[i]=double(i)*(bandCount_-1)/(count_-1);
+            peakIndex_[i]=peakCount_>0?double(i)*(peakCount_-1)/(count_-1):0;
+        }
+        return false;
+    }
+    int columns()const{return count_;}
+    int halos()const{return haloCount_;}
+    const std::array<double,4> &haloAlphas()const{return haloAlpha_;}
+    template<class Emit>
+    void forEachBar(const float *bands,const float *peaks,Emit &&appendShape)const{
+        if(!valid_ || !bands || bandCount_<=0)return;
+        for(int i=0;i<count_;++i){
+            const double v=sample(bands,bandCount_,bandIndex_[i]);
+            const double h=std::max(unit_,v*maxH_),y=cy_-h,left=left_[i];
+            const auto rect=[&](double x,double top,double w,double ht,double radius,Role role,double alpha=-1.0){
+                appendShape(Shape{x,top,w,ht,std::clamp(radius,0.0,std::min(w,ht)*0.5),i,role,v,alpha});
+            };
+            for(int j=0;j<haloCount_;++j){
+                const double r=haloRadius_[j];
+                rect(left-r,y-r,haloWidth_[j],h+2*r,3*unit_,Role::BarHalo,haloAlpha_[j]);
+            }
+            rect(left,y,width_,h,2.5*unit_,Role::Bar);
+            if(peakCount_>0 && peaks){
+                const double peak=sample(peaks,peakCount_,peakIndex_[i]);
+                rect(left,cy_-std::max(unit_,peak*maxH_)-3*unit_,width_,1.6*unit_,0,Role::Peak);
+            }
+        }
+    }
+private:
+    bool valid_=false;
+    Stage stage_{};
+    Settings settings_{};
+    int count_=0,bandCount_=0,peakCount_=0,haloCount_=0;
+    double unit_=0,cy_=0,maxH_=0,width_=0;
+    std::array<double,MaxColumns> left_{},bandIndex_{},peakIndex_{};
+    std::array<double,4> haloRadius_{},haloWidth_{},haloAlpha_{};
+};
 }
 #endif
