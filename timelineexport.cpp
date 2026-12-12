@@ -54,7 +54,7 @@ using WfsExportRules::frameCount;
 using WfsExportRules::frameTime;
 using WfsExportRules::firstFrame;
 using WfsExportRules::sampleCount;
-struct Options {QSize size{1920,1080};int fps=30,crf=23;bool qsv=false,overwrite=false,gpuProbe=false;QString preset="medium",output,ffmpeg,ffprobe;};
+struct Options {QSize size{1920,1080};int fps=30,crf=23;bool qsv=false,overwrite=false,gpuProbe=false,optimizeBars=false;QString preset="medium",output,ffmpeg,ffprobe;};
 using WfsExportEndurance::State;
 struct Control {
     explicit Control(quint64 run):id(run){}
@@ -375,7 +375,30 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
             qInfo().noquote()<<"WFS-OPT5.1 gpu-probe-end"<<"runId="<<control.id<<"wallMs="<<gpuProbeMs<<"\n"<<gpuReport;
             check(control);
         }
-        // Exclude optional GPU preflight from the established export benchmark.
+        // Only the opt-in candidate runs the bounded, exact-pixel preflight.
+        // A mismatch/unavailable probe falls back to the unchanged reference.
+        const bool canvasAnalysis=qEnvironmentVariableIntValue("WFS_EXPORT_CANVAS_ANALYSIS")==1;
+        WfsOptimizedBars::ParityResult barsParity;
+        bool optimizedBars=false;
+        qint64 barsProbeMs=0;
+        if(o.optimizeBars){
+            check(control);guardDestination(o.output,protectedPaths,o.overwrite);
+            if(canvasAnalysis)barsParity.status=QStringLiteral("reference-canvas-analysis-enabled");
+            else{
+                QElapsedTimer clock;clock.start();
+                qInfo().noquote()<<"WFS-OPT5.2a bars-parity-start"<<"runId="<<control.id;
+                try{barsParity=WfsOptimizedBars::verify(o.size,[&]{return control.cancel.load();});}
+                catch(...){barsParity.status=QStringLiteral("exception");}
+                barsProbeMs=clock.elapsed();optimizedBars=barsParity.passed();
+                qInfo().noquote()<<"WFS-OPT5.2a bars-parity-end"<<"runId="<<control.id
+                    <<"wallMs="<<barsProbeMs<<barsParity.summary();
+                check(control);
+            }
+        }
+        qInfo().noquote()<<"WFS-OPT5.2a bars-route"<<"runId="<<control.id
+            <<"requested="<<(o.optimizeBars?"optimized":"reference")
+            <<"effective="<<(optimizedBars?"optimized":"reference")<<barsParity.summary();
+        // Both optional preflights are outside the established export benchmark.
         QElapsedTimer wall,step;wall.start();
         qint64 decodeNs=0,composeNs=0,sendNs=0;
         FrameCohorts cohorts;
@@ -391,16 +414,15 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
         qInfo().noquote()<<"WFS-OPT4.5 export-plan"<<"runId="<<control.id
             <<"durationMs="<<qint64(plan.end)<<"frames="<<count<<"samples="<<samples
             <<"videoSegments="<<qulonglong(plan.segments.size())<<"audioRegions="<<qulonglong(regions.size());
-        // Optional analysis does not change the production RGBA canvas.
+        // Optional canvas format analysis remains reference-only.
         // Never use its instrumented export time for a speed comparison.
-        const bool canvasAnalysis=qEnvironmentVariableIntValue("WFS_EXPORT_CANVAS_ANALYSIS")==1;
         // OPT-3 Final: use the regression-tested contiguous path by default.
         // Keep the previous explicit override semantics: 1 enables it;
         // 0 (or an invalid/empty value) selects the row reference path.
         const bool contiguousDefault=!qEnvironmentVariableIsSet("WFS_EXPORT_CANVAS_CONTIGUOUS_COPY");
         const bool contiguousCopy=contiguousDefault ||
             qEnvironmentVariableIntValue("WFS_EXPORT_CANVAS_CONTIGUOUS_COPY")==1;
-        FrameComposer composer(o.size,o.fps,timeline,&detail,true,canvasAnalysis,contiguousCopy);
+        FrameComposer composer(o.size,o.fps,timeline,&detail,true,canvasAnalysis,contiguousCopy,optimizedBars);
         Workspace workspace(control,QDir(QFileInfo(o.output).absolutePath()).filePath(".wfs-export-XXXXXX"));
         auto &tmp=*workspace.directory;
         if(!tmp.isValid())throw QStringLiteral("Cannot create an export workspace in the destination folder.");
@@ -840,6 +862,21 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
         profile+=detailedProfile(detail,payload,sources,o,count,result.size());
         const auto cohortReport=cohorts.summary(detail,count,o.fps,composer.directFrames(),composer.fastBackgroundFrames());
         profile+=cohortReport;
+        const auto &bars=composer.optimizedBarsStats();
+        const bool barsAccounting=bars.consistent() &&
+            bars.calls==(optimizedBars?detail.at(Stage::Bars).calls:0);
+        const auto barsReport=QStringLiteral("\n\nOPT-5.2a | CPU Spectrum Bars"
+            "\nRequested: %1 | effective: %2 | preflight wall %3 ms (excluded from Total)"
+            "\nSynthetic exact-pixel preflight: %4"
+            "\nOptimized layers: %5 | empty: %6 | shapes: %7"
+            "\nLayout hits: %8 | misses: %9 | palette hits: %10 | misses: %11"
+            "\nBars cache accounting: %12")
+            .arg(o.optimizeBars?"optimized":"reference").arg(optimizedBars?"optimized":"reference")
+            .arg(barsProbeMs).arg(barsParity.summary()).arg(bars.calls).arg(bars.empty).arg(bars.shapes)
+            .arg(bars.layoutHits).arg(bars.layoutMisses).arg(bars.paletteHits).arg(bars.paletteMisses)
+            .arg(barsAccounting?"PASS":"CHECK COUNTERS");
+        profile+=barsReport;
+        qInfo().noquote()<<"WFS-OPT5.2a bars-profile"<<"runId="<<control.id<<barsReport;
         profile+=QStringLiteral("\n\nOPT-5.1 | Isolated D3D11 feasibility probe | preflight wall %1 ms (excluded from Total)\n%2")
             .arg(gpuProbeMs).arg(gpuReport);
         qInfo().noquote()<<"WFS-OPT5.1 cpu-cohorts"<<"runId="<<control.id<<cohortReport;
@@ -986,6 +1023,11 @@ void runDialog(QWidget *parent,const Timeline &timeline,const QStringList &prote
     gpuProbe->setChecked(false);
     gpuProbe->setToolTip("Before export, measure a synthetic 128-bar GPU upload/draw/readback and CPU control at the selected resolution. Output still uses the original CPU compositor. Probe time is excluded from the export benchmark.");
     form->addRow("OPT-5.1",gpuProbe);
+    auto *barsRoute=new QComboBox;
+    barsRoute->addItems({"Reference (accepted)","Optimized (experimental, exact-pixel preflight)"});
+    barsRoute->setCurrentIndex(0);
+    barsRoute->setToolTip("Timeline Bars only. Optimized caches static geometry and brushes. If the synthetic pixel check fails, use Reference. Preview and other Spectrum modes are unchanged.");
+    form->addRow("CPU Bars renderer",barsRoute);
     auto *duration=new QLabel(QString("%1 seconds (all Timeline clips; not empty ruler space)").arg(plan.end/1000.0,0,'f',3));
     duration->setWordWrap(true);form->addRow("Duration",duration);
     auto *note=new QLabel("Timeline effects use the CPU compositor. Hardware encoding is optional. Output: MP4 / H.264 / AAC stereo 48 kHz.");
@@ -997,7 +1039,7 @@ void runDialog(QWidget *parent,const Timeline &timeline,const QStringList &prote
     const QSize sizes[]={QSize(1280,720),QSize(1920,1080),QSize(3840,2160)};
     const int qualities[]={18,23,28};
     o.size=sizes[resolution->currentIndex()];o.fps=fps->currentText().toInt();
-    o.crf=qualities[quality->currentIndex()];o.qsv=encoder->currentIndex()==1;o.gpuProbe=gpuProbe->isChecked();
+    o.crf=qualities[quality->currentIndex()];o.qsv=encoder->currentIndex()==1;o.gpuProbe=gpuProbe->isChecked();o.optimizeBars=barsRoute->currentIndex()==1;
     const QStringList presets={"medium","fast","veryfast"};o.preset=presets.value(speed->currentIndex(),"medium");
     o.output=QFileDialog::getSaveFileName(parent,"Export Timeline MP4",QDir::home().filePath("timeline.mp4"),
         "MP4 Video (*.mp4)",nullptr,QFileDialog::DontConfirmOverwrite);
