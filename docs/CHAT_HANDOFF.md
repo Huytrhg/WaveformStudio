@@ -1268,3 +1268,6 @@ OPT-5.2a 2acd610 accepted functional/parity, no measurable gain; Reference Bars 
 
 ## OPT-5.3b — Frame Transport & Safe Copy Reduction
 OPT-5.3a c06709a functional/benchmark parity accepted (Fitted opt-in, cancel only separately proven Reference). User approved safe disposable-frame candidate. See docs/OPT5_3B_SAFE_FRAME_REUSE.md. One complete successor required before in-place painting; pristine held/recovery frames, no threads/transport change. Reference default. Await T1–T4 Release validation.
+
+## OPT-5.3 Final — Canvas & Transport Consolidation
+OPT-5.3b e4af1bf accepted functional, 2369 disposable frames and exact output SHA, combined cancel/overwrite PASS; Work A/B neutral, manual A/B 137.94s Reference vs 132.95s Disposable (3.62% less; 3.17% incl preflights). User approved promotion of Fitted only; Reference Bars and transport defaults, Disposable optional, GPU probe off. Shared route policy preserves pixel-preflight gates and isolates diagnostic/experimental routes. See docs/OPT5_3_FINAL_CONSOLIDATION.md. Await short F1–F4 Windows Release confirmation; OPT-5.4 not started. Earlier pending OPT-5.3a/b statements are historical.

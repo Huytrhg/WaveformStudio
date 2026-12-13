@@ -55,12 +55,57 @@ private slots:
         }
     }
     void fittedBackgroundSyntheticParity(){
-        for(const QSize size:{QSize(320,180),QSize(1280,720),QSize(1920,1080)}){
+        for(const QSize size:{QSize(320,180),QSize(1280,720),QSize(1920,1080),QSize(3840,2160)}){
             const auto result=verifyFittedBackground(size,[]{return false;});
             QVERIFY2(result.passed(),qPrintable(result.summary()));
         }
         const auto cancelled=verifyFittedBackground(QSize(320,180),[]{return true;});
         QCOMPARE(cancelled.status,QStringLiteral("cancelled"));QCOMPARE(cancelled.compared,0);
+    }
+    // Qualify the promoted route without changing its production painter.
+    // All Spectrum modes plus explicit alpha/geometry fallback cases.
+    void fittedBackgroundAllModesAndFallbacks(){
+        const QSize size(320,180);
+        QImage wide(QSize(320,100),QImage::Format_RGBA8888);
+        QImage portrait(QSize(100,180),QImage::Format_RGBA8888);
+        for(auto *src:{&wide,&portrait})
+            for(int y=0;y<src->height();++y)for(int x=0;x<src->width();++x)
+                src->setPixelColor(x,y,QColor((x*7+y)%256,(x+y*11)%256,(x*3+y*5)%256));
+        const auto wideSaved=wide.copy(),portraitSaved=portrait.copy();
+        QImage alpha=wide.copy();alpha.fill(QColor(120,90,150,128));
+        QImage fractional(QSize(319,180),QImage::Format_RGBA8888);fractional.fill(Qt::green);
+        QImage smaller(QSize(160,90),QImage::Format_RGBA8888);smaller.fill(Qt::blue);
+        QImage highDpi=portrait;highDpi.setDevicePixelRatio(2.0);
+        const QVector<float> bands(64,0.65f);
+        for(int mode=0;mode<5;++mode){
+            auto doc=WfsProject::emptyDocument();
+            doc.timeline.tracks[2].clips={spectrum(1,0,2000,mode)};
+            WfsProject::Clip video;video.id=2;video.name="Video";video.path="fixture.mp4";
+            video.timing={0,2000,0,2000};
+            video.animation.curves["VideoScale"]={{0,75,0},{10000,75,0}};
+            video.animation.curves["VideoRotation"]={{0,15,0},{10000,15,0}};
+            video.animation.curves["VideoOpacity"]={{0,72,0},{10000,72,0}};
+            doc.timeline.tracks[0].clips={video};
+            FrameComposer ref(size,30,doc.timeline,nullptr,true,false,true,false,false),
+                opt(size,30,doc.timeline,nullptr,true,false,true,false,true);
+            const auto compare=[&](const QImage &src,std::uint64_t id,qint64 at,bool opaque,bool fitted){
+                const auto before=opt.fittedBackgroundFrames();
+                const auto expected=ref.compose(src,id,at,bands,opaque);
+                const auto actual=opt.compose(src,id,at,bands,opaque);
+                QCOMPARE(actual,expected);
+                QCOMPARE(opt.fittedBackgroundFrames()-before,qint64(fitted?1:0));
+            };
+            compare(wide,0,100,true,true);
+            compare(portrait,0,200,true,true);
+            compare(alpha,0,300,false,false);
+            compare(wide,2,400,true,false);
+            compare(fractional,0,500,true,false);
+            compare(smaller,0,600,true,false);
+            compare(highDpi,0,700,true,false);
+            compare(QImage(),0,800,false,false);
+            QCOMPARE(opt.fittedBackgroundFrames(),qint64(2));
+            QCOMPARE(wide,wideSaved);QCOMPARE(portrait,portraitSaved);
+        }
     }
     void fittedBackgroundOwnershipAndCounters(){
         using namespace WfsExportProfile;

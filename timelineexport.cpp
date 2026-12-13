@@ -1,6 +1,7 @@
 #include "timelineexport.h"
 #include "timelineexportframes.h"
 #include "timelineexportlookahead.h"
+#include "timelineexportpolicy.h"
 #include "timelineexportrules.h"
 #include "timelineexportprocess.h"
 #include "timelineexportendurance.h"
@@ -55,7 +56,15 @@ using WfsExportRules::frameCount;
 using WfsExportRules::frameTime;
 using WfsExportRules::firstFrame;
 using WfsExportRules::sampleCount;
-struct Options {QSize size{1920,1080};int fps=30,crf=23;bool qsv=false,overwrite=false,gpuProbe=false,optimizeBars=false,fittedBackground=false,reuseDecodedFrame=false;QString preset="medium",output,ffmpeg,ffprobe;};
+struct Options {
+    QSize size{1920,1080};int fps=30,crf=23;
+    bool qsv=false,overwrite=false;
+    bool gpuProbe=WfsExportPolicy::DefaultGpuProbe;
+    bool optimizeBars=WfsExportPolicy::DefaultOptimizedBars;
+    bool fittedBackground=WfsExportPolicy::DefaultFittedBackground;
+    bool reuseDecodedFrame=WfsExportPolicy::DefaultDisposableFrame;
+    QString preset="medium",output,ffmpeg,ffprobe;
+};
 using WfsExportEndurance::State;
 struct Control {
     explicit Control(quint64 run):id(run){}
@@ -378,9 +387,13 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
             qInfo().noquote()<<"WFS-OPT5.1 gpu-probe-end"<<"runId="<<control.id<<"wallMs="<<gpuProbeMs<<"\n"<<gpuReport;
             check(control);
         }
-        // Only the opt-in candidate runs the bounded, exact-pixel preflight.
-        // A mismatch/unavailable probe falls back to the unchanged reference.
+        // Snapshot diagnostic overrides once before any preflight. Keep the
+        // OPT-3 contiguous-copy override semantics, including invalid values.
+        // Fitted preparation is now the default, but only after exact parity.
         const bool canvasAnalysis=qEnvironmentVariableIntValue("WFS_EXPORT_CANVAS_ANALYSIS")==1;
+        const bool contiguousDefault=!qEnvironmentVariableIsSet("WFS_EXPORT_CANVAS_CONTIGUOUS_COPY");
+        const bool contiguousCopy=contiguousDefault ||
+            qEnvironmentVariableIntValue("WFS_EXPORT_CANVAS_CONTIGUOUS_COPY")==1;
         WfsOptimizedBars::ParityResult barsParity;
         bool optimizedBars=false;
         qint64 barsProbeMs=0;
@@ -404,15 +417,17 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
         FittedBackgroundParity fittedParity;
         bool fittedBackground=false;
         qint64 fittedProbeMs=0;
+        const auto fittedGate=WfsExportPolicy::gate(o.fittedBackground,canvasAnalysis,optimizedBars,contiguousCopy);
         if(o.fittedBackground){
             check(control);guardDestination(o.output,protectedPaths,o.overwrite);
-            if(canvasAnalysis)fittedParity.status=QStringLiteral("reference-canvas-analysis-enabled");
+            if(fittedGate!=WfsExportPolicy::Gate::Ready)
+                fittedParity.status=QString::fromLatin1(WfsExportPolicy::status(fittedGate));
             else{
                 QElapsedTimer clock;clock.start();
                 qInfo().noquote()<<"WFS-OPT5.3a fitted-parity-start"<<"runId="<<control.id;
                 try{fittedParity=verifyFittedBackground(o.size,[&]{return control.cancel.load();});}
                 catch(...){fittedParity.status=QStringLiteral("exception");}
-                fittedProbeMs=clock.elapsed();fittedBackground=fittedParity.passed();
+                fittedProbeMs=clock.elapsed();fittedBackground=WfsExportPolicy::enabled(fittedGate,fittedParity.passed());
                 qInfo().noquote()<<"WFS-OPT5.3a fitted-parity-end"<<"runId="<<control.id
                     <<"wallMs="<<fittedProbeMs<<fittedParity.summary();
                 check(control);
@@ -424,19 +439,17 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
         DisposableBackgroundParity disposableParity;
         bool reuseDecodedFrame=false;
         qint64 disposableProbeMs=0;
+        const auto disposableGate=WfsExportPolicy::gate(o.reuseDecodedFrame,canvasAnalysis,optimizedBars,contiguousCopy);
         if(o.reuseDecodedFrame){
             check(control);guardDestination(o.output,protectedPaths,o.overwrite);
-            if(canvasAnalysis)disposableParity.status=QStringLiteral("reference-canvas-analysis-enabled");
-            else if(optimizedBars)disposableParity.status=QStringLiteral("reference-optimized-bars-enabled");
-            else if(qEnvironmentVariableIsSet("WFS_EXPORT_CANVAS_CONTIGUOUS_COPY") &&
-                    qEnvironmentVariableIntValue("WFS_EXPORT_CANVAS_CONTIGUOUS_COPY")!=1)
-                disposableParity.status=QStringLiteral("reference-row-copy-override");
+            if(disposableGate!=WfsExportPolicy::Gate::Ready)
+                disposableParity.status=QString::fromLatin1(WfsExportPolicy::status(disposableGate));
             else{
                 QElapsedTimer clock;clock.start();
                 qInfo().noquote()<<"WFS-OPT5.3b disposable-parity-start"<<"runId="<<control.id;
                 try{disposableParity=verifyDisposableBackground(o.size,fittedBackground,[&]{return control.cancel.load();});}
                 catch(...){disposableParity.status=QStringLiteral("exception");}
-                disposableProbeMs=clock.elapsed();reuseDecodedFrame=disposableParity.passed();
+                disposableProbeMs=clock.elapsed();reuseDecodedFrame=WfsExportPolicy::enabled(disposableGate,disposableParity.passed());
                 qInfo().noquote()<<"WFS-OPT5.3b disposable-parity-end"<<"runId="<<control.id
                     <<"wallMs="<<disposableProbeMs<<disposableParity.summary();
                 check(control);
@@ -445,7 +458,15 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
         qInfo().noquote()<<"WFS-OPT5.3b transport-route"<<"runId="<<control.id
             <<"requested="<<(o.reuseDecodedFrame?"disposable":"reference")
             <<"effective="<<(reuseDecodedFrame?"disposable":"reference")<<disposableParity.summary();
-        // Optional preflights are outside the established export benchmark.
+        const auto routePolicy=QStringLiteral(
+            "OPT-5.3 Final | Defaults: Reference Bars / Fitted background / Reference transport"
+            "\nEffective: Bars %1 | Canvas %2 | Frame transport %3 | GPU diagnostic %4"
+            "\nFitted status: %5 | Disposable status: %6")
+            .arg(optimizedBars?"optimized":"reference").arg(fittedBackground?"fitted-copy":"reference")
+            .arg(reuseDecodedFrame?"disposable":"reference").arg(o.gpuProbe?"requested":"off")
+            .arg(fittedParity.status,disposableParity.status);
+        qInfo().noquote()<<"WFS-OPT5.3-final route-policy"<<"runId="<<control.id<<routePolicy;
+        // Keep the historical Total comparable: all preflights are outside it.
         QElapsedTimer wall,step;wall.start();
         qint64 decodeNs=0,composeNs=0,sendNs=0;
         FrameCohorts cohorts;
@@ -461,14 +482,8 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
         qInfo().noquote()<<"WFS-OPT4.5 export-plan"<<"runId="<<control.id
             <<"durationMs="<<qint64(plan.end)<<"frames="<<count<<"samples="<<samples
             <<"videoSegments="<<qulonglong(plan.segments.size())<<"audioRegions="<<qulonglong(regions.size());
-        // Optional canvas format analysis remains reference-only.
-        // Never use its instrumented export time for a speed comparison.
-        // OPT-3 Final: use the regression-tested contiguous path by default.
-        // Keep the previous explicit override semantics: 1 enables it;
-        // 0 (or an invalid/empty value) selects the row reference path.
-        const bool contiguousDefault=!qEnvironmentVariableIsSet("WFS_EXPORT_CANVAS_CONTIGUOUS_COPY");
-        const bool contiguousCopy=contiguousDefault ||
-            qEnvironmentVariableIntValue("WFS_EXPORT_CANVAS_CONTIGUOUS_COPY")==1;
+        // Use the exact route/override snapshot validated above. Canvas
+        // analysis remains a separate, instrumented reference export.
         FrameComposer composer(o.size,o.fps,timeline,&detail,true,canvasAnalysis,contiguousCopy,optimizedBars,fittedBackground);
         Workspace workspace(control,QDir(QFileInfo(o.output).absolutePath()).filePath(".wfs-export-XXXXXX"));
         auto &tmp=*workspace.directory;
@@ -858,6 +873,10 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
             .arg(average(decodeNs)).arg(average(fftNs)).arg(average(composeOnlyNs)).arg(average(sendNs))
             .arg(composer.directFrames()).arg(count).arg(heldFrames)
             .arg(QString::fromLatin1(qVersion()));
+        const qint64 preflightMs=gpuProbeMs+barsProbeMs+fittedProbeMs+disposableProbeMs;
+        profile+=QStringLiteral("\n\n%1\nPreflight wall sum: %2 ms | Total plus preflights: %3 s"
+            "\nTotal plus preflights excludes UI, other worker setup and workspace cleanup.")
+            .arg(routePolicy).arg(preflightMs).arg(double(totalMs+preflightMs)/1000.0,0,'f',3);
         const auto fitted=composer.fittedBackgroundFrames(),disposable=composer.disposableBackgroundFrames();
         const auto detached=composer.disposableDetachedFrames();
         profile+=QStringLiteral("\nOPT-3.2 | Fast background frames: %1 / %2 | Reference canvas frames: %3 | Fitted background frames: %4 | Disposable background frames: %5")
@@ -1147,27 +1166,27 @@ void runDialog(QWidget *parent,const Timeline &timeline,const QStringList &prote
     form->addRow("Resolution",resolution);form->addRow("Frame rate",fps);form->addRow("Quality",quality);form->addRow("Encoder",encoder);
     form->addRow("CPU speed",speed);
     auto *gpuProbe=new QCheckBox("Run isolated D3D11 feasibility probe (diagnostic only)");
-    gpuProbe->setChecked(false);
+    gpuProbe->setChecked(WfsExportPolicy::DefaultGpuProbe);
     gpuProbe->setToolTip("Before export, measure a synthetic 128-bar GPU upload/draw/readback and CPU control at the selected resolution. Output still uses the original CPU compositor. Probe time is excluded from the export benchmark.");
     form->addRow("OPT-5.1",gpuProbe);
     auto *barsRoute=new QComboBox;
     barsRoute->addItems({"Reference (accepted)","Optimized (experimental, exact-pixel preflight)"});
-    barsRoute->setCurrentIndex(0);
+    barsRoute->setCurrentIndex(WfsExportPolicy::DefaultOptimizedBars?1:0);
     barsRoute->setToolTip("Timeline Bars only. Optimized caches static geometry and brushes. If the synthetic pixel check fails, use Reference. Preview and other Spectrum modes are unchanged.");
     form->addRow("CPU Bars renderer",barsRoute);
     auto *backgroundRoute=new QComboBox;
-    backgroundRoute->addItems({"Reference (accepted)","Fitted background copy (experimental)"});
-    backgroundRoute->setCurrentIndex(0);
-    backgroundRoute->setToolTip("For opaque decoder frames already fitted at integer 1:1 scale, copy the video and fill only black margins. Other cases use the existing compositor. Candidate requires an exact-pixel preflight.");
+    backgroundRoute->addItems({"Reference (accepted)","Fitted background copy (default, pixel-checked)"});
+    backgroundRoute->setCurrentIndex(WfsExportPolicy::DefaultFittedBackground?1:0);
+    backgroundRoute->setToolTip("Default: copy opaque integer-centered fitted video and fill only black margins. An exact-pixel preflight runs at the selected resolution before each export; failure uses Reference. Canvas diagnostics, effective experimental Bars, or explicit row-copy override use Reference preparation. Other frames keep their existing compositor path.");
     form->addRow("Canvas preparation",backgroundRoute);
     auto *transportRoute=new QComboBox;
     transportRoute->addItems({"Reference (accepted)","Disposable frame (one-frame lookahead, experimental)"});
-    transportRoute->setCurrentIndex(0);
-    transportRoute->setToolTip("Paint into a full-size opaque decoder frame only after its complete successor is received. Never consume the last-good or held frame. Requires Reference Bars and an exact-pixel preflight.");
+    transportRoute->setCurrentIndex(WfsExportPolicy::DefaultDisposableFrame?1:0);
+    transportRoute->setToolTip("Reference is the default. Opt in to paint into a full-size opaque decoder frame only after its complete successor is received. Never consume the last-good or held frame. Requires Reference Bars, contiguous-copy mode and an exact-pixel preflight; improvement depends on workload.");
     form->addRow("Frame transport",transportRoute);
     auto *duration=new QLabel(QString("%1 seconds (all Timeline clips; not empty ruler space)").arg(plan.end/1000.0,0,'f',3));
     duration->setWordWrap(true);form->addRow("Duration",duration);
-    auto *note=new QLabel("Timeline effects use the CPU compositor. Hardware encoding is optional. Output: MP4 / H.264 / AAC stereo 48 kHz.");
+    auto *note=new QLabel("Timeline effects use the CPU compositor. Fitted background is the default after pixel validation. Reference frame transport remains the default. Hardware encoding is optional. Output: MP4 / H.264 / AAC stereo 48 kHz.");
     note->setWordWrap(true);form->addRow(note);
     auto *buttons=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
     form->addRow(buttons);QObject::connect(buttons,&QDialogButtonBox::accepted,&settings,&QDialog::accept);

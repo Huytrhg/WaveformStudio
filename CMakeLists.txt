@@ -72,6 +72,7 @@ qt_add_executable(WaveformStudio
     timelineexportframes.h
     timelineexportbackground.h
     timelineexportlookahead.h
+    timelineexportpolicy.h
     timelineexportcanvasanalysis.h
     timelineexportrules.h
     timelineintervalindex.h
