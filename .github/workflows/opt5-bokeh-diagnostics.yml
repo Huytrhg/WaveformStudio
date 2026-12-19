@@ -35,34 +35,41 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'apt update failed' }
           sudo apt-get install -y libgl1-mesa-dev libxkbcommon-dev libxcb-cursor0
           if ($LASTEXITCODE -ne 0) { throw 'apt install failed' }
-      - name: Build diagnostic Release
+      - name: Build isolated diagnostic Release
         id: build
         run: |
           cmake -S tests/bokehdiag -B build-bokeh "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR" -DCMAKE_BUILD_TYPE=Release
           if ($LASTEXITCODE -ne 0) { throw 'diagnostic configure failed' }
           cmake --build build-bokeh --config Release --parallel 2
           if ($LASTEXITCODE -ne 0) { throw 'diagnostic build failed' }
-      - name: Diagnose exact reference repeatability - normal CPU dispatch
+      - name: Original exact assertions - normal CPU dispatch
         run: |
-          Write-Host 'WFS-B4 normal CPU dispatch; original exact assertions retained'
           ctest --test-dir build-bokeh -C Release --output-on-failure --no-tests=error -V --output-log normal-dispatch.txt
-          $result = $LASTEXITCODE
-          if ($result -ne 0) { throw 'exact Bokeh diagnostics failed with normal CPU dispatch' }
-      - name: Causal control only - same binary with AVX2 disabled
+          if ($LASTEXITCODE -ne 0) { throw 'normal exact diagnostics failed' }
+      - name: Check ineffective Qt 6.8.3 environment control
         if: ${{ always() && steps.build.outcome == 'success' }}
         env:
           QT_NO_CPU_FEATURE: avx2
         run: |
-          Write-Host 'WFS-B4 DIAGNOSTIC ONLY: QT_NO_CPU_FEATURE=avx2. Not a production fix or acceptance override.'
-          ctest --test-dir build-bokeh -C Release --output-on-failure --no-tests=error -V --output-log no-avx2-control.txt
-          if ($LASTEXITCODE -ne 0) { throw 'AVX2-disabled causal control also failed' }
-      - name: Retain both diagnostic runs
+          Write-Host 'WFS-B5 QTBUG-150796: inspect actual avx2After; do not assume the environment took effect'
+          ctest --test-dir build-bokeh -C Release --output-on-failure --no-tests=error -V --output-log env-control.txt
+          if ($LASTEXITCODE -ne 0) { throw 'environment-control exact diagnostics failed' }
+      - name: Verified process-local AVX2 control - diagnosis only
+        if: ${{ always() && steps.build.outcome == 'success' }}
+        env:
+          WFS_BOKEH_DIAG_MASK_AVX2: '1'
+        run: |
+          Write-Host 'WFS-B5 PRIVATE-API DIAGNOSTIC ONLY; not linked to the application or original tests'
+          ctest --test-dir build-bokeh -C Release --output-on-failure --no-tests=error -V --output-log verified-control.txt
+          if ($LASTEXITCODE -ne 0) { throw 'verified-control exact diagnostics failed' }
+      - name: Retain all diagnostic evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: opt5-bokeh-diagnostics-${{ matrix.os }}
           path: |
             normal-dispatch.txt
-            no-avx2-control.txt
+            env-control.txt
+            verified-control.txt
             build-bokeh/Testing/Temporary/
           retention-days: 14
