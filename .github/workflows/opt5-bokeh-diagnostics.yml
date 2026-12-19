@@ -1,0 +1,54 @@
+name: OPT-5 Bokeh reference diagnostics
+on:
+  push:
+    branches: [delivery/opt5-final-ci-5eb5ab0]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bokeh-diagnostics:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            arch: win64_msvc2022_64
+          - os: ubuntu-24.04
+            arch: linux_gcc_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      QT_QPA_PLATFORM: offscreen
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          arch: ${{ matrix.arch }}
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          if ($LASTEXITCODE -ne 0) { throw 'apt update failed' }
+          sudo apt-get install -y libgl1-mesa-dev libxkbcommon-dev libxcb-cursor0
+          if ($LASTEXITCODE -ne 0) { throw 'apt install failed' }
+      - name: Build diagnostic Release
+        run: |
+          cmake -S tests/bokehdiag -B build-bokeh "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR" -DCMAKE_BUILD_TYPE=Release
+          if ($LASTEXITCODE -ne 0) { throw 'diagnostic configure failed' }
+          cmake --build build-bokeh --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'diagnostic build failed' }
+      - name: Diagnose exact reference repeatability
+        run: |
+          ctest --test-dir build-bokeh -C Release --output-on-failure --no-tests=error -V
+          if ($LASTEXITCODE -ne 0) { throw 'exact Bokeh diagnostics failed' }
+      - name: Retain diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: opt5-bokeh-diagnostics-${{ matrix.os }}
+          path: build-bokeh/Testing/Temporary/
+          retention-days: 14

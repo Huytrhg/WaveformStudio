@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 3.19)
+project(WfsBokehDiagnostics LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui)
+add_executable(bokeh_diagnostics bokeh_diagnostics.cpp)
+target_include_directories(bokeh_diagnostics PRIVATE ../..)
+target_link_libraries(bokeh_diagnostics PRIVATE Qt6::Core Qt6::Gui)
+enable_testing()
+add_test(NAME bokeh_reference_repeatability COMMAND bokeh_diagnostics)
+set_tests_properties(bokeh_reference_repeatability PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 180)
