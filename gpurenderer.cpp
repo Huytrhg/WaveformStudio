@@ -406,11 +406,17 @@ void GpuRenderer::disableNativePresentation()
     nativeBackBufferRtv.Reset(); nativeSwapChain.Reset(); nativeCopySampler.Reset();
     nativeCopyVertexBuffer.Reset(); nativeCopyInputLayout.Reset();
     nativeCopyPixelShader.Reset(); nativeCopyVertexShader.Reset();
-#endif
     nativePreviewHwnd = nullptr; nativePreviewWidth = nativePreviewHeight = 0;
     nativePreviewReady = false; nativeFramePresented = false;
+#endif
 }
-bool GpuRenderer::nativePresentationActive() const { return nativeFramePresented; }
+bool GpuRenderer::nativePresentationActive() const {
+#ifdef Q_OS_WIN
+    return nativeFramePresented;
+#else
+    return false;
+#endif
+}
 QString GpuRenderer::nativePresentationError() const { return nativePresentError; }
 
 #ifdef Q_OS_WIN
@@ -1202,6 +1208,10 @@ QString GpuRenderer::runtimeSummary() const
 
 QString GpuRenderer::runtimeStats() const
 {
+#ifndef Q_OS_WIN
+    // The native D3D11 counters, queries and windows exist only on Windows.
+    return runtimeSummary()+QStringLiteral("\nDirect3D 11 unavailable on this platform. CPU preview remains active.");
+#else
     return QStringLiteral("D3D11 frame path: %1 | GPU frames: %2 | fallback/errors: %3\n"
                           "Last GPU path: %4 ms | readback incl. copy: %5 ms | average path: %6 ms\n"
                           "Phase 3 resources: rebuilt %7 | reused %8 | cache: %9 x %10\n"
@@ -1305,6 +1315,7 @@ QString GpuRenderer::runtimeStats() const
             .arg(glowGpuMaxMs,0,'f',4).arg(glowGpuSamples).arg(glowGpuTimingStatus)
             .arg(glowCpuSubmitLastMs,0,'f',4).arg(glowCpuSubmitAverageMs,0,'f',4).arg(glowCpuSubmitSamples).arg(glowCpuSubmitMaxMs,0,'f',4)
         + QStringLiteral("\nGlow cached texture uploads: %1").arg(glowTextureUploads);
+#endif
 }
 
 QString GpuRenderer::diagnostics() const

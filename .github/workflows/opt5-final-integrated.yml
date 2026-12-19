@@ -74,7 +74,12 @@ jobs:
           $tests
           if (-not ($tests -match "timeline_export_frames") -or -not ($tests -match "proxy_metadata") -or -not ($tests -match "project_persistence")) { throw "Required Qt tests missing" }
           ctest --test-dir build-project -C Release --output-on-failure --timeout 180 --no-tests=error -V
-          if ($LASTEXITCODE -ne 0) { throw "Project regression failed" }
+          $testExit = $LASTEXITCODE
+          Get-ChildItem -Path build-project -Filter '*_qt.txt' -File | ForEach-Object {
+            Write-Host "Qt test log: $($_.Name)"
+            Get-Content -LiteralPath $_.FullName
+          }
+          if ($testExit -ne 0) { throw "Project regression failed" }
       - name: Build actual export worker integration
         id: integration
         if: ${{ !cancelled() && steps.qt.outcome == 'success' && steps.deps.outcome == 'success' }}
@@ -97,6 +102,7 @@ jobs:
           name: opt5-final-${{ matrix.os }}
           path: |
             build-project/Testing/Temporary/
+            build-project/*_qt.txt
             build-final/Testing/Temporary/
           if-no-files-found: warn
           retention-days: 14

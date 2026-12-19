@@ -7,6 +7,7 @@
 #include <QCryptographicHash>
 #include <QThread>
 #include <future>
+#include <cstdio>
 #include <iostream>
 
 using namespace WfsTimelineExport;
@@ -64,7 +65,8 @@ Timeline makeTimeline(const QString &full,const QString &wide,const QString &por
     return doc.timeline;
 }
 void cleanup(const Control &c,const QString &directory){
-    require(!c.workspacePresentAfter,"Workspace cleanup failed");
+    require(!c.workspacePresentAfter,QStringLiteral("Workspace cleanup failed: run=%1 attempts=%2 elapsedMs=%3")
+        .arg(c.id).arg(c.workspaceCleanupAttempts).arg(c.workspaceCleanupMs));
     require(c.cancel.state()==State::Finished,"Worker not terminal");
     require(QDir(directory).entryList({".wfs-export-*"},QDir::Dirs|QDir::Hidden|QDir::NoDotAndDotDot).isEmpty(),
         "Staging directory remains");
@@ -112,6 +114,12 @@ void cancelRender(const Options &o,const Timeline &timeline,const QStringList &p
 }
 int main(int argc,char **argv){
     QApplication app(argc,argv);
+    // Keep actual worker terminal/cleanup diagnostics in CI on Windows,
+    // where Qt's default handler can route messages to the debugger.
+    qInstallMessageHandler([](QtMsgType,const QMessageLogContext &,const QString &message){
+        const auto utf8=message.toUtf8();
+        std::fprintf(stderr,"%s\n",utf8.constData());std::fflush(stderr);
+    });
     try{
         require(app.arguments().size()==3,"Usage: export_integration FFMPEG FFPROBE");
         // Ignore any developer route overrides from the ambient shell.

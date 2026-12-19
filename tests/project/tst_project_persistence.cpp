@@ -555,7 +555,7 @@ private slots:
         QCOMPARE(w.clipProperties(1,1).start,qint64(7000));
         w.redo();QCOMPARE(w.clipProperties(0,1).start,qint64(4000));
         QVERIFY(w.rippleDeleteGap(1,7000));QCOMPARE(w.clipProperties(0,2).start,qint64(6000));
-        w.selectClip(0,1);QVERIFY(w.rippleDeleteSelectedClip());
+        w.selectClip(0,1);QTest::keyClick(&w,Qt::Key_Delete,Qt::ShiftModifier);
         QCOMPARE(w.clipCount(0),2);QCOMPARE(w.clipCount(1),2);
         QCOMPARE(w.clipProperties(0,1).start,qint64(4000));QCOMPARE(w.clipProperties(1,1).start,qint64(4000));
         doc.timeline=w.projectTimeline();QVERIFY2(WfsProject::validate(doc,&reason),reason.c_str());

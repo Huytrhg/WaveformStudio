@@ -2271,6 +2271,9 @@ void TimelineWidget::keyPressEvent(QKeyEvent *event)
         redo(); event->accept(); return;
     }
     if (event->matches(QKeySequence::Copy)) { copySelectedClip(); event->accept(); return; }
+    // Shift+Delete is also a platform-standard Cut shortcut. The Timeline's
+    // explicit Ripple Delete binding takes precedence; Ctrl+X still cuts.
+    if (event->key()==Qt::Key_Delete && event->modifiers()==Qt::ShiftModifier) { rippleDeleteSelectedClip(); event->accept(); return; }
     if (event->matches(QKeySequence::Cut)) { cutSelectedClip(); event->accept(); return; }
     if (event->matches(QKeySequence::Paste)) { pasteClip(); event->accept(); return; }
     if (event->key()==Qt::Key_D && event->modifiers()==Qt::ControlModifier) { duplicateSelectedClip(); event->accept(); return; }
@@ -2278,7 +2281,6 @@ void TimelineWidget::keyPressEvent(QKeyEvent *event)
         if(!event->isAutoRepeat())toggleCutMode();
         event->accept();return;
     }
-    if (event->key()==Qt::Key_Delete && event->modifiers()==Qt::ShiftModifier) { rippleDeleteSelectedClip(); event->accept(); return; }
     if (event->key() == Qt::Key_Delete || event->key() == Qt::Key_Backspace) {
         if (selectionValid()) { deleteSelectedClip(); event->accept(); return; }
     }

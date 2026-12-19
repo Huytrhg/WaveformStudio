@@ -34,6 +34,7 @@
 #include <QStandardPaths>
 #include <QStorageInfo>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
@@ -79,6 +80,7 @@ struct Control {
     }
     // Worker-owned, read by the GUI only after the future has completed.
     bool workspaceCreated=false,workspacePresentAfter=false,committed=false;
+    int workspaceCleanupAttempts=0;
     qint64 workspaceCleanupMs=0,estimatedPcmBytes=-1,decodedPcmBytes=0,mixedPcmBytes=-1,
         stagedBytes=-1,saveAvailableBytes=-1,commitMs=-1,committedHeldFrames=0;
 };
@@ -93,6 +95,22 @@ struct Workspace {
     ~Workspace(){
         const QString path=directory->isValid()?directory->path():QString{};
         const auto started=control.elapsedMs();
+        // The owned directory can remain temporarily locked on Windows
+        // after cancellation has joined child processes. Retry removal only
+        // within this original QTemporaryDir, never a destination/source.
+        // Bound extra worker cleanup delay to 1000ms; retain the existing
+        // terminal warning if the directory still cannot be removed.
+        if(!path.isEmpty()){
+            constexpr std::array<unsigned long,6> delays={0,40,80,160,320,400};
+            for(const auto delay:delays){
+                if(delay)QThread::msleep(delay);
+                ++control.workspaceCleanupAttempts;
+                if(!QFileInfo::exists(path)||directory->remove())break;
+                const auto remaining=QDir(path).entryList(QDir::AllEntries|QDir::Hidden|QDir::System|QDir::NoDotAndDotDot);
+                qWarning().noquote()<<"WFS-OPT5-final workspace-remove-retry"<<"runId="<<control.id
+                    <<"attempt="<<control.workspaceCleanupAttempts<<"remainingEntries="<<remaining.size();
+            }
+        }
         directory.reset();
         control.workspaceCleanupMs=control.elapsedMs()-started;
         control.workspacePresentAfter=!path.isEmpty()&&QFileInfo::exists(path);
@@ -1107,6 +1125,7 @@ Result execute(const Options &o,const Timeline &timeline,const QStringList &prot
         <<"cancelAccepted="<<(terminal==State::CancelRequested)<<"commitStarted="<<(terminal==State::Committing)
         <<"published="<<control.committed<<"commitMs="<<control.commitMs
         <<"workspaceCreated="<<control.workspaceCreated<<"workspacePresentAfter="<<control.workspacePresentAfter
+        <<"workspaceCleanupAttempts="<<control.workspaceCleanupAttempts
         <<"workspaceCleanupMs="<<control.workspaceCleanupMs
         <<"estimatedPcmBytes="<<control.estimatedPcmBytes<<"decodedPcmBytes="<<control.decodedPcmBytes
         <<"mixedPcmBytes="<<control.mixedPcmBytes<<"stagedBytes="<<control.stagedBytes
