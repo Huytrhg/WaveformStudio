@@ -1,0 +1,102 @@
+name: OPT-5 Final integrated validation
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'delivery/opt5-final-ci-*'
+permissions:
+  contents: read
+concurrency:
+  group: opt5-final-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  validation:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            arch: win64_msvc2022_64
+          - os: ubuntu-24.04
+            arch: linux_gcc_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Qt
+        id: qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          arch: ${{ matrix.arch }}
+          modules: qtmultimedia
+      - name: Ensure FFmpeg and Linux dependencies
+        id: deps
+        shell: pwsh
+        run: |
+          if ($IsLinux) {
+            sudo apt-get update
+            if ($LASTEXITCODE -ne 0) { throw "apt update failed" }
+            sudo apt-get install -y ffmpeg libgl1-mesa-dev libxkbcommon-dev libxcb-cursor0 libpulse-dev
+            if ($LASTEXITCODE -ne 0) { throw "apt install failed" }
+          } elseif (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "FFmpeg installation failed" }
+          }
+          ffmpeg -version
+          if ($LASTEXITCODE -ne 0) { throw "FFmpeg unavailable" }
+          ffprobe -version
+          if ($LASTEXITCODE -ne 0) { throw "FFprobe unavailable" }
+      - name: Build full WaveformStudio Release
+        id: app
+        shell: pwsh
+        run: |
+          cmake -S . -B build-app "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR" -DCMAKE_BUILD_TYPE=Release
+          if ($LASTEXITCODE -ne 0) { throw "Application configure failed" }
+          cmake --build build-app --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw "Application build failed" }
+      - name: Build complete project regression suite
+        id: project
+        if: ${{ !cancelled() && steps.qt.outcome == 'success' && steps.deps.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          cmake -S tests/project -B build-project "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR" -DCMAKE_BUILD_TYPE=Release -DBUILD_QT_PROJECT_TESTS=ON
+          if ($LASTEXITCODE -ne 0) { throw "Project test configure failed" }
+          cmake --build build-project --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw "Project test build failed" }
+      - name: Run complete project regression suite
+        if: ${{ !cancelled() && steps.project.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $tests = ctest --test-dir build-project -C Release -N
+          $tests
+          if (-not ($tests -match "timeline_export_frames") -or -not ($tests -match "proxy_metadata") -or -not ($tests -match "project_persistence")) { throw "Required Qt tests missing" }
+          ctest --test-dir build-project -C Release --output-on-failure --timeout 180 --no-tests=error -V
+          if ($LASTEXITCODE -ne 0) { throw "Project regression failed" }
+      - name: Build actual export worker integration
+        id: integration
+        if: ${{ !cancelled() && steps.qt.outcome == 'success' && steps.deps.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          cmake -S tests/final -B build-final "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR" -DCMAKE_BUILD_TYPE=Release
+          if ($LASTEXITCODE -ne 0) { throw "Final integration configure failed" }
+          cmake --build build-final --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw "Final integration build failed" }
+      - name: Run real Export integration
+        if: ${{ !cancelled() && steps.integration.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          ctest --test-dir build-final -C Release --output-on-failure --no-tests=error -V
+          if ($LASTEXITCODE -ne 0) { throw "Final integration failed" }
+      - name: Retain actual CTest evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: opt5-final-${{ matrix.os }}
+          path: |
+            build-project/Testing/Temporary/
+            build-final/Testing/Temporary/
+          if-no-files-found: warn
+          retention-days: 14
