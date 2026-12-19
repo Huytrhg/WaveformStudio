@@ -1,0 +1,65 @@
+name: OPT-5.4c Qt transport qualification
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'delivery/opt5.4c-qt-lab-*'
+
+permissions:
+  contents: read
+
+jobs:
+  transport:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            arch: win64_msvc2022_64
+          - os: ubuntu-24.04
+            arch: linux_gcc_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          arch: ${{ matrix.arch }}
+      - name: Ensure FFmpeg
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            if ($IsWindows) {
+              choco install ffmpeg --yes --no-progress
+            } else {
+              sudo apt-get update
+              sudo apt-get install -y ffmpeg
+            }
+            if ($LASTEXITCODE -ne 0) { throw "FFmpeg installation failed" }
+          }
+          ffmpeg -version
+          ffprobe -version
+      - name: Configure isolated harness
+        shell: pwsh
+        run: cmake -S tests/transport -B build-transport "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR" -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build-transport --config Release --parallel 2
+      - name: Run policy, fault and paired benchmarks
+        shell: pwsh
+        run: |
+          $tests = ctest --test-dir build-transport -C Release -N
+          $tests
+          if ($tests -notmatch "qt_transport_ffmpeg_benchmark") { throw "FFmpeg benchmark not registered" }
+          ctest --test-dir build-transport -C Release --output-on-failure -V
+          if ($LASTEXITCODE -ne 0) { throw "Transport qualification failed" }
+      - name: Retain CTest evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qt-transport-${{ matrix.os }}
+          path: build-transport/Testing/Temporary/
+          if-no-files-found: warn
+          retention-days: 14
