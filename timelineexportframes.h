@@ -65,11 +65,13 @@ class FrameComposer {
 public:
     FrameComposer(const QSize &size,int fps,const WfsProject::Timeline &t,
                   WfsExportProfile::Recorder *profile=nullptr,bool enableFastPath=true,bool analyzeCanvas=false,
-                  bool enableContiguousCopy=false,bool enableOptimizedBars=false,bool enableFittedBackground=false)
+                  bool enableContiguousCopy=false,bool enableOptimizedBars=false,bool enableFittedBackground=false,
+                  bool enablePreparedBokeh=false)
         :size_(size),effects_(WfsEffectPlan::build(t)),bokeh_(nullptr,{},size,fps),profile_(profile),
          enableFastPath_(enableFastPath),canvasAnalysis_(analyzeCanvas),enableContiguousCopy_(enableContiguousCopy),
          enableOptimizedBars_(enableOptimizedBars && !analyzeCanvas),
-         enableFittedBackground_(enableFittedBackground && !analyzeCanvas)
+         enableFittedBackground_(enableFittedBackground && !analyzeCanvas),
+         enablePreparedBokeh_(enablePreparedBokeh && !analyzeCanvas && !enableOptimizedBars)
     {
         for(const auto &item:effects_.items){
             const auto props=QJsonDocument::fromJson(QByteArray::fromStdString(item.properties)).object();
@@ -117,6 +119,7 @@ public:
     quint64 rowCopyBytes() const{return rowCopyBytes_;}
     const CanvasFormatAnalysis &canvasAnalysis()const{return canvasAnalysis_;}
     const WfsOptimizedBars::Renderer::Stats &optimizedBarsStats()const{return bars_.stats();}
+    const WfsBokehPreparedPaint::Renderer &preparedBokehStats()const{return preparedBokeh_;}
     using SampleAt=std::function<QVector<float>(qint64)>;
     using BandSampleAt=std::function<WfsTimelineSpectrum::Bands(qint64)>;
     const WfsTimelineSpectrum::RawProfile &rawAnalysisProfile()const{return spectra_.rawProfile();}
@@ -318,7 +321,8 @@ private:
             // Timeline Bokeh always receives its already evaluated shared
             // energy (>=0); the legacy raw-vector fallback is not consumed.
             bokeh_.paintBokehLayer(p,target,{},overlayFrame.at(Kind::Bokeh).seconds(),
-                bokehSettings(a->properties),overlayFrame.at(Kind::Bokeh).energy);
+                bokehSettings(a->properties),overlayFrame.at(Kind::Bokeh).energy,
+                enablePreparedBokeh_&&!disposable?&preparedBokeh_:nullptr);
         }else bokehId_=0;
         if(const auto *a=find("RainGlass")){
             Scope timing(profile_,Stage::Rain);
@@ -401,6 +405,8 @@ private:
     qint64 fittedBackgroundFrames_=0;
     WfsExportBackground::Writes fittedWrites_;
     qint64 disposableBackgroundFrames_=0,disposableDetachedFrames_=0;
+    bool enablePreparedBokeh_=false;
+    WfsBokehPreparedPaint::Renderer preparedBokeh_;
 
 };
 

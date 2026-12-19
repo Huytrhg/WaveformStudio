@@ -104,6 +104,8 @@ qt_add_executable(WaveformStudio
     effectoverlays.h
     overlayvisualmath.h
     bokehvisuals.h
+    bokehpreparedmotion.h
+    bokehpreparedpaint.h
     gpurenderer.cpp
     gpurenderer.h
     nativegpupresenter.cpp

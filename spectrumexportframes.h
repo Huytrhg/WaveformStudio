@@ -5,6 +5,7 @@
 #include "spectrumrenderer.h"
 #include "effectoverlays.h"
 #include "bokehvisuals.h"
+#include "bokehpreparedpaint.h"
 
 #include <QImage>
 #include <QElapsedTimer>
@@ -175,14 +176,15 @@ public:
 
     // Timeline export reuses the same CPU Bokeh sprite/painter, without an analyzer.
     void paintBokehLayer(QPainter &p,const QRectF &area,const QVector<float> &bands,
-                         qreal time,const BokehExportSettings &s,qreal sharedEnergy=-1.0)
+                         qreal time,const BokehExportSettings &s,qreal sharedEnergy=-1.0,
+                         WfsBokehPreparedPaint::Renderer *prepared=nullptr)
     {
         if(s.shape!=m_bokehSettings.shape || s.blur!=m_bokehSettings.blur ||
            s.glow!=m_bokehSettings.glow || s.color!=m_bokehSettings.color ||
            s.secondaryColor!=m_bokehSettings.secondaryColor || s.gradientEnabled!=m_bokehSettings.gradientEnabled)
             m_bokehSprite=QImage();
         m_bokehSettings=s;
-        paintBokeh(p,area,bands,time,sharedEnergy);
+        paintBokeh(p,area,bands,time,sharedEnergy,prepared);
     }
     void setDirectRgba(bool enabled) { m_directRgba = enabled; }
 
@@ -201,7 +203,8 @@ private:
     }
 
     void paintBokeh(QPainter &painter, const QRectF &area,
-                    const QVector<float> &spectrum, qreal timeSeconds,qreal sharedEnergy=-1.0)
+                    const QVector<float> &spectrum, qreal timeSeconds,qreal sharedEnergy=-1.0,
+                    WfsBokehPreparedPaint::Renderer *prepared=nullptr)
     {
         if (!m_bokehSettings.enabled || area.isEmpty() ||
             m_bokehSettings.opacity <= 0 || m_bokehSettings.count <= 0)
@@ -232,7 +235,8 @@ private:
             energy = m_bokehSmoothedEnergy;
         }
 
-        WfsBokehVisual::paint(painter,area,m_bokehSettings,timeSeconds,energy,m_bokehSprite);
+        if(prepared)prepared->paint(painter,area,m_bokehSettings,timeSeconds,energy,m_bokehSprite);
+        else WfsBokehVisual::paint(painter,area,m_bokehSettings,timeSeconds,energy,m_bokehSprite);
     }
 
     SpectrumAnalyzer *m_analyzer = nullptr; // owned by MainWindow

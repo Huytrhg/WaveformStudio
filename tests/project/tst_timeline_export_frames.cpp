@@ -3,6 +3,7 @@
 #include <QtTest/QtTest>
 #include <QImage>
 #include <QColor>
+#include <QElapsedTimer>
 
 using namespace WfsTimelineExport;
 class TimelineExportFramesTest : public QObject {
@@ -17,6 +18,89 @@ private:
     }
     static bool differs(const QImage &a,const QImage &b){return a!=b;}
 private slots:
+    void preparedBokehSyntheticParity(){
+        for(const QSize size:{QSize(320,180),QSize(1280,720),QSize(1920,1080),QSize(3840,2160)}){
+            const auto result=WfsBokehPreparedPaint::verify(size,[]{return false;});
+            QVERIFY2(result.passed(),qPrintable(result.summary()));
+        }
+        const auto cancelled=WfsBokehPreparedPaint::verify(QSize(320,180),[]{return true;});
+        QCOMPARE(cancelled.status,QStringLiteral("cancelled"));QCOMPARE(cancelled.compared,0);
+    }
+    void preparedBokehComposerParity(){
+        const QSize size(320,180);
+        QImage full(size,QImage::Format_RGBA8888);full.fill(QColor(21,91,157));
+        QImage wide(QSize(320,100),QImage::Format_RGBA8888);wide.fill(QColor(91,32,143));
+        QImage portrait(QSize(100,180),QImage::Format_RGBA8888);portrait.fill(QColor(132,61,19));
+        const auto fullSaved=full.copy(),wideSaved=wide.copy(),portraitSaved=portrait.copy();
+        const QVector<float> bands(64,0.6f);
+        for(int mode=0;mode<5;++mode){
+            auto doc=WfsProject::emptyDocument();
+            doc.timeline.tracks[2].clips={spectrum(1,0,2000,mode)};
+            WfsProject::Clip clip;clip.id=2;clip.name="Bokeh";clip.effectType="Bokeh";clip.timing={0,2000,0,0};
+            auto props=WfsEffects::defaultProperties();props["BokehCount"]=100;props["BokehSize"]=12;
+            props["BokehShape"]=mode%3;props["BokehDirection"]=mode%4;
+            props["BokehAudioReactive"]=1;props["BokehGradientEnabled"]=mode%2;
+            props["BokehTwinkle"]=mode%2?0:22;
+            clip.effectJson=QJsonDocument(props).toJson(QJsonDocument::Compact).toStdString();
+            doc.timeline.tracks[3].clips={clip};
+            FrameComposer ref(size,30,doc.timeline,nullptr,true,false,true,false,true,false),
+                opt(size,30,doc.timeline,nullptr,true,false,true,false,true,true);
+            for(int i=0;i<12;++i){
+                const QImage &source=i<4?full:i<8?wide:portrait;
+                const qint64 at=10+i*91;
+                QCOMPARE(opt.compose(source,0,at,bands,true),ref.compose(source,0,at,bands,true));
+            }
+            const auto &renderer=opt.preparedBokehStats();
+            QVERIFY(renderer.consistent());
+            QCOMPARE(qulonglong(renderer.stats().guarded),qulonglong(12));
+            QCOMPARE(qulonglong(renderer.motionStats().prepared),qulonglong(9));
+            QVERIFY(renderer.stats().culled>0);
+            QCOMPARE(full,fullSaved);QCOMPARE(wide,wideSaved);QCOMPARE(portrait,portraitSaved);
+        }
+    }
+    void preparedBokehRasterBenchmark(){
+        if(!qEnvironmentVariableIsSet("WFS_LAB_BOKEH_BENCH"))QSKIP("Optional offscreen raster A/B; set WFS_LAB_BOKEH_BENCH=1.");
+        const QSize size(1920,1080);
+        const auto parity=WfsBokehPreparedPaint::verify(size,[]{return false;});
+        QVERIFY2(parity.passed(),qPrintable(parity.summary()));
+        constexpr int frames=120;
+        for(int count:{28,100})for(int twinkle:{0,22}){
+            BokehExportSettings s;s.enabled=true;s.count=count;s.twinkle=twinkle;
+            auto measure=[&](bool optimized){
+                QImage image(size,QImage::Format_RGBA8888),sprite;
+                WfsBokehPreparedPaint::Renderer renderer;
+                if(image.isNull())return -1.0;
+                qint64 ns=0;
+                for(int i=-8;i<frames;++i){
+                    image.fill(QColor(31,61,107));
+                    QPainter painter(&image);
+                    if(!painter.isActive())return -1.0;
+                    painter.setRenderHint(QPainter::Antialiasing,true);
+                    painter.setRenderHint(QPainter::SmoothPixmapTransform,true);
+                    const QRectF area(0,0,size.width(),size.height());
+                    const qreal t=qreal(i+8)/30.0,energy=qreal((i+8)%101)/100.0;
+                    QElapsedTimer clock;clock.start();
+                    if(optimized)renderer.paint(painter,area,s,t,energy,sprite);
+                    else WfsBokehVisual::paint(painter,area,s,t,energy,sprite);
+                    if(i>=0)ns+=clock.nsecsElapsed();
+                    painter.end();
+                }
+                if(sprite.isNull()||!renderer.consistent())return -1.0;
+                return double(ns)/frames/1000000.0;
+            };
+            std::array<double,7> reference{},prepared{};
+            for(int i=0;i<7;++i){
+                if(i%2==0){reference[i]=measure(false);prepared[i]=measure(true);}
+                else{prepared[i]=measure(true);reference[i]=measure(false);}
+                QVERIFY(reference[i]>0&&prepared[i]>0);
+            }
+            std::sort(reference.begin(),reference.end());std::sort(prepared.begin(),prepared.end());
+            qInfo().noquote()<<"WFS-LAB bokeh-raster"<<"count="<<count<<"twinkle="<<twinkle
+                <<"frames="<<frames<<"referenceMedianMs="<<reference[3]<<"preparedMedianMs="<<prepared[3]
+                <<"referenceRangeMs="<<reference.front()<<reference.back()
+                <<"preparedRangeMs="<<prepared.front()<<prepared.back();
+        }
+    }
     void disposableBackgroundSyntheticParity(){
         for(const QSize size:{QSize(320,180),QSize(1280,720),QSize(1920,1080)})
             for(bool fitted:{false,true}){

@@ -63,6 +63,7 @@ struct Options {
     bool optimizeBars=WfsExportPolicy::DefaultOptimizedBars;
     bool fittedBackground=WfsExportPolicy::DefaultFittedBackground;
     bool reuseDecodedFrame=WfsExportPolicy::DefaultDisposableFrame;
+    bool optimizeBokeh=false;
     QString preset="medium",output,ffmpeg,ffprobe;
 };
 using WfsExportEndurance::State;
@@ -458,6 +459,29 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
         qInfo().noquote()<<"WFS-OPT5.3b transport-route"<<"runId="<<control.id
             <<"requested="<<(o.reuseDecodedFrame?"disposable":"reference")
             <<"effective="<<(reuseDecodedFrame?"disposable":"reference")<<disposableParity.summary();
+        WfsBokehPreparedPaint::Parity bokehParity;
+        bool preparedBokeh=false;
+        qint64 bokehProbeMs=0;
+        if(o.optimizeBokeh){
+            check(control);guardDestination(o.output,protectedPaths,o.overwrite);
+            if(canvasAnalysis)bokehParity.status=QStringLiteral("reference-canvas-analysis-enabled");
+            else if(optimizedBars)bokehParity.status=QStringLiteral("reference-optimized-bars-enabled");
+            else if(reuseDecodedFrame)bokehParity.status=QStringLiteral("reference-disposable-enabled");
+            else if(!contiguousCopy)bokehParity.status=QStringLiteral("reference-row-copy-override");
+            else{
+                QElapsedTimer clock;clock.start();
+                qInfo().noquote()<<"WFS-OPT5.4a bokeh-parity-start"<<"runId="<<control.id;
+                try{bokehParity=WfsBokehPreparedPaint::verify(o.size,[&]{return control.cancel.load();});}
+                catch(...){bokehParity.status=QStringLiteral("exception");}
+                bokehProbeMs=clock.elapsed();preparedBokeh=bokehParity.passed();
+                qInfo().noquote()<<"WFS-OPT5.4a bokeh-parity-end"<<"runId="<<control.id
+                    <<"wallMs="<<bokehProbeMs<<bokehParity.summary();
+                check(control);
+            }
+        }
+        qInfo().noquote()<<"WFS-OPT5.4a bokeh-route"<<"runId="<<control.id
+            <<"requested="<<(o.optimizeBokeh?"prepared":"reference")
+            <<"effective="<<(preparedBokeh?"prepared":"reference")<<bokehParity.summary();
         const auto routePolicy=QStringLiteral(
             "OPT-5.3 Final | Defaults: Reference Bars / Fitted background / Reference transport"
             "\nEffective: Bars %1 | Canvas %2 | Frame transport %3 | GPU diagnostic %4"
@@ -484,7 +508,7 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
             <<"videoSegments="<<qulonglong(plan.segments.size())<<"audioRegions="<<qulonglong(regions.size());
         // Use the exact route/override snapshot validated above. Canvas
         // analysis remains a separate, instrumented reference export.
-        FrameComposer composer(o.size,o.fps,timeline,&detail,true,canvasAnalysis,contiguousCopy,optimizedBars,fittedBackground);
+        FrameComposer composer(o.size,o.fps,timeline,&detail,true,canvasAnalysis,contiguousCopy,optimizedBars,fittedBackground,preparedBokeh);
         Workspace workspace(control,QDir(QFileInfo(o.output).absolutePath()).filePath(".wfs-export-XXXXXX"));
         auto &tmp=*workspace.directory;
         if(!tmp.isValid())throw QStringLiteral("Cannot create an export workspace in the destination folder.");
@@ -873,7 +897,7 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
             .arg(average(decodeNs)).arg(average(fftNs)).arg(average(composeOnlyNs)).arg(average(sendNs))
             .arg(composer.directFrames()).arg(count).arg(heldFrames)
             .arg(QString::fromLatin1(qVersion()));
-        const qint64 preflightMs=gpuProbeMs+barsProbeMs+fittedProbeMs+disposableProbeMs;
+        const qint64 preflightMs=gpuProbeMs+barsProbeMs+fittedProbeMs+disposableProbeMs+bokehProbeMs;
         profile+=QStringLiteral("\n\n%1\nPreflight wall sum: %2 ms | Total plus preflights: %3 s"
             "\nTotal plus preflights excludes UI, other worker setup and workspace cleanup.")
             .arg(routePolicy).arg(preflightMs).arg(double(totalMs+preflightMs)/1000.0,0,'f',3);
@@ -1023,6 +1047,27 @@ Result executeInner(const Options &o,const Timeline &timeline,const QStringList 
             .arg(barsAccounting?"PASS":"CHECK COUNTERS");
         profile+=barsReport;
         qInfo().noquote()<<"WFS-OPT5.2a bars-profile"<<"runId="<<control.id<<barsReport;
+        const auto &bokehRenderer=composer.preparedBokehStats();
+        const auto &bokeh=bokehRenderer.stats();
+        const auto &motion=bokehRenderer.motionStats();
+        const bool bokehAccounting=bokehRenderer.consistent() &&
+            (preparedBokeh?bokeh.calls<=detail.at(Stage::Bokeh).calls:bokeh.calls==0);
+        const auto bokehReport=QStringLiteral("\n\nOPT-5.4a | Prepared Bokeh motion & clip culling"
+            "\nRequested: %1 | effective: %2 | preflight wall %3 ms (excluded from Total)"
+            "\nSynthetic exact-pixel preflight: %4"
+            "\nCandidate paint calls: %5 | guarded: %6 | fallback: %7 | empty: %8"
+            "\nMotion prepared: %9 | builds: %10 | hits: %11 | reference: %12"
+            "\nGuarded particles: %13 | draw calls: %14 | outside clip: %15"
+            "\nBokeh candidate accounting: %16"
+            "\nCounts are logical draw calls, not measured raster work; existing Bokeh stage is inclusive.")
+            .arg(o.optimizeBokeh?"prepared":"reference").arg(preparedBokeh?"prepared":"reference")
+            .arg(bokehProbeMs).arg(bokehParity.summary())
+            .arg(qulonglong(bokeh.calls)).arg(qulonglong(bokeh.guarded)).arg(qulonglong(bokeh.fallback)).arg(qulonglong(bokeh.empty))
+            .arg(qulonglong(motion.prepared)).arg(qulonglong(motion.builds)).arg(qulonglong(motion.hits)).arg(qulonglong(motion.reference))
+            .arg(qulonglong(bokeh.particles)).arg(qulonglong(bokeh.drawn)).arg(qulonglong(bokeh.culled))
+            .arg(bokehAccounting?"PASS":"CHECK COUNTERS");
+        profile+=bokehReport;
+        qInfo().noquote()<<"WFS-OPT5.4a bokeh-profile"<<"runId="<<control.id<<bokehReport;
         profile+=QStringLiteral("\n\nOPT-5.1 | Isolated D3D11 feasibility probe | preflight wall %1 ms (excluded from Total)\n%2")
             .arg(gpuProbeMs).arg(gpuReport);
         qInfo().noquote()<<"WFS-OPT5.1 cpu-cohorts"<<"runId="<<control.id<<cohortReport;
@@ -1184,6 +1229,11 @@ void runDialog(QWidget *parent,const Timeline &timeline,const QStringList &prote
     transportRoute->setCurrentIndex(WfsExportPolicy::DefaultDisposableFrame?1:0);
     transportRoute->setToolTip("Reference is the default. Opt in to paint into a full-size opaque decoder frame only after its complete successor is received. Never consume the last-good or held frame. Requires Reference Bars, contiguous-copy mode and an exact-pixel preflight; improvement depends on workload.");
     form->addRow("Frame transport",transportRoute);
+    auto *bokehRoute=new QComboBox;
+    bokehRoute->addItems({"Reference (accepted)","Prepared motion & clip culling (experimental, pixel-checked)"});
+    bokehRoute->setCurrentIndex(0);
+    bokehRoute->setToolTip("Timeline export only. Cache invariant motion coefficients and skip sprites completely outside the clip. Exact-pixel preflight at export resolution; use Reference on mismatch or when experimental Bars, Disposable Frame, or canvas diagnostics are effective. No change to particle settings or Preview.");
+    form->addRow("Bokeh renderer",bokehRoute);
     auto *duration=new QLabel(QString("%1 seconds (all Timeline clips; not empty ruler space)").arg(plan.end/1000.0,0,'f',3));
     duration->setWordWrap(true);form->addRow("Duration",duration);
     auto *note=new QLabel("Timeline effects use the CPU compositor. Fitted background is the default after pixel validation. Reference frame transport remains the default. Hardware encoding is optional. Output: MP4 / H.264 / AAC stereo 48 kHz.");
@@ -1195,7 +1245,7 @@ void runDialog(QWidget *parent,const Timeline &timeline,const QStringList &prote
     const QSize sizes[]={QSize(1280,720),QSize(1920,1080),QSize(3840,2160)};
     const int qualities[]={18,23,28};
     o.size=sizes[resolution->currentIndex()];o.fps=fps->currentText().toInt();
-    o.crf=qualities[quality->currentIndex()];o.qsv=encoder->currentIndex()==1;o.gpuProbe=gpuProbe->isChecked();o.optimizeBars=barsRoute->currentIndex()==1;o.fittedBackground=backgroundRoute->currentIndex()==1;o.reuseDecodedFrame=transportRoute->currentIndex()==1;
+    o.crf=qualities[quality->currentIndex()];o.qsv=encoder->currentIndex()==1;o.gpuProbe=gpuProbe->isChecked();o.optimizeBars=barsRoute->currentIndex()==1;o.fittedBackground=backgroundRoute->currentIndex()==1;o.reuseDecodedFrame=transportRoute->currentIndex()==1;o.optimizeBokeh=bokehRoute->currentIndex()==1;
     const QStringList presets={"medium","fast","veryfast"};o.preset=presets.value(speed->currentIndex(),"medium");
     o.output=QFileDialog::getSaveFileName(parent,"Export Timeline MP4",QDir::home().filePath("timeline.mp4"),
         "MP4 Video (*.mp4)",nullptr,QFileDialog::DontConfirmOverwrite);
