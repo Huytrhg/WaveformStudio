@@ -36,19 +36,33 @@ jobs:
           sudo apt-get install -y libgl1-mesa-dev libxkbcommon-dev libxcb-cursor0
           if ($LASTEXITCODE -ne 0) { throw 'apt install failed' }
       - name: Build diagnostic Release
+        id: build
         run: |
           cmake -S tests/bokehdiag -B build-bokeh "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR" -DCMAKE_BUILD_TYPE=Release
           if ($LASTEXITCODE -ne 0) { throw 'diagnostic configure failed' }
           cmake --build build-bokeh --config Release --parallel 2
           if ($LASTEXITCODE -ne 0) { throw 'diagnostic build failed' }
-      - name: Diagnose exact reference repeatability
+      - name: Diagnose exact reference repeatability - normal CPU dispatch
         run: |
-          ctest --test-dir build-bokeh -C Release --output-on-failure --no-tests=error -V
-          if ($LASTEXITCODE -ne 0) { throw 'exact Bokeh diagnostics failed' }
-      - name: Retain diagnostic evidence
+          Write-Host 'WFS-B4 normal CPU dispatch; original exact assertions retained'
+          ctest --test-dir build-bokeh -C Release --output-on-failure --no-tests=error -V --output-log normal-dispatch.txt
+          $result = $LASTEXITCODE
+          if ($result -ne 0) { throw 'exact Bokeh diagnostics failed with normal CPU dispatch' }
+      - name: Causal control only - same binary with AVX2 disabled
+        if: ${{ always() && steps.build.outcome == 'success' }}
+        env:
+          QT_NO_CPU_FEATURE: avx2
+        run: |
+          Write-Host 'WFS-B4 DIAGNOSTIC ONLY: QT_NO_CPU_FEATURE=avx2. Not a production fix or acceptance override.'
+          ctest --test-dir build-bokeh -C Release --output-on-failure --no-tests=error -V --output-log no-avx2-control.txt
+          if ($LASTEXITCODE -ne 0) { throw 'AVX2-disabled causal control also failed' }
+      - name: Retain both diagnostic runs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: opt5-bokeh-diagnostics-${{ matrix.os }}
-          path: build-bokeh/Testing/Temporary/
+          path: |
+            normal-dispatch.txt
+            no-avx2-control.txt
+            build-bokeh/Testing/Temporary/
           retention-days: 14
