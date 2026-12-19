@@ -1,0 +1,33 @@
+diff --git a/src/gui/painting/qdrawhelper_avx2.cpp b/src/gui/painting/qdrawhelper_avx2.cpp
+--- a/src/gui/painting/qdrawhelper_avx2.cpp
++++ b/src/gui/painting/qdrawhelper_avx2.cpp
+@@ -87,24 +87,11 @@
+ inline static void Q_DECL_VECTORCALL
+ INTERPOLATE_PIXEL_RGB64_AVX2(__m256i srcVector, __m256i &dstVector, __m256i alphaChannel, __m256i oneMinusAlphaChannel, __m256i colorMask, __m256i half)
+ {
+-    const __m256i srcVectorAG = _mm256_srli_epi32(srcVector, 16);
+-    const __m256i dstVectorAG = _mm256_srli_epi32(dstVector, 16);
+-    const __m256i srcVectorRB = _mm256_and_si256(srcVector, colorMask);
+-    const __m256i dstVectorRB = _mm256_and_si256(dstVector, colorMask);
+-    const __m256i srcVectorAGalpha = _mm256_mullo_epi32(srcVectorAG, alphaChannel);
+-    const __m256i srcVectorRBalpha = _mm256_mullo_epi32(srcVectorRB, alphaChannel);
+-    const __m256i dstVectorAGoneMinusAlpha = _mm256_mullo_epi32(dstVectorAG, oneMinusAlphaChannel);
+-    const __m256i dstVectorRBoneMinusAlpha = _mm256_mullo_epi32(dstVectorRB, oneMinusAlphaChannel);
+-    __m256i finalAG = _mm256_add_epi32(srcVectorAGalpha, dstVectorAGoneMinusAlpha);
+-    __m256i finalRB = _mm256_add_epi32(srcVectorRBalpha, dstVectorRBoneMinusAlpha);
+-    finalAG = _mm256_add_epi32(finalAG, _mm256_srli_epi32(finalAG, 16));
+-    finalRB = _mm256_add_epi32(finalRB, _mm256_srli_epi32(finalRB, 16));
+-    finalAG = _mm256_add_epi32(finalAG, half);
+-    finalRB = _mm256_add_epi32(finalRB, half);
+-    finalAG = _mm256_andnot_si256(colorMask, finalAG);
+-    finalRB = _mm256_srli_epi32(finalRB, 16);
+-
+-    dstVector = _mm256_or_si256(finalAG, finalRB);
++    // Match interpolate65535() at the alignment prologue and epilogue.
++    // Round each weighted channel before adding; keep the AVX2 vector path.
++    BYTE_MUL_RGB64_AVX2(srcVector, alphaChannel, colorMask, half);
++    BYTE_MUL_RGB64_AVX2(dstVector, oneMinusAlphaChannel, colorMask, half);
++    dstVector = _mm256_add_epi16(srcVector, dstVector);
+ }
+ 
+ // See BLEND_SOURCE_OVER_ARGB32_SSE2 for details.

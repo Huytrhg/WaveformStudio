@@ -1,0 +1,145 @@
+name: OPT-5 Final-B6 raster A-B
+on:
+  push:
+    branches: [delivery/opt5-final-ci-5eb5ab0]
+    paths: ['tests/rasterb6/**', '.github/workflows/opt5-raster-b6.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stock-sdk:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04]
+        qt: ['6.8.3', '6.11.3', '6.12.0']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ matrix.qt }}
+          arch: ${{ runner.os == 'Windows' && 'win64_msvc2022_64' || 'linux_gcc_64' }}
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+        with:
+          arch: x64
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          if ($LASTEXITCODE -ne 0) { throw 'apt update' }
+          sudo apt-get install -y libgl1-mesa-dev libxkbcommon-dev libxcb-cursor0 ninja-build
+          if ($LASTEXITCODE -ne 0) { throw 'apt install' }
+      - name: Build standalone regression
+        run: |
+          cmake -S tests/rasterb6 -B build-b6 -G Ninja "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR" -DCMAKE_BUILD_TYPE=Release
+          if ($LASTEXITCODE -ne 0) { throw 'configure failed' }
+          cmake --build build-b6 --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'build failed' }
+      - name: Exact normal-dispatch checks (no mask)
+        run: |
+          python tests/rasterb6/run_b6.py --build build-b6 --logs evidence/stock --mode stock
+          if ($LASTEXITCODE -ne 0) { throw 'stock SDK is not qualified' }
+      - name: Retain SDK comparison logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: b6-stock-${{ matrix.os }}-${{ matrix.qt }}
+          path: evidence/
+          retention-days: 14
+  source-ab:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+        with:
+          arch: x64
+      - name: Linux source dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          if ($LASTEXITCODE -ne 0) { throw 'apt update' }
+          sudo apt-get install -y ninja-build libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libgl1-mesa-dev
+          if ($LASTEXITCODE -ne 0) { throw 'apt install' }
+      - name: Fetch exact public QtBase source
+        run: |
+          git clone --depth 1 --branch v6.8.3 https://github.com/qt/qtbase.git qtbase
+          if ($LASTEXITCODE -ne 0) { throw 'Qt checkout failed' }
+          $sha = git -C qtbase rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $sha -ne 'c07c2d5a527a644d36e7853d55132ae38921682f') { throw "Unexpected Qt tag: $sha" }
+          New-Item -ItemType Directory -Force evidence | Out-Null
+          $sha | Set-Content evidence/qt-source-sha.txt
+      - name: Configure and build unmodified QtBase
+        run: |
+          $prefix = Join-Path $pwd 'qt-ab-install'
+          cmake -S qtbase -B qt-ab-build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_INSTALL_PREFIX=$prefix" -DQT_BUILD_TESTS=OFF -DQT_BUILD_EXAMPLES=OFF -DQT_BUILD_BENCHMARKS=OFF -DFEATURE_opengl=OFF -DFEATURE_vulkan=OFF -DFEATURE_dbus=OFF -DFEATURE_xcb=OFF -DFEATURE_icu=OFF -DFEATURE_sql=OFF -DFEATURE_printsupport=OFF
+          if ($LASTEXITCODE -ne 0) { throw 'Qt configure failed' }
+          cmake --build qt-ab-build --parallel 4
+          if ($LASTEXITCODE -ne 0) { throw 'Qt build failed' }
+          cmake --install qt-ab-build
+          if ($LASTEXITCODE -ne 0) { throw 'Qt install failed' }
+          "WFS_QT_PREFIX=$prefix" >> $env:GITHUB_ENV
+      - name: Build exact test binaries once
+        run: |
+          cmake -S tests/rasterb6 -B build-b6 -G Ninja "-DCMAKE_PREFIX_PATH=$env:WFS_QT_PREFIX" -DCMAKE_BUILD_TYPE=Release
+          if ($LASTEXITCODE -ne 0) { throw 'test configure failed' }
+          cmake --build build-b6 --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'test build failed' }
+      - name: A - unmodified QtBase must reproduce the minimal error
+        run: |
+          $prefix = $env:WFS_QT_PREFIX
+          $env:PATH = "$(Join-Path $prefix 'bin')$([IO.Path]::PathSeparator)$env:PATH"
+          $env:LD_LIBRARY_PATH = Join-Path $prefix 'lib'
+          $env:QT_PLUGIN_PATH = Join-Path $prefix 'plugins'
+          $gui = if ($IsWindows) { Join-Path $prefix 'bin/Qt6Gui.dll' } else { Join-Path $prefix 'lib/libQt6Gui.so.6.8.3' }
+          (Get-FileHash $gui -Algorithm SHA256).Hash | Set-Content evidence/qt-gui-before.txt
+          python tests/rasterb6/run_b6.py --build build-b6 --logs evidence/baseline --mode baseline
+          if ($LASTEXITCODE -ne 0) { throw 'baseline reproduction not qualified' }
+      - name: B - apply only the candidate Source rounding patch
+        run: |
+          $patch = Join-Path $pwd 'tests/rasterb6/qt-6.8.3-source-rgb64-rounding.patch'
+          git -C qtbase apply --check $patch
+          if ($LASTEXITCODE -ne 0) { throw 'patch check failed' }
+          git -C qtbase apply $patch
+          if ($LASTEXITCODE -ne 0) { throw 'patch apply failed' }
+          git -C qtbase diff --check
+          if ($LASTEXITCODE -ne 0) { throw 'patch diff check failed' }
+          git -C qtbase diff --name-only | Set-Content evidence/qt-patch-files.txt
+          git -C qtbase diff | Set-Content evidence/qt-applied.patch
+          cmake --build qt-ab-build --parallel 4
+          if ($LASTEXITCODE -ne 0) { throw 'patched Qt build failed' }
+          cmake --install qt-ab-build
+          if ($LASTEXITCODE -ne 0) { throw 'patched Qt install failed' }
+      - name: B - same test binaries with patched Qt and AVX2 enabled
+        run: |
+          $prefix = $env:WFS_QT_PREFIX
+          $env:PATH = "$(Join-Path $prefix 'bin')$([IO.Path]::PathSeparator)$env:PATH"
+          $env:LD_LIBRARY_PATH = Join-Path $prefix 'lib'
+          $env:QT_PLUGIN_PATH = Join-Path $prefix 'plugins'
+          $gui = if ($IsWindows) { Join-Path $prefix 'bin/Qt6Gui.dll' } else { Join-Path $prefix 'lib/libQt6Gui.so.6.8.3' }
+          $after = (Get-FileHash $gui -Algorithm SHA256).Hash
+          $after | Set-Content evidence/qt-gui-after.txt
+          if ($after -eq (Get-Content evidence/qt-gui-before.txt)) { throw 'QtGui binary unchanged' }
+          python tests/rasterb6/run_b6.py --build build-b6 --logs evidence/patched --mode patched
+          if ($LASTEXITCODE -ne 0) { throw 'candidate patch is not qualified' }
+      - name: Retain A-B evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: b6-source-ab-${{ matrix.os }}
+          path: evidence/
+          retention-days: 14
