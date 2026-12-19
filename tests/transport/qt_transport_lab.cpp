@@ -19,8 +19,10 @@
 #include <iostream>
 #include <vector>
 #ifdef Q_OS_WIN
-#include <fcntl.h>
-#include <io.h>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #endif
 
 namespace {
@@ -42,7 +44,12 @@ int sink(const QStringList &args){
     bool ok=false;const qint64 expected=args[4].toLongLong(&ok);
     if(!ok||expected<=0)return 2;
     const QString mode=args[5];const int delay=args[6].toInt();
-    QTcpSocket socket;QFile pipe;QIODevice *in=nullptr;
+    QTcpSocket socket;
+#ifdef Q_OS_WIN
+    HANDLE pipe=INVALID_HANDLE_VALUE;
+#else
+    QFile pipe;
+#endif
     if(mode=="no-connect"){QThread::msleep(10000);return 9;}
     if(port){
         socket.setReadBufferSize(64*1024);
@@ -51,12 +58,21 @@ int sink(const QStringList &args){
         const auto hello=(mode=="bad-token"?QByteArray("wrong"):token)+"\n";
         if(socket.write(hello)!=hello.size())return 4;
         while(socket.bytesToWrite()>0)if(!socket.waitForBytesWritten(5000))return 4;
-        in=&socket;
     }else{
 #ifdef Q_OS_WIN
-        if(_setmode(_fileno(stdin),_O_BINARY)==-1)return 5;
+        // QProcess provides an inherited anonymous pipe. Read raw bytes
+        // without the CRT/QFile layer, which may report pipe closure as
+        // an error rather than EOF on Windows. Do not close the inherited
+        // handle; the controlled child owns it until process exit.
+        pipe=GetStdHandle(STD_INPUT_HANDLE);
+        if(!pipe||pipe==INVALID_HANDLE_VALUE||GetFileType(pipe)!=FILE_TYPE_PIPE){
+            std::cerr<<"sink: invalid inherited stdin pipe\n";return 5;
+        }
+#else
+        if(!pipe.open(stdin,QIODevice::ReadOnly)){
+            std::cerr<<"sink: stdin open failed: "<<pipe.errorString().toStdString()<<'\n';return 5;
+        }
 #endif
-        if(!pipe.open(stdin,QIODevice::ReadOnly))return 5;in=&pipe;
     }
     if(mode=="stall"){QThread::msleep(10000);return 9;}
     if(mode=="early-exit")return 17;
@@ -64,18 +80,40 @@ int sink(const QStringList &args){
     QByteArray buffer(65536,Qt::Uninitialized);qint64 total=0;
     for(;;){
         if(port&&socket.bytesAvailable()==0&&socket.state()!=QAbstractSocket::UnconnectedState){
-            if(!socket.waitForReadyRead(5000)&&socket.state()!=QAbstractSocket::UnconnectedState)return 6;
+            if(!socket.waitForReadyRead(5000)&&socket.state()!=QAbstractSocket::UnconnectedState){
+                std::cerr<<"sink: socket wait failed: "<<socket.errorString().toStdString()<<" bytes="<<total<<'\n';return 6;
+            }
         }
         if(port&&socket.bytesAvailable()==0&&socket.state()==QAbstractSocket::UnconnectedState)break;
-        const qint64 n=in->read(buffer.data(),buffer.size());
-        if(n<0)return 6;
+        qint64 n=0;
+        if(port){
+            n=socket.read(buffer.data(),buffer.size());
+            if(n<0){std::cerr<<"sink: socket read failed: "<<socket.errorString().toStdString()<<" bytes="<<total<<'\n';return 6;}
+        }else{
+#ifdef Q_OS_WIN
+            DWORD got=0;
+            if(!ReadFile(pipe,buffer.data(),static_cast<DWORD>(buffer.size()),&got,nullptr)){
+                const DWORD error=GetLastError();
+                if(error!=ERROR_BROKEN_PIPE){
+                    std::cerr<<"sink: stdin ReadFile failed: "<<error<<" bytes="<<total<<'\n';return 6;
+                }
+                // An anonymous pipe closed by its writer is EOF. The
+                // exact byte-count and SHA receipt checks below still
+                // reject truncated data, even on a clean close.
+                n=0;
+            }else n=static_cast<qint64>(got);
+#else
+            n=pipe.read(buffer.data(),buffer.size());
+            if(n<0){std::cerr<<"sink: stdin read failed: "<<pipe.errorString().toStdString()<<" bytes="<<total<<'\n';return 6;}
+#endif
+        }
         if(n==0){if(!port)break;continue;}
         total+=n;if(total>expected)return 7;
         hash.addData(QByteArrayView(buffer.constData(),n));
         if(mode=="short-close")return 0; // success exit without receipt is NOT success
         if(delay>0)QThread::msleep(static_cast<unsigned long>(delay));
     }
-    if(total!=expected)return 8;
+    if(total!=expected){std::cerr<<"sink: incomplete stream: "<<total<<"/"<<expected<<'\n';return 8;}
     const auto receipt=QByteArray::number(total)+" "+hash.result().toHex()+"\n";
     return std::fwrite(receipt.constData(),1,std::size_t(receipt.size()),stdout)==std::size_t(receipt.size())?0:9;
 }
