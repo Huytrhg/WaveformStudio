@@ -41,7 +41,9 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "FFmpeg installation failed" }
           }
           ffmpeg -version
+          if ($LASTEXITCODE -ne 0) { throw "FFmpeg unavailable" }
           ffprobe -version
+          if ($LASTEXITCODE -ne 0) { throw "FFprobe unavailable" }
       - name: Configure isolated harness
         shell: pwsh
         run: cmake -S tests/transport -B build-transport "-DCMAKE_PREFIX_PATH=$env:QT_ROOT_DIR" -DCMAKE_BUILD_TYPE=Release
@@ -52,7 +54,7 @@ jobs:
         run: |
           $tests = ctest --test-dir build-transport -C Release -N
           $tests
-          if ($tests -notmatch "qt_transport_ffmpeg_benchmark") { throw "FFmpeg benchmark not registered" }
+          if (-not ($tests -match "qt_transport_ffmpeg_benchmark")) { throw "FFmpeg benchmark not registered" }
           ctest --test-dir build-transport -C Release --output-on-failure -V
           if ($LASTEXITCODE -ne 0) { throw "Transport qualification failed" }
       - name: Retain CTest evidence
