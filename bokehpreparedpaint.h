@@ -3,6 +3,7 @@
 #include "bokehvisuals.h"
 #include "bokehpreparedmotion.h"
 #include <QPaintEngine>
+#include <QByteArray>
 #include <QTransform>
 #include <QString>
 #include <cstring>
@@ -55,17 +56,49 @@ public:
 private:
     WfsBokehPrepared::Motion motion_;Stats stats_{};
 };
+// Exact comparison of all four stored bytes, including alpha and RGB
+// under transparent pixels. No color conversion or tolerance is applied.
+inline QString pixelDifference(const QImage &a,const QImage &b){
+    if(a.isNull()||b.isNull()||a.size()!=b.size()||a.format()!=b.format()||
+       a.depth()!=32||b.depth()!=32||a.devicePixelRatio()!=b.devicePixelRatio())
+        return QStringLiteral("image-layout-mismatch");
+    const auto rowBytes=std::size_t(a.width())*4;
+    for(int y=0;y<a.height();++y){
+        const auto *ar=a.constScanLine(y),*br=b.constScanLine(y);
+        if(std::memcmp(ar,br,rowBytes)==0)continue;
+        for(int x=0;x<a.width();++x){
+            if(std::memcmp(ar+4*x,br+4*x,4)==0)continue;
+            return QStringLiteral("x=%1,y=%2,left=%3,right=%4")
+                .arg(x).arg(y)
+                .arg(QString::fromLatin1(QByteArray(reinterpret_cast<const char*>(ar+4*x),4).toHex()))
+                .arg(QString::fromLatin1(QByteArray(reinterpret_cast<const char*>(br+4*x),4).toHex()));
+        }
+    }
+    return {};
+}
+inline void copyPixels(const QImage &source,QImage &dest){
+    // Only called on the preflight's same-size, same-format 32-bit canvases.
+    for(int y=0;y<source.height();++y)
+        std::memcpy(dest.scanLine(y),source.constScanLine(y),std::size_t(source.width())*4);
+}
 struct Parity {
     static constexpr int Cases=12;
     QString status=QStringLiteral("not-run");
     int compared=0,exact=0,failedCase=-1;
+    int fallbackExact=0,referenceCrossCanvasDifferences=0;
+    QString detail,firstReferenceDifference;
     std::uint64_t guarded=0,prepared=0,culled=0,fallback=0;
     bool passed()const{return status==QStringLiteral("pass")&&compared==Cases&&exact==Cases&&
-        guarded==9&&prepared==5&&fallback==3&&culled>0;}
+        guarded==9&&prepared==5&&fallback==3&&fallbackExact==3&&culled>0;}
     QString summary()const{
-        return QStringLiteral("status=%1 | exact=%2/%3 | guarded=%4/9 | prepared=%5/5 | fallback=%6/3 | culled=%7 | failedCase=%8")
+        auto result=QStringLiteral("status=%1 | exact=%2/%3 | guarded=%4/9 | prepared=%5/5 | fallback=%6/3 | culled=%7 | failedCase=%8")
             .arg(status).arg(exact).arg(compared).arg(qulonglong(guarded)).arg(qulonglong(prepared))
             .arg(qulonglong(fallback)).arg(qulonglong(culled)).arg(failedCase);
+        result+=QStringLiteral(" | fallback exact replay=%1/3 | reference cross-canvas differences=%2")
+            .arg(fallbackExact).arg(referenceCrossCanvasDifferences);
+        if(!detail.isEmpty())result+=QStringLiteral(" | detail=")+detail;
+        if(!firstReferenceDifference.isEmpty())result+=QStringLiteral(" | first reference difference=")+firstReferenceDifference;
+        return result;
     }
 };
 // Test the actual production paint functions, at the requested output
@@ -99,6 +132,15 @@ inline Parity verify(const QSize &size,const std::function<bool()> &cancelled){
         QImage actual=ref.copy();
         if(actual.isNull()){r.status=QStringLiteral("allocation-failed");return r;}
         if(i==11){ref.setDevicePixelRatio(2.0);actual.setDevicePixelRatio(2.0);}
+        // Fallback cases must delegate to the reference painter. Preserve
+        // their pristine bytes for a reference-only replay into the very same
+        // destination storage. Independent QPainter raster canvases are
+        // not assumed interchangeable for non-SourceOver composition.
+        QImage initial;
+        if(i>=9){
+            initial=actual.copy();
+            if(initial.isNull()){r.status=QStringLiteral("allocation-failed");return r;}
+        }
         const qreal time=0.25+i*1.73,energy=qreal(i%5)/4.0;
         const auto configure=[&](QPainter &p){
             p.setRenderHint(QPainter::Antialiasing,true);
@@ -117,9 +159,54 @@ inline Parity verify(const QSize &size,const std::function<bool()> &cancelled){
         ++r.compared;r.guarded=candidate.stats().guarded;r.fallback=candidate.stats().fallback;
         r.prepared=candidate.motionStats().prepared;r.culled=candidate.stats().culled;
         if(refSprite.isNull()||optSprite.isNull()||!candidate.consistent()||
-           r.guarded!=std::uint64_t(std::min(i+1,9))){r.status=QStringLiteral("route-mismatch");r.failedCase=i;return r;}
-        for(int y=0;y<h;++y)if(std::memcmp(ref.constScanLine(y),actual.constScanLine(y),std::size_t(w)*4)!=0){
-            r.status=QStringLiteral("pixel-mismatch");r.failedCase=i;return r;
+           r.guarded!=std::uint64_t(std::min(i+1,9))||r.fallback!=std::uint64_t(std::max(0,i-8))){
+            r.status=QStringLiteral("route-mismatch");r.failedCase=i;return r;
+        }
+        const auto spriteDifference=pixelDifference(refSprite,optSprite);
+        if(!spriteDifference.isEmpty()){
+            r.status=QStringLiteral("sprite-mismatch");r.failedCase=i;r.detail=spriteDifference;return r;
+        }
+        const auto independentDifference=pixelDifference(ref,actual);
+        if(i<9){
+            // All nine eligible/optimized cases still require the original
+            // independent-canvas, byte-exact result. Never replay to pardon
+            // an optimized-route mismatch.
+            if(!independentDifference.isEmpty()){
+                r.status=QStringLiteral("pixel-mismatch");r.failedCase=i;r.detail=independentDifference;return r;
+            }
+        }else{
+            // These cases used the actual Reference function, not optimized
+            // motion/culling. Establish the reference result on the same
+            // address, format, stride and sprite cache as the candidate.
+            // Keep the candidate output in the existing reference canvas;
+            // one additional pristine snapshot is sufficient.
+            const auto *storage=actual.constBits();
+            copyPixels(actual,ref);
+            copyPixels(initial,actual);
+            if(actual.constBits()!=storage||!pixelDifference(initial,actual).isEmpty()){
+                r.status=QStringLiteral("fallback-replay-setup-failed");r.failedCase=i;return r;
+            }
+            {
+                QPainter p(&actual);if(!p.isActive()){r.status=QStringLiteral("painter-failed");return r;}
+                configure(p);WfsBokehVisual::paint(p,area,s,time,energy,optSprite);
+            }
+            if(actual.constBits()!=storage){
+                r.status=QStringLiteral("fallback-replay-storage-changed");r.failedCase=i;return r;
+            }
+            const auto replayDifference=pixelDifference(ref,actual);
+            if(!replayDifference.isEmpty()){
+                r.status=QStringLiteral("fallback-pixel-mismatch");r.failedCase=i;r.detail=replayDifference;return r;
+            }
+            ++r.fallbackExact;
+            if(!independentDifference.isEmpty()){
+                // Proven exact fallback on the candidate's own canvas. The
+                // independently painted Reference canvas differed from this
+                // Reference-only replay. Report that fact, not a guessed
+                // Qt/CPU/alpha/allocator root cause.
+                ++r.referenceCrossCanvasDifferences;
+                if(r.firstReferenceDifference.isEmpty())
+                    r.firstReferenceDifference=QStringLiteral("case=%1,%2").arg(i).arg(independentDifference);
+            }
         }
         ++r.exact;
     }

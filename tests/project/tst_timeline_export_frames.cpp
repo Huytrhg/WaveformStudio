@@ -18,13 +18,36 @@ private:
     }
     static bool differs(const QImage &a,const QImage &b){return a!=b;}
 private slots:
+    void preparedBokehSyntheticParity_data(){
+        QTest::addColumn<QSize>("size");
+        QTest::newRow("320x180")<<QSize(320,180);
+        QTest::newRow("1280x720")<<QSize(1280,720);
+        QTest::newRow("1920x1080")<<QSize(1920,1080);
+        QTest::newRow("3840x2160")<<QSize(3840,2160);
+    }
     void preparedBokehSyntheticParity(){
-        for(const QSize size:{QSize(320,180),QSize(1280,720),QSize(1920,1080),QSize(3840,2160)}){
-            const auto result=WfsBokehPreparedPaint::verify(size,[]{return false;});
-            QVERIFY2(result.passed(),qPrintable(result.summary()));
-        }
+        QFETCH(QSize,size);
+        const auto result=WfsBokehPreparedPaint::verify(size,[]{return false;});
+        qInfo().noquote()<<"WFS-FINAL bokeh-parity"<<size<<result.summary();
+        QVERIFY2(result.passed(),qPrintable(result.summary()));
+        QCOMPARE(result.fallbackExact,3);
+    }
+    void preparedBokehCancelledPreflight(){
         const auto cancelled=WfsBokehPreparedPaint::verify(QSize(320,180),[]{return true;});
         QCOMPARE(cancelled.status,QStringLiteral("cancelled"));QCOMPARE(cancelled.compared,0);
+    }
+    void preparedBokehExactComparator(){
+        QImage a(32,16,QImage::Format_RGBA8888);
+        a.fill(Qt::transparent);QImage b=a.copy();
+        QVERIFY(WfsBokehPreparedPaint::pixelDifference(a,b).isEmpty());
+        // Even RGB under zero alpha must differ; no visual-only tolerance.
+        b.scanLine(7)[4*11+1]=1;
+        const auto diff=WfsBokehPreparedPaint::pixelDifference(a,b);
+        QVERIFY2(diff.contains("x=11,y=7"),qPrintable(diff));
+        WfsBokehPreparedPaint::copyPixels(a,b);
+        QVERIFY(WfsBokehPreparedPaint::pixelDifference(a,b).isEmpty());
+        b.setDevicePixelRatio(2);
+        QVERIFY(!WfsBokehPreparedPaint::pixelDifference(a,b).isEmpty());
     }
     void preparedBokehComposerParity(){
         const QSize size(320,180);
