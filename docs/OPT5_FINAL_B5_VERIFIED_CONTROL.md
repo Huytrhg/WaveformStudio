@@ -11,11 +11,13 @@ Primary sources:
 - https://github.com/qt/qtbase/blob/v6.8.3/src/corelib/global/qsimd_x86.cpp
 - https://github.com/qt/qtbase/commit/aab920368bd1c87a29443a7cd58e436aaa4403aa
 
-## New isolated experiment
+## B5a correction: intervene before QtGui initialization
 
-Only tests/bokehdiag links Qt6::CorePrivate, restricted to Qt6.8.3 x86-64. A launcher reads the actual Qt CPU feature mask. Normal and QT_NO_CPU_FEATURE processes report the effective AVX2 bit without modifying it. A third process explicitly clears only that bit, before QGuiApplication, images, painters and workers, and verifies the before/after XOR, qCpuHasFeature result and unchanged mask after all tests. Missing AVX2, compiler-required AVX2 or invalid control setup is an error, not a pass. The original diagnostic assertions remain byte-exact and every mismatch still fails.
+Source inspection additionally found Q_CONSTRUCTOR_FUNCTION(qInitDrawhelperFunctions) at the end of Qt6.8.3 qdrawhelper.cpp. The initial B5 launcher at c84ca686 changes the CPU mask in main, too late for an already linked QtGui. Its control result must not be treated as a raster-dispatch intervention even if the CPU mask reads back zero. B5a fixes this experiment BEFORE relying on those results: the launcher links only QtCore/CorePrivate and explicitly rejects a preloaded QtGui. It changes/reads back the one AVX2 bit, then dynamically loads a diagnostic payload linked to QtGui. The library constructor therefore selects raster functions after the intervention. The launcher requires QtGui to be loaded afterward and the CPU mask to remain unchanged throughout the tests. The normal process uses the same delayed-load layout without changing any CPU bit.
 
-This private diagnostic is NOT linked to WaveformStudio or the existing regression/integration targets. No application code, original preflight, tolerance, case, normal regression environment or default is changed. The verified-control result cannot pardon a failing normal-dispatch result. New CI evidence pending at this checkpoint.
+Only tests/bokehdiag uses this private API, restricted to Qt6.8.3 x86-64. Normal and QT_NO_CPU_FEATURE processes report the effective AVX2 bit without modifying it. A third process clears only that bit and verifies the before/after XOR and qCpuHasFeature result. Missing AVX2, compiler-required AVX2, a preloaded Gui library, payload loading errors or invalid control setup is an error, not a pass. The original diagnostic assertions remain byte-exact and every mismatch still fails.
+
+This private diagnostic is NOT linked to WaveformStudio or existing regression/integration targets. No application code, original preflight, tolerance, case, normal regression environment or default is changed. A verified-control result cannot pardon a failing normal-dispatch result. New CI evidence pending at this checkpoint.
 
 ## Separate integrated result
 
