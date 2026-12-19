@@ -49,5 +49,36 @@ inline bool pure180(const Matrix &m,int width,int height)
         (std::int64_t(m[6])==std::int64_t(width)*65536 &&
          std::int64_t(m[7])==std::int64_t(height)*65536);
 }
+// FFprobe's signed angle, not the screen-space rotation direction.
+// Accept only exact quarter turns, origin or canonical positive bounding
+// rectangle translation. No crop, arbitrary translation or tolerance.
+inline int quarterTurn(const Matrix &m,int width,int height)
+{
+    if(width<2 || height<2 || m[0]!=0 || m[2]!=0 || m[4]!=0 ||
+       m[5]!=0 || m[8]!=1073741824)return 0;
+    const bool origin=m[6]==0 && m[7]==0;
+    if(m[1]==65536 && m[3]==-65536 &&
+       (origin || (std::int64_t(m[6])==std::int64_t(height)*65536 && m[7]==0)))return -90;
+    if(m[1]==-65536 && m[3]==65536 &&
+       (origin || (m[6]==0 && std::int64_t(m[7])==std::int64_t(width)*65536)))return 90;
+    return 0;
+}
+// The scalar and complete matrix must agree. Normalize the equivalent
+// +/-180 values to 180, preserving the old policy and filter exactly.
+inline int verifiedRotation(const Matrix &m,int width,int height,double angle)
+{
+    if((angle==180.0 || angle==-180.0) && pure180(m,width,height))return 180;
+    const int quarter=quarterTurn(m,width,height);
+    return quarter!=0 && angle==double(quarter)?quarter:0;
+}
+inline const char *filterForRotation(int rotation)
+{
+    switch(rotation){
+    case -90:return "transpose=clock";
+    case 90:return "transpose=cclock";
+    case 180:return "hflip,vflip";
+    default:return "";
+    }
+}
 } // namespace WfsProxyOrientation
 #endif

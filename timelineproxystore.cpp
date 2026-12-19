@@ -354,6 +354,7 @@ TimelineProxyStore::Result TimelineProxyStore::prepare(Source source,
     evidence.insert("durationUs",inspection.durationUs);
     evidence.insert("verifySourceSar",inspection.verifySourceSar);
     evidence.insert("rotate180",inspection.rotate180);
+    evidence.insert("rotationDegrees",inspection.rotationDegrees);
     evidence.insert("metadataBytes",qint64(metadata.size()));
     evidence.insert("probeMs",probeReport.elapsedMs);
     qInfo().noquote()<<"WFS-OPT4.2b metadata"<<"sourceId="<<key(source).left(8)
@@ -371,16 +372,21 @@ TimelineProxyStore::Result TimelineProxyStore::prepare(Source source,
     if(!staging.isValid())return fail("staging");
     const QString pack=QDir(staging.path()).filePath("frames.mjpg");
     std::vector<WfsProxy::Stamp> stamps;
-    // Preserve the established scale/color/timing and cache format. Only
-    // a verified pure 180-degree matrix adds an orientation transform.
-    // Existing packs could only be built for unrotated sources. They remain
-    // valid; rotated packs use the same display-oriented JPEG contract.
+    // Keep the cache key/pack/index contract: quarter turns were formerly
+    // rejected; existing unrotated and 180-degree packs remain compatible.
+    // Apply orientation BEFORE fitting to the existing 640x360 envelope.
+    // Source SAR evidence stays before the transform; disable autorotate
+    // as before so pixels cannot be rotated twice.
     QString filter=QStringLiteral("scale=w='min(640,iw)':h='min(360,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2:out_color_matrix=bt601:out_range=full,setsar=1,settb=1/1000000,showinfo");
-    if(inspection.rotate180)filter.prepend(QStringLiteral("hflip,vflip,"));
+    const auto orientation=QString::fromLatin1(WfsProxyOrientation::filterForRotation(inspection.rotationDegrees));
+    if(!orientation.isEmpty())filter.prepend(orientation+QLatin1Char(','));
     if(checkSourceSar)filter.prepend(QStringLiteral("showinfo@wfs_source=checksum=0,"));
     if(inspection.rotate180)qInfo().noquote()<<"WFS-OPT4.2b.2 orientation"
         <<"sourceId="<<key(source).left(8)<<"jobId="<<jobId
         <<"rotation= 180 transform= hflip,vflip autorotate= false";
+    if(inspection.rotationDegrees!=0)qInfo().noquote()<<"WFS-OPT5.3-final-p1 orientation"
+        <<"sourceId="<<key(source).left(8)<<"jobId="<<jobId
+        <<"rotation="<<inspection.rotationDegrees<<"transform="<<orientation<<"autorotate= false";
     const auto sourceId=key(source).left(8);
     QElapsedTimer encodeClock;encodeClock.start();
     int quality=WfsProxyBudget::defaultQuality;

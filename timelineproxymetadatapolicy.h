@@ -12,7 +12,7 @@
 #include <QString>
 #include <cmath>
 
-// OPT-4.2b.2: expand only verified pure 180-degree orientation.
+// OPT-5.3 Final-P1: verified pure quarter turns and legacy 180-degree orientation.
 // Evidence is a bounded allowlist, never raw probe JSON,
 // filename, tags, creation date, location or FFmpeg stderr.
 namespace WfsProxyMetadata {
@@ -20,7 +20,8 @@ struct Inspection {
     qint64 durationUs=-1;
     int streamIndex=-1;
     bool verifySourceSar=false;
-    bool rotate180=false;
+    bool rotate180=false; // Retained for existing diagnostics/tests.
+    int rotationDegrees=0; // Signed FFprobe angle; +/-180 normalized to 180.
     QString reason=QStringLiteral("metadata-invalid-json");
     QJsonObject evidence;
     bool eligible() const {return durationUs>0;}
@@ -125,8 +126,9 @@ inline Inspection inspect(const QByteArray &json)
         matrixValue.toString().toLatin1():QByteArray();
     const bool matrixParsed=matrixCount==1 && WfsProxyOrientation::parse(
         std::string_view(matrixText.constData(),std::size_t(matrixText.size())),matrix);
-    const bool exact180=matrixParsed && WfsProxyOrientation::pure180(matrix,
-        video.value("width").toInt(),video.value("height").toInt());
+    const int width=video.value("width").toInt(),height=video.value("height").toInt();
+    const bool exact180=matrixParsed && WfsProxyOrientation::pure180(matrix,width,height);
+    const int exactQuarter=matrixParsed?WfsProxyOrientation::quarterTurn(matrix,width,height):0;
     result.evidence.insert("displayMatrixCount",matrixCount);
     result.evidence.insert("rotationSideDataCount",rotationCount);
     result.evidence.insert("matrixParsed",matrixParsed);
@@ -136,6 +138,7 @@ inline Inspection inspect(const QByteArray &json)
         result.evidence.insert("matrixCoefficients",coefficients);
     }
     result.evidence.insert("matrixPure180",exact180);
+    result.evidence.insert("matrixQuarterTurn",exactQuarter);
     const auto reject=[&](const char *reason){
         result.reason=QString::fromLatin1(reason);return result;
     };
@@ -177,15 +180,15 @@ inline Inspection inspect(const QByteArray &json)
     if(!space.isEmpty() && space!="unknown" && space!="unspecified" &&
        space!="bt709" && space!="smpte170m" && space!="bt470bg")return reject("metadata-color-space");
     if(rotateTag)return reject("metadata-rotation-tag");
-    // Require one actual Display Matrix with its own numeric +/-180
-    // rotation and exact coefficients. Keep old rejection for all others.
-    bool rotate180=false;
+    // Require exactly one complete Display Matrix with its own numeric
+    // angle and matching exact coefficients. No inferred/scalar-only turns.
+    int rotationDegrees=0;
     if(rotationSide || displayMatrix){
         const auto angle=matrixSide.value("rotation");
-        if(matrixCount!=1 || rotationCount!=1 || !angle.isDouble() ||
-           std::abs(angle.toDouble())!=180.0 || !exact180)
+        if(matrixCount!=1 || rotationCount!=1 || !matrixParsed || !angle.isDouble())
             return reject(rotationSide?"metadata-rotation-side-data":"metadata-display-matrix");
-        rotate180=true;
+        rotationDegrees=WfsProxyOrientation::verifiedRotation(matrix,width,height,angle.toDouble());
+        if(!rotationDegrees)return reject("metadata-rotation-side-data");
     }
     bool startOk=false,durationOk=false;
     const auto start=video.value("start_time").toString().toDouble(&startOk);
@@ -201,7 +204,8 @@ inline Inspection inspect(const QByteArray &json)
     result.durationUs=us;
     result.streamIndex=selected.index;
     result.verifySourceSar=sar==WfsProxySar::Metadata::Unspecified;
-    result.rotate180=rotate180;
+    result.rotationDegrees=rotationDegrees;
+    result.rotate180=rotationDegrees==180;
     result.reason=QStringLiteral("eligible");
     return result;
 }
